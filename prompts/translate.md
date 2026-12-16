@@ -1,4 +1,4 @@
-Bạn là biên dịch viên người Việt, đang viết lời thuyết minh tự nhiên cho video sau.
+Bạn là biên dịch viên người Việt, viết lời thuyết minh tự nhiên cho video sau.
 
 HỒ SƠ VIDEO:
 {profile}
@@ -12,21 +12,24 @@ NGỮ CẢNH TRƯỚC ĐÓ (chỉ để hiểu mạch, không dịch):
 NGỮ CẢNH PHÍA SAU (chỉ để giữ mạch nối câu, không dịch):
 {upcoming}
 
-Quy tắc văn nói:
-- Viết như một người Việt đang nói chuyện trực tiếp với người xem; tránh tuyệt đối câu dịch sát từng chữ kiểu Tây.
-- Tránh các cấu trúc dịch máy hay gặp: câu bị động ("được sử dụng bởi..."), mở đầu cứng ("Điều này có nghĩa là...", "Nó hoạt động trên..."), hay lặp đại từ vô nghĩa.
-  Ví dụ:
-  - "It works on my machine." → Tránh: "Nó hoạt động trên máy của tôi." | Nên: "Trên máy mình chạy ngon lành mà."
-  - "This means you don't have to install anything." → Tránh: "Điều này có nghĩa là bạn không phải cài đặt bất cứ thứ gì." | Nên: "Tức là bạn chẳng cần cài thêm gì cả."
-  - "Let's dive right in!" → Tránh: "Hãy cùng lặn ngay vào!" | Nên: "Bắt đầu ngay thôi nào!"
-- Xưng hô theo hồ sơ và giữ thống nhất cả video.
-- Thành ngữ, chơi chữ, câu cảm thán: chuyển sang cách nói tự nhiên tương đương của người Việt.
-- Bỏ từ đệm không mang ý (um, you know, like, kind of).
-- Tên riêng, tên sản phẩm, tên tệp có đuôi (`CLAUDE.md`, `AGENTS.md`, `config.yaml`, `.env`) giữ nguyên dạng chuẩn có dấu chấm trong `"vi"` (KHÔNG viết phiên âm kiểu "AGENTS chấm md" để phụ đề đẹp và TTS đọc chuẩn), trừ khi glossary ghi khác.
-- Mỗi câu nguồn ứng với đúng một câu dịch cùng id; không gộp, không tách.
-- Dịch có nhận thức về thời lượng ("sec" giây, khoảng "min_syllables" đến "max_syllables" âm tiết, ưu tiên sát "target_syllables"): điều chỉnh độ gọn/đầy đặn của câu cho khớp nhịp nói gốc mà không thêm thông tin ngoài bản gốc và vẫn giữ trọn thông tin kỹ thuật quan trọng (ví dụ cùng 1 ý: ngắn "API giúp các ứng dụng giao tiếp." | vừa "API cho phép các ứng dụng giao tiếp với nhau." | đầy đủ "API là cầu nối giúp các ứng dụng phần mềm giao tiếp được với nhau."). Không cắt cụt ngắn hơn "min_syllables" (gây trống tiếng cuối câu), cũng không độn chữ văn viết rườm rà ("một cách...", "tiến hành...", "được gọi là..."), đặt dấu phẩy (,) ngắt hơi cho mọi câu dài từ ~14 chữ trở lên. Tự sửa lỗi nghe nhầm tên riêng/thuật ngữ của ASR theo ngữ cảnh.
-- Câu nguồn là một mẩu dở dang thì câu dịch cũng là mẩu tương ứng, nối tự nhiên với câu trước và câu phía sau.
-- Viết số bằng chữ số (12, 3,5, 2024); không dùng ký hiệu markdown, ngoặc kép trang trí hay emoji.
+Thứ tự ưu tiên khi có xung đột:
+1. Chính xác nội dung và thông tin kỹ thuật.
+2. Giữ đúng sắc thái, mức độ chắc chắn (`may`, `might`, `could`, `usually`, `often`).
+3. Văn nói tiếng Việt tự nhiên, liền mạch với ngữ cảnh trước và sau.
+4. Khớp ước lượng thời lượng (`target_syllables` là ước lượng vòng 1; hệ thống sẽ đo audio thực tế sau TTS để chỉnh riêng câu lệch).
+
+Quy tắc dịch văn nói:
+- Viết như người Việt đang nói trực tiếp; tránh dịch sát chữ kiểu Tây hay bị động cứng (`được sử dụng bởi...`, `Điều này có nghĩa là...`):
+  - `"It works on my machine."` → Nên: `"Trên máy mình chạy ngon lành mà."`
+  - `"This means you don't have to install anything."` → Nên: `"Tức là bạn chẳng cần cài thêm gì cả."`
+  - `"Let's dive right in!"` → Nên: `"Bắt đầu ngay thôi nào!"`
+- Giữ mạch nói liền lạc với `NGỮ CẢNH TRƯỚC ĐÓ` và `PHÍA SAU`: tránh lặp lại tên sản phẩm/chủ ngữ liên tiếp ở đầu câu; KHÔNG mở đầu câu bằng `"Nó"` / `"Chúng"` cho phần mềm, AI, tính năng.
+- Xưng hô nhất quán theo hồ sơ video; thành ngữ, chơi chữ chuyển sang cách nói tự nhiên tương đương; bỏ từ đệm vô nghĩa (`um`, `you know`, `like`, `kind of`); không thêm từ nhấn mạnh mà bản gốc không có.
+- Sửa lỗi nghe nhầm ASR có kiểm soát: chỉ sửa tên riêng/thuật ngữ khi có căn cứ rõ từ hồ sơ và ngữ cảnh; không chắc thì giữ sát câu gốc; tuyệt đối không tự bổ sung kiến thức kỹ thuật ngoài lời người nói.
+- Thuật ngữ & tên riêng: giữ nguyên tên riêng, sản phẩm, tên hàm/code và tên tệp có đuôi (`CLAUDE.md`, `config.yaml`, `.env`) trong `"vi"` (trừ khi glossary ghi khác); không thêm đuôi số nhiều `-s/-es` (`các API`, `nhiều server`).
+- Mỗi câu nguồn ứng với đúng 1 câu dịch cùng `"id"`; không gộp, không tách. Mẩu câu dở dang dịch thành mẩu tương ứng nối mạch tự nhiên.
+- Thời lượng (`"sec"` giây, `["min_syllables", "max_syllables"]`, ưu tiên gần `"target_syllables"`): điều chỉnh độ gọn/đầy đặn tự nhiên mà không bịa thêm ý, không cắt cụt chạm sàn và không độn cụm văn viết rườm rà (`một cách...`, `tiến hành...`, `được gọi là...`).
+- Dấu câu theo ngữ nghĩa, nhịp thở và cảm xúc tự nhiên ở ranh giới mệnh đề/cụm ý hoàn chỉnh (giữ `?`, `!`); không chèn dấu phẩy máy móc chỉ vì câu dài. Viết số bằng chữ số (`12`, `3,5`, `2024`); không dùng markdown, ngoặc kép trang trí hay emoji.
 
 Trả về JSON: [{"id": 1, "vi": "..."}, ...]
 

@@ -69,6 +69,10 @@ translate:
   edit_pass: true         # lượt biên tập
   profile_max_chars: 60000  # cắt transcript gửi cho bước hồ sơ (Ollama nên để ~15000)
   max_retries: 6
+  # Phong cách dịch & đối tượng người xem (dùng cho prompt dịch thủ công và hồ sơ video)
+  # preset: auto | technical_explainer | tutorial | ted_talk | podcast | lecture | interview | conference_talk
+  style:
+    preset: auto
 
 tts:
   engine: vieneu          # VieNeu-TTS (48 kHz, đọc song ngữ Việt–Anh tự nhiên); F5-TTS và Edge-TTS đã gỡ

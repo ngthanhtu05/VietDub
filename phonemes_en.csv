@@ -4,7 +4,7 @@ term,ipa
 giây ét,dʒˈeɪ ˈɛs
 py torch,pˈaɪ tˈɔːɹtʃ
 vite,vˈiːt
-xê lờ i,sˌiːˈɛlˈaɪ
+xê lờ i,sˈiː ˈɛl ˈaɪ
 mờ phê bốn,ˌɛm pˈiː fˈɔːɹ
 chấm mờ đê,dˈɑːt ˈɛm dˈiː
 chấm md,dˈɑːt ˈɛm dˈiː
@@ -16,47 +16,47 @@ chấm y mờ lờ,dˈɑːt wˈaɪ ˈɛm ˈɛl
 chấm tê ích tê,dˈɑːt tˈiː ˈɛks tˈiː
 chấm json,dˈɑːt dʒˈeɪsən
 chấm yaml,dˈɑːt jˈæməl
-dot ts,dˈɑːt tˌiːˈɛs
-dot tsx,dˈɑːt tˌiːˌɛsˈɛks
-dot jsx,dˈɑːt dʒˌeɪˌɛsˈɛks
-dot css,dˈɑːt sˌiːˌɛsˈɛs
-dot html,dˈɑːt ˌeɪtʃtˌiːˌɛmˈɛl
-dot env,dˈɑːt ˌiːˌɛnvˈiː
+dot ts,dˈɑːt tˈiː ˈɛs
+dot tsx,dˈɑːt tˈiː ˈɛs ˈɛks
+dot jsx,dˈɑːt dʒˈeɪ ˈɛs ˈɛks
+dot css,dˈɑːt sˈiː ˈɛs ˈɛs
+dot html,dˈɑːt ˈeɪtʃ tˈiː ˈɛm ˈɛl
+dot env,dˈɑːt ˈiː ˈɛn vˈiː
 dot toml,dˈɑːt tˈɑːməl
-dot sql,dˈɑːt ˌɛskjˌuːˈɛl
-https,ˌeɪtʃtˌiːtˌiːpˌiːˈɛs
-http,ˌeɪtʃtˌiːtˌiːpˈiː
-ssh,ˌɛsˌɛsˈeɪtʃ
+dot sql,dˈɑːt ˈɛs kjˈuː ˈɛl
+https,ˈeɪtʃ tˈiː tˈiː pˈiː ˈɛs
+http,ˈeɪtʃ tˈiː tˈiː pˈiː
+ssh,ˈɛs ˈɛs ˈeɪtʃ
 ascii,ˈæski
-html,ˌeɪtʃtˌiːˌɛmˈɛl
-css,sˌiːˌɛsˈɛs
-tsx,tˌiːˌɛsˈɛks
-jsx,dʒˌeɪˌɛsˈɛks
-npm,ˌɛnpˌiːˈɛm
-npx,ˌɛnpˌiːˈɛks
-jwt,dʒˌeɪdˌʌbəljuːtˈiː
-tls,tˌiːˌɛlˈɛs
-ssl,ˌɛsˌɛsˈɛl
-dns,dˌiːˌɛnˈɛs
-tcp,tˌiːsˌiːpˈiː
-udp,jˌuːdˌiːpˈiː
-grpc,dʒˌiːɑːɹpˌiːsˈiː
-amqp,ˌeɪˌɛmkjˌuːpˈiː
-mqtt,ˌɛmkjˌuːtˌiːtˈiː
+html,ˈeɪtʃ tˈiː ˈɛm ˈɛl
+css,sˈiː ˈɛs ˈɛs
+tsx,tˈiː ˈɛs ˈɛks
+jsx,dʒˈeɪ ˈɛs ˈɛks
+npm,ˈɛn pˈiː ˈɛm
+npx,ˈɛn pˈiː ˈɛks
+jwt,dʒˈeɪ dˈʌbəljuː tˈiː
+tls,tˈiː ˈɛl ˈɛs
+ssl,ˈɛs ˈɛs ˈɛl
+dns,dˈiː ˈɛn ˈɛs
+tcp,tˈiː sˈiː pˈiː
+udp,jˈuː dˈiː pˈiː
+grpc,dʒˈiː ˈɑːɹ pˈiː sˈiː
+amqp,ˈeɪ ˈɛm kjˈuː pˈiː
+mqtt,ˈɛm kjˈuː tˈiː tˈiː
 cors,kˈɔːɹz
 crud,kɹˈʌd
 vram,vˈiːɹæm
-nvme,ˌɛnvˌiːˌɛmˈiː
+nvme,ˈɛn vˈiː ˈɛm ˈiː
 toml,tˈɑːməl
 yaml,jˈæməl
-yml,wˌaɪˌɛmˈɛl
+yml,wˈaɪ ˈɛm ˈɛl
 json,dʒˈeɪsən
-csv,sˌiːˌɛsvˈiː
-sql,ˌɛskjˌuːˈɛl
-cli,sˌiːˈɛlˈaɪ
-ci,sˌiːˈaɪ
-cd,sˌiːdˈiː
-env,ˌiːˌɛnvˈiː
+csv,sˈiː ˈɛs vˈiː
+sql,ˈɛs kjˈuː ˈɛl
+cli,sˈiː ˈɛl ˈaɪ
+ci,sˈiː ˈaɪ
+cd,sˈiː dˈiː
+env,ˈiː ˈɛn vˈiː
 space ích,spˈeɪs ˈɛks
 use effect,jˈuːz ɪfˈɛkt
 grok bot,ɡɹˈɑːk bˈɑːt
@@ -65,7 +65,7 @@ cursor,kˈɜːrsər
 dune,dˈuːn
 lint,lˈɪnt
 linter,lˈɪntɚ
-eslint,ˌiːˌɛs lˈɪnt
+eslint,ˈiː ˈɛs lˈɪnt
 next,nˈɛkst
 nuxt,nˈʌkst
 svelte,svˈɛlt
@@ -87,18 +87,19 @@ saas,sˈæs
 paas,pˈæs
 iaas,ˈaɪæs
 wasm,wˈæzəm
-uv,jˌuːvˈiː
-pnpm,pˌiːˌɛnpˌiːˈɛm
+uv,jˈuː vˈiː
+pnpm,pˈiː ˈɛn pˈiː ˈɛm
 bun,bˈʌn
 deno,dˈiːnoʊ
 ruff,ɹˈʌf
-fastapi,fˈæst ˌeɪpˌiːˈaɪ
+fastapi,fˈæst ˈeɪ pˈiː ˈaɪ
 langchain,lˈæŋ tʃˈeɪn
 langgraph,lˈæŋ ɡɹˈæf
 rag,ɹˈæɡ
 lora,lˈɔːɹə
-gguf,dʒˌiːdʒˌiːjˌuːˈɛf
+gguf,dʒˈiː dʒˈiː jˈuː ˈɛf
 onnx,ˈɑːnɪks
-mcp,ˌɛmsˌiːpˈiː
+mcp,ˈɛm sˈiː pˈiː
 pip,pˈɪp
-url,jˌuːˌɑːɹˈɛl
+url,jˈuː ˈɑːɹ ˈɛl
+rabbitmq,ɹˈæbɪt ˈɛm kjˈuː

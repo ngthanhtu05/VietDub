@@ -8,7 +8,7 @@ THÔNG TIN VIDEO GỐC:
 {orig_chapters}
 
 NHIỆM VỤ:
-Đọc toàn bộ lời thoại tiếng Việt kèm mốc thời gian bên dưới và trả về ĐÚNG MỘT đối tượng JSON hợp lệ (không giải thích thêm) với các khóa sau:
+Đọc toàn bộ lời thoại tiếng Việt kèm mốc thời gian bên dưới và trả về ĐÚNG MỘT đối tượng JSON hợp lệ (không giải thích thêm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy. Các khóa gồm:
 
 1. "titles": mảng 4 phương án tiêu đề tiếng Việt thu hút (tối đa 72 ký tự/tiêu đề) theo 4 góc tiếp cận khác nhau:
    - Gợi tò mò / phản trực giác

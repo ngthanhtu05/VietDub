@@ -440,23 +440,29 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
         # Không ép viết dài cho câu gốc quá ít từ (vd 2 từ + 4 giây vỗ tay)
         return d["action"] == "expand" and _en_words(d["id"]) >= 6
 
-    from dub.translate import expand, export_duration_retranslate, shorten, uses_llm
+    from dub.translate import _attach_neighbors, expand, export_duration_retranslate, shorten, uses_llm
+
+    ordered_ids = [r["id"] for r in rows]
+
+    def _vi_map() -> dict[int, str]:
+        return {r["id"]: effective_text(r, shortened) for r in rows}
 
     max_rounds = max(1, int(cfg_align.get("qc_retries", 3)))
     if not uses_llm(cfg_translate):
         manual_items = []
+        vi_map = _vi_map()
         target = float(cfg_align.get("shorten_target_speed", 1.05))
         for d in decisions:
             if d["action"] == "shorten" or _can_expand(d):
                 sid = d["id"]
                 mx = max_syllables(d["window"], rate, target)
                 mn = max(2, min(round(d["slot"] * rate * 0.80), max(2, mx - 2)))
-                manual_items.append({
+                manual_items.append(_attach_neighbors({
                     "id": sid, "action": d["action"], "actual_sec": round(d["duration"], 2),
                     "target_sec": round(d["slot"], 2), "ratio": d["ratio"],
                     "min_syllables": mn, "max_syllables": mx,
-                    "en": by_id[sid]["en"], "vi": effective_text(by_id[sid], shortened),
-                })
+                    "en": by_id[sid]["en"], "vi": vi_map[sid],
+                }, ordered_ids, vi_map, sid))
         if manual_items:
             re_path = export_duration_retranslate(work, manual_items)
             log.info("%d câu lệch thời lượng ngoài [0.75, %.2f] ở chế độ thủ công (manual) -> đã xuất gợi ý chỉnh tại %s.",
@@ -487,11 +493,15 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
             try:
                 client = client or make_client(cfg_translate)
                 changed = False
+                vi_map = _vi_map()
                 if need_short:
                     s_items = [
-                        {"id": d["id"], "en": by_id[d["id"]]["en"], "vi": effective_text(by_id[d["id"]], shortened),
-                         "actual_sec": round(d["duration"], 2), "target_sec": round(d["window"], 2),
-                         "max_syllables": max_syllables(d["window"], rate, target)}
+                        _attach_neighbors(
+                            {"id": d["id"], "en": by_id[d["id"]]["en"], "vi": vi_map[d["id"]],
+                             "actual_sec": round(d["duration"], 2), "target_sec": round(d["window"], 2),
+                             "max_syllables": max_syllables(d["window"], rate, target)},
+                            ordered_ids, vi_map, d["id"],
+                        )
                         for d in need_short
                     ]
                     log.info("Rút gọn %d câu quá dài (vòng %d/%d) bằng %s...", len(s_items), rnd, max_rounds, client.name)
@@ -509,11 +519,11 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
                         sid = d["id"]
                         mx = max_syllables(d["window"], rate, target)
                         mn = max(2, min(round(d["slot"] * rate * 0.82), max(2, mx - 2)))
-                        e_items.append({
-                            "id": sid, "en": by_id[sid]["en"], "vi": effective_text(by_id[sid], shortened),
+                        e_items.append(_attach_neighbors({
+                            "id": sid, "en": by_id[sid]["en"], "vi": vi_map[sid],
                             "actual_sec": round(d["duration"], 2), "target_sec": round(d["slot"], 2),
                             "min_syllables": mn, "max_syllables": mx,
-                        })
+                        }, ordered_ids, vi_map, sid))
                     log.info("Viết đầy đủ hơn cho %d câu quá ngắn R<0.75 (vòng %d/%d) bằng %s...",
                              len(e_items), rnd, max_rounds, client.name)
                     res_e = expand(client, e_items, profile, root / "prompts")

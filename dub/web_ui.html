@@ -1078,6 +1078,11 @@
                 Copy Prompt
               </button>
             </div>
+            <div class="row" style="gap:8px;margin-bottom:9px;flex-wrap:wrap">
+              <select id="promptStyle" style="flex:1.3;min-width:160px;font-size:12px;padding:6px 9px" title="Phong cách diễn giả & xưng hô đưa vào prompt"></select>
+              <select id="promptTopic" style="flex:1;min-width:130px;font-size:12px;padding:6px 9px" title="Glossary dùng chung theo chủ đề (chỉ lọc thuật ngữ xuất hiện trong video)"></select>
+              <button class="btn btn-secondary btn-sm" onclick="regeneratePrompt()" title="Tạo lại manual/prompt.txt theo phong cách & glossary đã chọn">Tạo lại Prompt</button>
+            </div>
             <textarea id="promptBox" rows="10" readonly placeholder="Chưa có prompt.txt — bấm 'Tải & Xuất Prompt' ở thanh bên trái để sinh prompt tự động."></textarea>
 
             <div class="divider"></div>
@@ -1087,8 +1092,11 @@
                 <span class="step-num">2</span>
                 Dán JSON trả về từ ChatGPT / Claude
               </h3>
+              <button class="btn btn-secondary btn-xs" id="btnSaveTerms" style="display:none" onclick="saveTermsToGlossary()" title="Lưu bảng thuật ngữ (terms.json) của video này vào glossary dùng chung cho các video sau">Lưu thuật ngữ</button>
             </div>
-            <textarea id="replyBox" rows="10" class="mono" style="font-size:12px" oninput="state.replyDirty=true" placeholder='Dán khối JSON {"phonemes": {...}, "sentences": [...]} vào đây...'></textarea>
+            <textarea id="replyBox" rows="10" class="mono" style="font-size:12px" oninput="state.replyDirty=true" placeholder='Dán khối JSON {"terms": [...], "phonemes": {...}, "sentences": [...]} vào đây...'></textarea>
+
+            <div id="validationBox" style="display:none;margin-top:9px;padding:9px 11px;border-radius:var(--r-md);font-size:12px;line-height:1.5;border:1px solid var(--border);background:var(--surface-2)"></div>
 
             <div class="card-footer">
               <span class="dim" style="font-size:11.5px">Tự động cập nhật lời dịch &amp; từ điển IPA</span>
@@ -1411,6 +1419,8 @@ async function refreshAll(opts={}){
   const b = await api('/api/bootstrap');
   state.projects = b.projects || [];
   state.voices = b.voices || [];
+  state.stylePresets = b.style_presets || [];
+  state.topics = b.topics || [];
   state.config = b.config || {};
   renderConfig();
   renderProjects();
@@ -1946,6 +1956,29 @@ function renderManual(preserved={}){
   const pt = p.prompt_text || '';
   document.getElementById('promptBox').value = pt;
   document.getElementById('promptStats').textContent = pt ? `(${(pt.length/1024).toFixed(1)} KB)` : '(chưa tạo)';
+
+  const styleSel = document.getElementById('promptStyle');
+  if(styleSel && state.stylePresets){
+    styleSel.innerHTML = state.stylePresets.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('');
+    styleSel.value = p.project_config?.style || state.config?.style || 'auto';
+  }
+  const topicSel = document.getElementById('promptTopic');
+  if(topicSel){
+    const topics = state.topics || [];
+    topicSel.innerHTML = `<option value="">Glossary: AI tự chọn</option>` +
+      topics.map(t => `<option value="${esc(t)}">Glossary: ${esc(t)}</option>`).join('');
+    topicSel.value = p.project_config?.topic || '';
+  }
+  const btnTerms = document.getElementById('btnSaveTerms');
+  if(btnTerms){
+    const nTerms = p.terms_count || 0;
+    btnTerms.style.display = nTerms > 0 ? 'inline-flex' : 'none';
+    btnTerms.textContent = `Lưu ${nTerms} thuật ngữ`;
+  }
+  if(!preserved.keepValidation){
+    const vb = document.getElementById('validationBox');
+    if(vb) vb.style.display = 'none';
+  }
   if(preserved.savedReply != null){
     document.getElementById('replyBox').value = preserved.savedReply;
   } else {
@@ -2181,6 +2214,55 @@ async function applyQcFix(andRun){
   }catch(e){ toast(e.message, false); }
 }
 
+function renderValidation(val){
+  const vb = document.getElementById('validationBox');
+  if(!vb) return;
+  if(!val){ vb.style.display = 'none'; return; }
+  vb.style.display = 'block';
+  const summary = val.summary || [];
+  if(!summary.length){
+    vb.style.borderColor = 'rgba(34,197,94,0.35)';
+    vb.innerHTML = `<span style="color:var(--ok-text);font-weight:600">✓ Kiểm tra tự động (Python): sạch 100% — không lỗi thuật ngữ, định dạng hay xưng hô.</span>`;
+  } else {
+    vb.style.borderColor = 'rgba(245,158,11,0.4)';
+    vb.innerHTML = `<div style="color:var(--warn-text);font-weight:600;margin-bottom:4px">Kiểm tra tự động (Python) — ${val.warning_count || 0} cảnh báo:</div>` +
+      `<ul style="margin:0;padding-left:16px;color:var(--text-secondary)">` +
+      summary.map(s => `<li>${esc(s)}</li>`).join('') + `</ul>`;
+  }
+}
+
+async function regeneratePrompt(){
+  if(!state.curId) return;
+  try{
+    const style = document.getElementById('promptStyle')?.value || 'auto';
+    const topic = document.getElementById('promptTopic')?.value || '';
+    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/regenerate-prompt`, {
+      method:'POST',
+      body:JSON.stringify({style, topic}),
+    });
+    const pt = res.prompt_text || '';
+    document.getElementById('promptBox').value = pt;
+    document.getElementById('promptStats').textContent = pt ? `(${(pt.length/1024).toFixed(1)} KB)` : '(chưa tạo)';
+    if(state.proj){
+      state.proj.prompt_text = pt;
+      state.proj.project_config = {...(state.proj.project_config || {}), style: res.style, topic: res.topic};
+    }
+    toast(`Đã tạo lại Prompt (${res.style}${res.topic ? ' · glossary ' + res.topic : ''})!`);
+  }catch(e){ toast(e.message, false); }
+}
+
+async function saveTermsToGlossary(){
+  if(!state.curId) return;
+  try{
+    const topic = document.getElementById('promptTopic')?.value || '';
+    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/save-terms`, {
+      method:'POST',
+      body:JSON.stringify({topic}),
+    });
+    toast(`Đã lưu +${res.added} thuật ngữ mới vào ${res.target} (tổng ${res.total} mục).`);
+  }catch(e){ toast(e.message, false); }
+}
+
 async function importReply(andRun=false){
   if(!state.curId) return;
   try{
@@ -2191,17 +2273,22 @@ async function importReply(andRun=false){
     if(res.ok){
       const lf = res.length_fix || {short: [], long: [], prompt_text: ''};
       const nFix = (lf.short || []).length + (lf.long || []).length;
+      const nWarn = res.validation?.warning_count || 0;
       if(nFix && !andRun){
         let copied = false;
         try{ await navigator.clipboard.writeText(lf.prompt_text); copied = true; }catch(_e){}
-        toast(`Đã nhập ${res.total} câu, nhưng ${lf.short.length} câu quá ngắn và ${lf.long.length} câu quá dài. `
+        toast(`Đã nhập ${res.total} câu, nhưng ${lf.short.length} câu quá ngắn và ${lf.long.length} câu quá dài`
+          + (nWarn ? ` (${nWarn} cảnh báo Python)` : '') + '. '
           + (copied ? 'Đã copy prompt sửa độ dài: dán vào cùng cuộc trò chuyện ChatGPT, rồi dán nối kết quả xuống cuối ô trả lời và bấm nhập lại.'
                     : 'Xem manual/fix_length.txt để hỏi lại ChatGPT.'), false, 12000);
       } else {
-        toast(`Đã nhập đủ ${res.total} câu & ${res.phonemes_count} mục IPA!` + (nFix ? ` (${nFix} câu lệch độ dài)` : ''));
+        toast(`Đã nhập đủ ${res.total} câu & ${res.phonemes_count} mục IPA!`
+          + (nFix ? ` (${nFix} câu lệch độ dài)` : '')
+          + (nWarn ? ` · ${nWarn} cảnh báo Python` : ''));
       }
       state.replyDirty = false;
       await selectProject(state.curId, {force: true});
+      renderValidation(res.validation);
       if(andRun){
         const c = readAudioCfg();
         await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'run', source:state.curId, voice:c.voice, mode:c.mode})});

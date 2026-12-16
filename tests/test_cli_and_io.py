@@ -677,21 +677,23 @@ def test_load_ipa_phonemes_filters_redundant_oxford_but_keeps_real_fixes(tmp_pat
 
     # Mô phỏng phonemes.json sinh từ ChatGPT kiểu Oxford (như ở video RabbitMQ)
     (tmp_path / "phonemes.json").write_text(json.dumps({
-        "CLI": "ˌsiː ɛl ˈaɪ",         # Oxford trùng âm với phonemes_en.csv -> phải giữ sˌiːˈɛlˈaɪ của CSV
+        "CLI": "ˌsiː ɛl ˈaɪ",         # Oxford trùng âm với phonemes_en.csv -> phải giữ sˈiː ˈɛl ˈaɪ của CSV
         "file": "faɪl",               # Oxford thiếu trọng âm -> nhường sea-g2p gốc (fˈaɪl)
         "server": "ˈsɝvɚ",            # Oxford có ɝ OOV + sai vị trí ˈ -> nhường sea-g2p gốc (sˈɜːvɚ)
         "terminal": "ˈtɝmɪnəl",       # Oxford có ɝ OOV -> nhường sea-g2p gốc (tˈɜːmɪnəl)
         "Docker": "ˈdɑkɚ",            # Oxford -> nhường sea-g2p gốc (dˈɑːkɚ)
         "consume": "kənˈsuːm",        # Oxford -> nhường sea-g2p gốc (kənsˈuːm)
-        "RabbitMQ": "ˈɹæbɪt ɛm kjuː", # sea-g2p Việt hóa MQ -> PHẢI giữ lại!
+        "RabbitMQ": "ˈɹæbɪt ɛm kjuː", # Oxford trùng âm với phonemes_en.csv -> phải giữ ɹˈæbɪt ˈɛm kjˈuː của CSV
+        "ActiveMQ": "ˈæktɪv ɛm kjuː", # Chưa có trong CSV & sea-g2p Việt hóa MQ -> PHẢI giữ lại!
         "CustomV": "ˈviːt",           # Khác hẳn âm gốc -> PHẢI giữ lại!
     }, ensure_ascii=False), encoding="utf-8")
 
     merged = load_ipa_phonemes(cli.ROOT, work=tmp_path)
-    assert merged["cli"] == "sˌiːˈɛlˈaɪ"
+    assert merged["cli"] == "sˈiː ˈɛl ˈaɪ"
+    assert merged["rabbitmq"] == "ɹˈæbɪt ˈɛm kjˈuː"
     for redundant in ("file", "server", "terminal", "Docker", "consume"):
         assert redundant not in merged and redundant.lower() not in merged
-    assert merged["RabbitMQ"] == "ˈɹæbɪt ɛm kjuː"
+    assert merged["ActiveMQ"] == "ˈæktɪv ɛm kjuː"
     assert merged["CustomV"] == "ˈviːt"
 
     # Kiểm chứng chuỗi IPA cuối cùng đưa vào VieNeu sạch hoàn toàn, không còn ɝ và CLI giữ chuẩn espeak
@@ -701,7 +703,7 @@ def test_load_ipa_phonemes_filters_redundant_oxford_but_keeps_real_fixes(tmp_pat
         phoneme_dict=pdict,
     )
     assert "ɝ" not in ipa
-    assert "sˌiːˈɛlˈaɪ" in ipa
+    assert "sˈiː ˈɛl ˈaɪ" in ipa
     assert "fˈaɪl" in ipa
     assert "sˈɜːvɚ" in ipa
     assert "tˈɜːmɪnəl" in ipa

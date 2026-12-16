@@ -74,7 +74,7 @@ def _rel(p: Path, root: Path) -> str:
 
 # ---------------------------------------------------------------- cấu hình
 
-PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "weak_background_volume")
+PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "weak_background_volume", "style", "topic")
 
 
 def load_project_config(work: Path) -> dict:
@@ -90,26 +90,35 @@ def load_project_config(work: Path) -> dict:
 
 
 def save_project_config(work: Path, updates: dict) -> dict:
-    """Lưu cấu hình riêng theo từng video vào work/<id>/project.json (giọng, chế độ trộn, âm lượng)."""
+    """Lưu cấu hình riêng theo từng video vào work/<id>/project.json (giọng, chế độ trộn, âm lượng, phong cách, chủ đề)."""
     cur = load_project_config(work)
     for k in PROJECT_CFG_KEYS:
-        if k in updates and updates[k] is not None:
-            cur[k] = updates[k]
+        if k in updates:
+            if updates[k] is None or updates[k] == "":
+                cur.pop(k, None)
+            else:
+                cur[k] = updates[k]
     write_json(work / "project.json", cur)
     return cur
 
 
 def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
-    """Áp dụng cấu hình riêng của dự án (project.json); cờ dòng lệnh (--voice, --mode) luôn được ưu tiên và tự lưu lại."""
+    """Áp dụng cấu hình riêng của dự án (project.json); cờ dòng lệnh (--voice, --mode, --style, --topic) luôn được ưu tiên và tự lưu lại."""
     proj = load_project_config(work)
     explicit_mode = bool(getattr(args, "mode", None)) or (getattr(args, "keep_music", None) is not None)
     explicit_voice = bool(getattr(args, "voice", None))
+    explicit_style = bool(getattr(args, "style", None))
+    explicit_topic = bool(getattr(args, "topic", None))
 
     if not explicit_mode and proj.get("mode") in ("long_tieng", "thuyet_minh"):
         cfg["mode"] = proj["mode"]
     if not explicit_voice and proj.get("voice"):
         cfg.setdefault("tts", {}).setdefault("vieneu", {})["voice"] = str(proj["voice"])
         cfg["tts"]["vieneu"]["use_ref_audio"] = False
+    if not explicit_style and proj.get("style"):
+        cfg.setdefault("translate", {})["style"] = proj["style"]
+    if not explicit_topic and proj.get("topic"):
+        cfg["topic"] = str(proj["topic"])
     mix_cfg = cfg.setdefault("mix", {})
     for key in ("original_volume", "background_volume", "weak_background_volume"):
         if proj.get(key) is not None:
@@ -120,6 +129,10 @@ def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
         to_save["mode"] = cfg["mode"]
     if explicit_voice:
         to_save["voice"] = cfg["tts"]["vieneu"]["voice"]
+    if explicit_style:
+        to_save["style"] = cfg["translate"]["style"]
+    if explicit_topic:
+        to_save["topic"] = cfg["topic"]
     if to_save:
         save_project_config(work, to_save)
     return cfg
@@ -147,6 +160,8 @@ def load_config(path: Path, args) -> dict:
         cfg["translate"]["provider"] = args.provider
     if getattr(args, "topic", None):
         cfg["topic"] = args.topic
+    if getattr(args, "style", None):
+        cfg["translate"]["style"] = args.style
     if cfg["mode"] not in ("thuyet_minh", "long_tieng"):
         raise SystemExit(f"mode không hợp lệ: {cfg['mode']} (thuyet_minh | long_tieng)")
     return cfg
@@ -552,7 +567,7 @@ def cmd_export_translate(args) -> int:
 
     prep = argparse.Namespace(
         config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice, provider="manual",
-        mode=args.mode, keep_music=args.keep_music, topic=args.topic,
+        mode=args.mode, keep_music=args.keep_music, topic=args.topic, style=getattr(args, "style", None),
         source=args.source, redo=[], redo_from=None, until="segment",
     )
     rc = run_pipeline(prep)
@@ -560,8 +575,11 @@ def cmd_export_translate(args) -> int:
         return rc
     cfg = load_config(Path(args.config).resolve(), prep)
     work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    apply_project_config(cfg, work, prep)
     eng = cfg["tts"].get("engine", "vieneu")
-    prompt_path, reply_path = export_manual_prompt(work, ROOT, align_cfg=cfg["align"], topic=cfg.get("topic"), engine=eng)
+    prompt_path, reply_path = export_manual_prompt(
+        work, ROOT, align_cfg=cfg["align"], topic=cfg.get("topic"), engine=eng, style=cfg["translate"].get("style"),
+    )
     copied = _copy_clipboard(prompt_path.read_text(encoding="utf-8")) if args.clip else False
     n_sents = len(read_json(work / "sentences.json"))
     fmt_lbl = "IPA cho VieNeu-TTS"
@@ -583,6 +601,7 @@ def cmd_import_translate(args) -> int:
     setup_env(cfg)
     setup_logging(args.verbose)
     work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    apply_project_config(cfg, work, args)
     if not (work / "sentences.json").exists():
         log.error("Chưa thấy %s. Hãy chạy 'python -m dub export-translate \"%s\"' trước.",
                   work / "sentences.json", args.source)
@@ -594,6 +613,7 @@ def cmd_import_translate(args) -> int:
                 work, ROOT,
                 reply_path=Path(args.reply) if args.reply else None,
                 align_cfg=cfg["align"], topic=cfg.get("topic"), engine=eng,
+                style=cfg["translate"].get("style"),
             )
     except (WorkLockError, FileNotFoundError, ValueError) as exc:
         log.error("%s", exc)
@@ -631,6 +651,11 @@ def cmd_import_translate(args) -> int:
         log.warning("Nên sửa trước khi đọc TTS: dán %s vào cùng cuộc trò chuyện ChatGPT, dán nối JSON trả về xuống cuối "
                     "%s rồi chạy lại import-translate.", lf["path"],
                     Path(args.reply) if args.reply else (work / "manual" / "reply.txt"))
+    val = res.get("validation") or {}
+    if val.get("summary"):
+        log.warning("Kiểm tra tự động (Python) phát hiện %d cảnh báo:", int(val.get("warning_count", 0)))
+        for line in val["summary"]:
+            log.warning("  - %s", line)
     if args.run:
         run_args = argparse.Namespace(
             config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice, provider="manual",
@@ -872,6 +897,33 @@ def cmd_delete(args) -> int:
     return 0
 
 
+def cmd_save_terms(args) -> int:
+    from dub.download import video_id
+    from dub.translate import save_terms_to_glossary
+
+    cfg = load_config(Path(args.config).resolve(), args)
+    setup_logging(args.verbose)
+    work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    if not (work / "terms.json").exists():
+        log.error("Chưa thấy %s. Hãy nhập bản dịch (import-translate) trước.", work / "terms.json")
+        return 1
+    if getattr(args, "to", None):
+        target = Path(args.to)
+        if not target.is_absolute():
+            target = ROOT / target
+    elif cfg.get("topic"):
+        name = str(cfg["topic"]).split(",")[0].strip()
+        target = ROOT / "glossaries" / (name if name.endswith(".csv") else f"{name}.csv")
+    else:
+        target = ROOT / "glossary.csv"
+    res = save_terms_to_glossary(work, target, overwrite=bool(getattr(args, "overwrite", False)))
+    print(
+        f"Đã lưu thuật ngữ từ {work.name} -> {res['path']} "
+        f"(+{res['added']} mới, {res['updated']} cập nhật, {res['skipped']} giữ nguyên; tổng {res['total']} mục)."
+    )
+    return 0
+
+
 def cmd_web(args) -> int:
     from dub.web import serve
 
@@ -895,8 +947,9 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("--keep-music", action=argparse.BooleanOptionalAction, default=None,
                         help="tách giọng gốc giữ nhạc nền (--keep-music = long_tieng, --no-keep-music = thuyet_minh)")
     common.add_argument("--topic", help="chủ đề glossary trong glossaries/ (ví dụ: tech, finance, science; cách nhau bằng dấu phẩy)")
+    common.add_argument("--style", help="phong cách dịch (auto, technical_explainer, tutorial, ted_talk, podcast, lecture, interview, conference_talk)")
 
-    subcmds = ("check", "voices", "audit-terms", "qc-report", "fix-qc", "publish-pack", "delete", "web",
+    subcmds = ("check", "voices", "audit-terms", "qc-report", "fix-qc", "publish-pack", "save-terms", "delete", "web",
                "prepare-voice", "measure-rate", "export-translate", "import-translate")
     if argv and argv[0] in subcmds:
         p = argparse.ArgumentParser(prog="python -m dub " + argv[0], parents=[common])
@@ -925,6 +978,10 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--export-prompt", action="store_true", help="xuất prompt cho ChatGPT/Claude (chế độ manual)")
             p.add_argument("--clip", action="store_true", help="dùng kèm --export-prompt để copy vào clipboard")
             p.add_argument("--apply", action="store_true", help="nhập JSON biên tập xuất bản từ reply vào out/youtube_meta.txt")
+        elif argv[0] == "save-terms":
+            p.add_argument("source", help="link YouTube, file video, hoặc video_id")
+            p.add_argument("--to", help="đường dẫn file CSV đích (mặc định: glossaries/<topic>.csv hoặc glossary.csv)")
+            p.add_argument("--overwrite", action="store_true", help="ghi đè bản dịch đã có trong glossary đích")
         elif argv[0] == "delete":
             p.add_argument("source", help="mã video_id hoặc link YouTube của dự án cần xóa sạch trong work/")
             p.add_argument("-y", "--yes", action="store_true", help="xóa ngay không hỏi xác nhận")
@@ -942,7 +999,8 @@ def main(argv: list[str] | None = None) -> int:
         args = p.parse_args(argv[1:])
         return {
             "check": cmd_check, "voices": cmd_voices, "audit-terms": cmd_audit_terms, "qc-report": cmd_qc_report,
-            "fix-qc": cmd_fix_qc, "publish-pack": cmd_publish_pack, "delete": cmd_delete, "web": cmd_web,
+            "fix-qc": cmd_fix_qc, "publish-pack": cmd_publish_pack, "save-terms": cmd_save_terms,
+            "delete": cmd_delete, "web": cmd_web,
             "prepare-voice": cmd_prepare_voice, "measure-rate": cmd_measure_rate,
             "export-translate": cmd_export_translate, "import-translate": cmd_import_translate,
         }[argv[0]](args)

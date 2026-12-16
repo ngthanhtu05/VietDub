@@ -44,6 +44,7 @@ def test_manual_prompt_puts_target_first_and_asks_model_to_count(tmp_path):
         assert list(json.loads(row)) == ["id", "sec", "target_syllables", "min_syllables", "max_syllables", "en"]
         assert '"syl"' in txt  # yêu cầu mô hình tự đếm âm tiết từng câu
         assert "không phải mục tiêu" in txt  # min/max chỉ là giới hạn, không nhắm vào sàn
+        assert "```json" in txt and "nút Copy" in txt  # yêu cầu bọc code block để hiện nút Copy trên ChatGPT/Claude
 
 
 def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
@@ -201,3 +202,159 @@ def test_follow_up_prompts_reuse_the_terms_the_llm_chose(tmp_path):
     res2 = import_manual_reply(work, ROOT, align_cfg={}, engine="vieneu")
     fix = res2["length_fix"]["path"].read_text(encoding="utf-8")
     assert "deep learning → học sâu" in fix
+    # Ngữ cảnh câu kề (next_vi) được đính kèm để sửa độ dài mà không đứt mạch nói
+    assert '"next_vi": "Rồi mở một pull request nhé."' in fix
+
+
+def test_modular_prompts_priority_asr_guardrail_and_semantic_punctuation():
+    # Kiểm tra các cải tiến P0/P1/P2 trên toàn bộ bộ prompt (thủ công + tự động)
+    manual = (ROOT / "prompts" / "manual_translate.md").read_text(encoding="utf-8")
+    assert "## 1. HỒ SƠ VIDEO & PHONG CÁCH" in manual
+    assert "## 2. THỨ TỰ ƯU TIÊN & QUY TRÌNH DỊCH" in manual
+    assert "Global Flow" in manual
+    assert "Phân biệt sửa lỗi nhận dạng giọng nói với sửa kiến thức" in manual
+    assert "14 chữ" not in manual  # đã bỏ quy tắc chèn dấu phẩy máy móc theo số chữ
+    assert "KHÔNG chèn dấu phẩy máy móc" in manual
+
+    for name in ("translate", "edit", "shorten", "expand"):
+        txt = (ROOT / "prompts" / f"{name}.md").read_text(encoding="utf-8")
+        assert "14 chữ" not in txt
+        assert "Thứ tự ưu tiên" in txt
+
+
+def test_style_presets_topic_glossary_filter_and_verified_ipa_hint(tmp_path):
+    from dub.translate import save_terms_to_glossary
+
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / "meta.json").write_text(json.dumps({"title": "RabbitMQ Talk", "channel": "TED", "duration": 10.0}),
+                                    encoding="utf-8")
+    (work / "sentences.json").write_text(json.dumps([
+        {"id": 1, "start": 0.0, "end": 5.0, "text": "RabbitMQ uses AMQP and a CLI tool inside a Docker container."},
+        {"id": 2, "start": 5.2, "end": 9.5, "text": "You may deploy it to a server with an API."},
+    ]), encoding="utf-8")
+
+    # 1. Preset ted_talk đổi xưng hô sang "tôi" – "các bạn" (không ép "mình")
+    p_ted, _ = export_manual_prompt(work, ROOT, align_cfg={}, engine="vieneu", style="ted_talk")
+    txt_ted = p_ted.read_text(encoding="utf-8")
+    assert "Loại video: ted_talk" in txt_ted
+    assert 'xưng "tôi"' in txt_ted
+    # Tự động liệt kê từ đã có trong từ điển xác minh phonemes_en.csv xuất hiện trong video
+    assert "Từ điển phát âm xác minh của hệ thống đã có sẵn" in txt_ted
+    assert "AMQP" in txt_ted and "CLI" in txt_ted and "RabbitMQ" in txt_ted
+
+    # 2. Dict tùy biến phong cách + glossary chủ đề tech chỉ lọc đúng thuật ngữ xuất hiện trong video
+    p_custom, _ = export_manual_prompt(
+        work, ROOT, align_cfg={}, topic="tech", engine="vieneu",
+        style={"video_type": "conference_talk", "formality": "formal", "address": "tôi – quý vị"},
+    )
+    txt_custom = p_custom.read_text(encoding="utf-8")
+    assert "Loại video: conference_talk | Mức độ trang trọng: formal" in txt_custom
+    assert "tôi – quý vị" in txt_custom
+    assert "THUẬT NGỮ DÙNG CHUNG TỪ GLOSSARY CHỦ ĐỀ" in txt_custom
+    assert "Docker" in txt_custom and "container" in txt_custom
+    assert "Kubernetes" not in txt_custom and "Stack Overflow" not in txt_custom  # không phình prompt
+
+    # 3. Lưu terms.json sang glossary dùng chung mà không ghi đè mục cũ
+    (work / "terms.json").write_text(json.dumps([
+        {"en": "Docker", "vi": "Docker mới"},
+        {"en": "message broker", "vi": "message broker"},
+    ], ensure_ascii=False), encoding="utf-8")
+    dst_csv = tmp_path / "glossaries" / "custom.csv"
+    dst_csv.parent.mkdir()
+    dst_csv.write_text("en,vi,doc_la\nDocker,Docker,đóc cơ\n", encoding="utf-8")
+    saved = save_terms_to_glossary(work, dst_csv, overwrite=False)
+    assert saved["added"] == 1 and saved["skipped"] == 1 and saved["total"] == 2
+    csv_txt = dst_csv.read_text(encoding="utf-8")
+    assert "Docker,Docker,đóc cơ" in csv_txt and "message broker,message broker," in csv_txt
+
+
+def test_python_validator_catches_terms_plurals_format_pronouns_ipa_and_duplicates(tmp_path):
+    from dub.translate import validate_translation
+
+    rows = [
+        {"id": 1, "start": 0.0, "end": 4.0, "en": "RabbitMQ manages a queue for servers.",
+         "vi": "RabbitMQ giúp mình quản lý queue cho các servers."},
+        {"id": 2, "start": 4.2, "end": 8.0, "en": "It sends data quickly.",
+         "vi": "RabbitMQ giúp mình gửi **dữ liệu** rất nhanh 🚀"},
+        {"id": 3, "start": 8.2, "end": 12.0, "en": "It scales well.",
+         "vi": "RabbitMQ giúp tôi mở rộng tốt hơn."},
+        {"id": 4, "start": 12.2, "end": 15.0, "en": "It runs on Docker.",
+         "vi": "Nó chạy trên nhiều APIs."},
+    ]
+    raw = json.dumps({
+        "terms": [{"en": "queue", "vi": "hàng đợi"}, {"en": "server", "vi": "server"}],
+        "phonemes": {"BadWord": "tiếng việt 123", "file": "faɪl"},
+        "sentences": [
+            {"id": 1, "syl": 10, "vi": rows[0]["vi"]},
+            {"id": 1, "syl": 2, "vi": rows[0]["vi"]},  # trùng ID trong cùng 1 khối + tự đếm sai lệch >= 4 âm tiết
+            {"id": 2, "syl": 10, "vi": rows[1]["vi"]},
+            {"id": 3, "syl": 9, "vi": rows[2]["vi"]},
+            {"id": 4, "syl": 6, "vi": rows[3]["vi"]},
+            {"id": 99, "syl": 3, "vi": "ID lạ"},
+        ],
+    }, ensure_ascii=False)
+    val = validate_translation(
+        rows,
+        terms=[{"en": "queue", "vi": "hàng đợi"}, {"en": "server", "vi": "server"}],
+        phonemes={"BadWord": "tiếng việt 123", "file": "faɪl"},
+        root=ROOT,
+        raw_text=raw,
+    )
+    assert val["ok"] is False
+    assert val["duplicate_ids"] == [1]
+    assert val["unknown_ids"] == [99]
+    assert any(x["id"] == 1 and x["term"] == "queue" for x in val["term_issues"])
+    assert any(x["id"] == 1 and "servers" in x["reason"] for x in val["term_issues"])
+    assert any(x["id"] == 4 and "APIs" in x["reason"] for x in val["term_issues"])
+    assert any(x["id"] == 2 and "markdown" in x["reason"] for x in val["format_issues"])
+    assert any(x["id"] == 2 and "emoji" in x["reason"] for x in val["format_issues"])
+    assert any(x["id"] == 3 and "trộn xưng hô" in x["reason"] for x in val["style_issues"])
+    assert any(x["id"] == 3 and "3 câu liên tiếp" in x["reason"] for x in val["style_issues"])
+    assert any(x["id"] == 4 and "Nó" in x["reason"] for x in val["style_issues"])
+    assert any(x["term"] == "BadWord" for x in val["ipa_invalid"])
+    assert "file" in val["ipa_redundant"]
+    assert any(x["id"] == 1 for x in val["syl_mismatch"])
+
+
+def test_web_regenerate_prompt_save_terms_and_validation(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from dub.web import create_app
+
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "manual_translate.md").write_text(
+        (ROOT / "prompts" / "manual_translate.md").read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "glossaries").mkdir()
+    (tmp_path / "glossaries" / "tech.csv").write_text("en,vi,doc_la\nDocker,Docker,đóc cơ\n", encoding="utf-8")
+    (tmp_path / "phonemes_en.csv").write_text("term,ipa\ncli,sˈiː ˈɛl ˈaɪ\n", encoding="utf-8")
+    work = tmp_path / "work" / "dQw4w9WgXcQ"
+    work.mkdir(parents=True)
+    _write_project(work)
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("work_dir: work\nalign: {}\n", encoding="utf-8")
+    client = TestClient(create_app(config_path=cfg_file, root=tmp_path))
+
+    boot = client.get("/api/bootstrap").json()
+    assert any(s["id"] == "ted_talk" for s in boot["style_presets"])
+    assert "tech" in boot["topics"]
+
+    regen = client.post("/api/project/dQw4w9WgXcQ/regenerate-prompt",
+                        json={"style": "lecture", "topic": "tech"}).json()
+    assert regen["ok"] is True and regen["style"] == "lecture" and regen["topic"] == "tech"
+    assert "Loại video: lecture" in regen["prompt_text"]
+
+    reply = json.dumps({
+        "terms": [{"en": "queue", "vi": "hàng đợi"}],
+        "phonemes": {},
+        "sentences": [
+            {"id": 1, "syl": 22, "vi": "Hôm nay tôi muốn chia sẻ với các bạn một cách rất hay để tiết kiệm thời gian mỗi ngày."},
+            {"id": 2, "syl": 8, "vi": "Ghi chú nhanh một chút nhé các bạn."},
+            {"id": 3, "syl": 10, "vi": "Cảm ơn các bạn đã theo dõi video nhé."},
+        ],
+    }, ensure_ascii=False)
+    imp = client.post("/api/project/dQw4w9WgXcQ/import-reply", json={"reply_text": reply}).json()
+    assert imp["ok"] is True and imp["validation"]["ok"] is True
+
+    sv = client.post("/api/project/dQw4w9WgXcQ/save-terms", json={"topic": "tech"}).json()
+    assert sv["ok"] is True and sv["added"] == 1 and "tech.csv" in sv["target"]

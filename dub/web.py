@@ -361,7 +361,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     from dub.cli import load_project_config, save_project_config
     from dub.prosody import infer_speaker_gender
     from dub.publish import apply_publish_llm, export_publish_prompt, run_publish_pack
-    from dub.translate import apply_partial_reply, export_qc_fix_prompt, import_manual_reply
+    from dub.translate import (STYLE_PRESETS, apply_partial_reply, available_topics, export_manual_prompt,
+                               export_qc_fix_prompt, import_manual_reply, load_terms, normalize_style_config,
+                               save_terms_to_glossary)
     from dub.tts import audit_terms, list_vieneu_voices_meta
 
     app_root = (root or ROOT).resolve()
@@ -405,8 +407,12 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "weak_background_volume": float((cfg.get("mix") or {}).get("weak_background_volume", 0.45)),
                 "dynamic_timeline": bool((cfg.get("align") or {}).get("dynamic_timeline", True)),
                 "prosody_enabled": bool((cfg.get("prosody") or {}).get("enabled", True)),
+                "style": normalize_style_config((cfg.get("translate") or {}).get("style")).get("preset", "auto"),
+                "topic": str(cfg.get("topic") or ""),
             },
             "voices": voices,
+            "style_presets": [{"id": k, "label": v["label"]} for k, v in STYLE_PRESETS.items()],
+            "topics": available_topics(app_root),
             "projects": list_projects(_work_root()),
             "job": jobs.status(),
         }
@@ -495,6 +501,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                                        else (cfg.get("mix") or {}).get("background_volume", 1.0)),
             "weak_background_volume": float(proj_ov.get("weak_background_volume") if proj_ov.get("weak_background_volume") is not None
                                             else (cfg.get("mix") or {}).get("weak_background_volume", 0.45)),
+            "style": normalize_style_config(proj_ov.get("style") or (cfg.get("translate") or {}).get("style")).get("preset", "auto"),
+            "topic": str(proj_ov.get("topic") if proj_ov.get("topic") is not None else (cfg.get("topic") or "")),
             "has_override": bool(proj_ov),
         }
         med_f0 = (prosody.get("baseline") or {}).get("median_f0_hz") if prosody else None
@@ -509,6 +517,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "prosody": {"baseline": prosody.get("baseline"), "styles": prosody.get("style_counts")} if prosody else None,
             "speaker_gender": infer_speaker_gender(med_f0),
             "project_config": eff_proj_cfg,
+            "terms_count": len(load_terms(work)),
             "terms_audit": terms,
             "phonemes": phonemes,
             "youtube_meta": yt_meta,
@@ -537,6 +546,10 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                     updates["background_volume"] = round(max(0.0, min(2.0, float(body["background_volume"]))), 2)
                 if body.get("weak_background_volume") is not None:
                     updates["weak_background_volume"] = round(max(0.0, min(1.5, float(body["weak_background_volume"]))), 2)
+                if "style" in body and body.get("style") is not None:
+                    updates["style"] = str(body["style"]).strip()
+                if "topic" in body:
+                    updates["topic"] = str(body.get("topic") or "").strip()
                 saved = save_project_config(work, updates) if updates else load_project_config(work)
                 return {"ok": True, "project_config": saved}
         except WorkLockError as exc:
@@ -630,6 +643,65 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/project/{vid}/regenerate-prompt")
+    def api_regenerate_prompt(vid: str, body: dict = Body(default={})):
+        try:
+            work = _safe_work(_work_root(), vid)
+            if not (work / "sentences.json").exists():
+                raise FileNotFoundError("Chưa có sentences.json — hãy chạy tải & nhận dạng giọng nói trước.")
+            with work_lock(work):
+                cfg = _load_cfg()
+                proj_ov = load_project_config(work)
+                updates: dict[str, Any] = {}
+                if "style" in body and body.get("style") is not None:
+                    updates["style"] = str(body["style"]).strip() or "auto"
+                if "topic" in body:
+                    updates["topic"] = str(body.get("topic") or "").strip()
+                if updates:
+                    proj_ov = save_project_config(work, updates)
+                eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
+                eff_topic = proj_ov.get("topic") if "topic" in proj_ov else (cfg.get("topic") or None)
+                prompt_p, _ = export_manual_prompt(
+                    work, app_root, align_cfg=cfg.get("align"), topic=eff_topic or None,
+                    engine="vieneu", style=eff_style,
+                )
+                return {
+                    "ok": True,
+                    "prompt_text": prompt_p.read_text(encoding="utf-8"),
+                    "style": normalize_style_config(eff_style).get("preset", "auto"),
+                    "topic": str(eff_topic or ""),
+                }
+        except WorkLockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/project/{vid}/save-terms")
+    def api_save_terms(vid: str, body: dict = Body(default={})):
+        try:
+            work = _safe_work(_work_root(), vid)
+            if not (work / "terms.json").exists():
+                raise FileNotFoundError("Chưa có terms.json — hãy nhập JSON bản dịch trước.")
+            topic = str(body.get("topic") or "").strip()
+            if topic:
+                safe_name = re.sub(r"[^A-Za-z0-9_-]", "", topic)
+                if not safe_name:
+                    raise ValueError("Tên chủ đề glossary không hợp lệ.")
+                target = app_root / "glossaries" / f"{safe_name}.csv"
+            else:
+                target = app_root / "glossary.csv"
+            res = save_terms_to_glossary(work, target, overwrite=bool(body.get("overwrite", False)))
+            return {
+                "ok": True,
+                "added": res["added"],
+                "updated": res["updated"],
+                "skipped": res["skipped"],
+                "total": res["total"],
+                "target": str(res["path"].relative_to(app_root)),
+            }
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/project/{vid}/import-reply")
     def api_import_reply(vid: str, body: dict = Body(...)):
         try:
@@ -639,9 +711,13 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 reply_p.parent.mkdir(parents=True, exist_ok=True)
                 reply_p.write_text(str(body.get("reply_text") or ""), encoding="utf-8")
                 cfg = _load_cfg()
+                proj_ov = load_project_config(work)
+                eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
+                eff_topic = proj_ov.get("topic") if "topic" in proj_ov else (cfg.get("topic") or None)
                 res = import_manual_reply(
                     work, app_root, reply_path=reply_p,
-                    align_cfg=cfg.get("align"), topic=cfg.get("topic"), engine="vieneu",
+                    align_cfg=cfg.get("align"), topic=eff_topic or None, engine="vieneu",
+                    style=eff_style,
                 )
                 rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if res.get("ok") else None
                 lf = res.get("length_fix") or {}
@@ -649,7 +725,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                               "prompt_text": lf["path"].read_text(encoding="utf-8") if lf.get("path") else ""}
                 return {"ok": bool(res.get("ok")), "total": res.get("total"), "missing": res.get("missing", []),
                         "phonemes_count": res.get("phonemes_count", 0), "terms_audit": rep,
-                        "length_fix": length_fix}
+                        "length_fix": length_fix, "validation": res.get("validation")}
         except WorkLockError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
