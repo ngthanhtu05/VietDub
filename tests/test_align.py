@@ -143,3 +143,143 @@ def test_qc_evaluate_timeline_metrics_and_flags():
     assert any("CER" in x for x in by_id[5]["issues"])
     summary = format_qc_summary(rep, by_id={s["id"]: s for s in sentences})
     assert "QC tự động: đạt 2/5 câu" in summary
+
+
+def test_qc_proportional_excess_silence_for_long_sentences():
+    from dub.qc import evaluate_timeline
+
+    sentences = [
+        {"id": 1, "start": 0.0, "end": 4.0, "vi": "Câu ngắn bốn giây."},
+        {"id": 2, "start": 4.5, "end": 14.5, "vi": "Câu thuyết trình dài mười giây có nhịp nghỉ lấy hơi ở cuối."},
+        {"id": 3, "start": 15.0, "end": 25.0, "vi": "Câu thuyết trình dài mười giây nhưng bị đọc cụt quá nhiều."},
+        {"id": 4, "start": 25.5, "end": 28.0, "vi": "Câu kết thúc."},
+    ]
+    # Câu 1 (4s): dư 580ms -> vượt ngưỡng 500ms -> FAIL
+    # Câu 2 (10s): dư 720ms -> trong ngưỡng 8% (800ms) -> PASS
+    # Câu 3 (10s): dư 950ms -> vượt 800ms -> FAIL
+    timeline = [
+        {"id": 1, "start": 0.0, "duration": 3.42, "speed": 0.90, "orig_start": 0.0, "orig_end": 4.0},
+        {"id": 2, "start": 4.5, "duration": 9.28, "speed": 0.90, "orig_start": 4.5, "orig_end": 14.5},
+        {"id": 3, "start": 15.0, "duration": 9.05, "speed": 0.90, "orig_start": 15.0, "orig_end": 25.0},
+        {"id": 4, "start": 25.5, "duration": 2.4, "speed": 1.0, "orig_start": 25.5, "orig_end": 28.0},
+    ]
+    rep = evaluate_timeline(timeline, sentences)
+    by_id = {seg["id"]: seg for seg in rep["segments"]}
+    assert by_id[1]["passed"] is False and by_id[1]["excess_silence_ms"] == 580
+    assert by_id[2]["passed"] is True and by_id[2]["excess_silence_ms"] == 720
+    assert by_id[3]["passed"] is False and by_id[3]["excess_silence_ms"] == 950
+
+
+def test_extend_internal_pauses_expands_quiet_valleys_only(tmp_path):
+    import numpy as np
+
+    from dub.align import extend_internal_pauses
+    from dub.utils import read_wav, write_wav
+
+    sr = 24000
+    t = np.linspace(0, 4.0, 4 * sr, endpoint=False, dtype=np.float32)
+    tone = 0.25 * np.sin(2 * np.pi * 220 * t)
+    # 1. Waveform liên tục không có khoảng nghỉ -> không cắt ngang chữ (trả về 0.0)
+    cont_wav = tmp_path / "cont.wav"
+    write_wav(cont_wav, tone, sr)
+    assert extend_internal_pauses(cont_wav, tmp_path / "cont_out.wav", target_add=0.6, text="Câu không dấu phẩy nào cả") == 0.0
+
+    # 2. Waveform có 2 khoảng nghỉ phẩy rõ ràng (~90ms tại 1.2s và 2.6s) -> chèn thêm tự nhiên
+    with_gaps = tone.copy()
+    with_gaps[int(1.20 * sr): int(1.29 * sr)] = 0.0
+    with_gaps[int(2.60 * sr): int(2.69 * sr)] = 0.0
+    src_wav = tmp_path / "gaps.wav"
+    dst_wav = tmp_path / "gaps_out.wav"
+    write_wav(src_wav, with_gaps, sr)
+
+    added = extend_internal_pauses(src_wav, dst_wav, target_add=0.70, text="Vế một, vế hai, vế ba.")
+    assert 0.45 <= added <= 0.55  # 2 điểm * tối đa 0.26s = 0.52s
+    out_wav, out_sr = read_wav(dst_wav)
+    assert out_sr == sr
+    assert abs((out_wav.size / sr) - (4.0 + added)) < 0.01
+
+
+def test_syllable_ranges_floor_and_target_in_manual_prompt(tmp_path):
+    import json
+    from pathlib import Path
+
+    from dub.translate import _syllable_ranges, _syllable_targets, export_manual_prompt
+
+    sents_data = [
+        {"id": 1, "start": 0.0, "end": 8.0,
+         "text": "I had some technical difficulties during my talk this morning so I recorded it from home instead."},
+    ]
+    ranges = _syllable_ranges(sents_data, total=10.0, align_cfg={"syllables_per_second": 4.5})
+    targets = _syllable_targets(sents_data, ranges, align_cfg={"syllables_per_second": 4.5})
+    mn, mx = ranges[1]
+    assert mn >= 23  # 16 từ * 1.45 = 23 (tăng rõ rệt so với mức cũ 16*1.25=20)
+    assert mn <= targets[1] <= mx
+
+    (tmp_path / "sentences.json").write_text(json.dumps(sents_data), encoding="utf-8")
+    (tmp_path / "meta.json").write_text(json.dumps({"title": "Talk", "channel": "AI", "duration": 10.0}), encoding="utf-8")
+    prompt_p, _ = export_manual_prompt(tmp_path, Path(__file__).resolve().parent.parent, align_cfg={"syllables_per_second": 4.5}, engine="vieneu")
+    txt = prompt_p.read_text(encoding="utf-8")
+    assert '"target_syllables":' in txt and 'ưu tiên nhắm sát "target_syllables"' in txt
+
+
+def test_align_tts_fit_parallel_and_cache_reuses_unchanged(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    import numpy as np
+    from dub import align, tts
+    from dub.utils import read_json, write_wav
+
+    work = tmp_path / "cache_vid"
+    work.mkdir()
+    (work / "meta.json").write_text(json.dumps({"duration": 6.5}), encoding="utf-8")
+    rows = [
+        {"id": 1, "start": 0.0, "end": 2.0, "en": "First sentence here.", "vi": "Câu một dài hơi nhanh."},
+        {"id": 2, "start": 2.2, "end": 4.2, "en": "Second sentence here.", "vi": "Câu hai dài hơi nhanh."},
+        {"id": 3, "start": 4.4, "end": 6.4, "en": "Third sentence here.", "vi": "Câu ba dài hơi nhanh."},
+    ]
+    (work / "translated.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    tts_dir = work / "tts"
+    tts_dir.mkdir()
+    sr = 24000
+    t = np.linspace(0, 2.25, int(2.25 * sr), endpoint=False, dtype=np.float32)
+    tone = 0.2 * np.sin(2 * np.pi * 220 * t)
+    for r in rows:
+        write_wav(tts_dir / f"{r['id']:04d}.wav", tone, sr)
+
+    class FakeSynth:
+        def __init__(self, *a, **k):
+            pass
+
+        def normalize(self, text):
+            return text
+
+        def ensure(self, jobs):
+            return {str(j["id"]): {"duration": 2.25, "syllables": 6, "speed": 1.0} for j in jobs}
+
+    stretch_calls = []
+
+    def fake_stretch(in_p, out_p, factor):
+        stretch_calls.append(Path(in_p).name)
+        write_wav(out_p, tone[: int(tone.size / factor)], sr)
+
+    monkeypatch.setattr(tts, "Synth", FakeSynth)
+    monkeypatch.setattr(align, "time_stretch", fake_stretch)
+
+    cfg_align = {"max_speed": 1.25, "min_gap": 0.1, "smart_pause": False, "distribute_internal_pauses": False, "dsp_workers": 3}
+    root = Path(__file__).resolve().parent.parent
+
+    # Lần 1: chạy song song đủ 3 câu và lưu tts_fit/index.json
+    align.run(work, cfg_align, {"engine": "vieneu", "qc": {}}, {"provider": "manual"}, root)
+    assert sorted(stretch_calls) == ["0001.wav", "0002.wav", "0003.wav"]
+    assert (work / "tts_fit" / "index.json").exists()
+
+    # Lần 2: không đổi gì -> 100% cache hit, 0 lần gọi FFmpeg/time_stretch
+    stretch_calls.clear()
+    align.run(work, cfg_align, {"engine": "vieneu", "qc": {}}, {"provider": "manual"}, root)
+    assert stretch_calls == []
+
+    # Sửa đúng 1 file câu 2 (đổi kích thước file) -> chỉ xử lý lại đúng câu 2
+    write_wav(tts_dir / "0002.wav", tone[:-100], sr)
+    align.run(work, cfg_align, {"engine": "vieneu", "qc": {}}, {"provider": "manual"}, root)
+    assert stretch_calls == ["0002.wav"]
+    assert len(read_json(work / "timeline.json")) == 3

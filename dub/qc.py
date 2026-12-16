@@ -16,7 +16,8 @@ from dub.vad import classify_pause
 
 
 def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: dict | None = None,
-                      cfg_qc: dict | None = None, cfg_tts_qc: dict | None = None) -> dict:
+                      cfg_qc: dict | None = None, cfg_tts_qc: dict | None = None,
+                      cfg_pause: dict | None = None) -> dict:
     """Đánh giá chất lượng toàn bộ timeline và trả về báo cáo chi tiết từng phân đoạn."""
     qc = cfg_qc or {}
     tqc = cfg_tts_qc or {}
@@ -24,6 +25,8 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
     max_end_ms = float(qc.get("max_end_offset_ms", 300))
     max_borrow_ms = float(qc.get("max_borrow_offset_ms", 1200))
     max_excess_sil_ms = float(qc.get("max_excess_silence_ms", 500))
+    excess_slot_ratio = float(qc.get("excess_silence_slot_ratio", 0.08))
+    excess_cap_ms = float(qc.get("max_excess_silence_cap_ms", 900))
     min_spd = float(qc.get("min_speed", 0.90))
     max_spd = float(qc.get("max_speed", 1.15))
     max_cer = float(tqc.get("max_cer", 0.35))
@@ -73,7 +76,7 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
                 overlap_count += 1
             else:
                 text_for_pause = str(s.get("vi") or s.get("text") or "")
-                _, target_pause = classify_pause(orig_gap, text_for_pause)
+                _, target_pause = classify_pause(orig_gap, text_for_pause, cfg_pause)
                 # Chỉ tính phần im lặng DƯ THỪA phát sinh do TTS đọc xong sớm hơn câu gốc
                 allowed_gap = max(orig_gap, target_pause)
                 if orig_slot >= 1.5 and actual_gap > allowed_gap:
@@ -104,8 +107,13 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
         if is_end_anchor and end > orig_end + max_end_ms / 1000.0:
             over_ms = round((end - orig_end) * 1000)
             issues.append(f"lệch kết thúc +{over_ms}ms > {int(max_end_ms)}ms")
-        if excess_silence_ms > max_excess_sil_ms:
-            issues.append(f"im lặng dư thừa {excess_silence_ms}ms > {int(max_excess_sil_ms)}ms")
+        seg_max_excess_ms = (
+            max(max_excess_sil_ms, min(excess_cap_ms, round(orig_slot * excess_slot_ratio * 1000)))
+            if excess_slot_ratio > 0
+            else max_excess_sil_ms
+        )
+        if excess_silence_ms > seg_max_excess_ms:
+            issues.append(f"im lặng dư thừa {excess_silence_ms}ms > {int(seg_max_excess_ms)}ms")
 
         tts_entry = idx.get(str(sid)) or {}
         seg_cer = tts_entry.get("cer")
@@ -158,6 +166,8 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
             "max_end_offset_ms": max_end_ms,
             "max_borrow_offset_ms": max_borrow_ms,
             "max_excess_silence_ms": max_excess_sil_ms,
+            "excess_silence_slot_ratio": excess_slot_ratio,
+            "max_excess_silence_cap_ms": excess_cap_ms,
             "min_speed": min_spd,
             "max_speed": max_spd,
         },

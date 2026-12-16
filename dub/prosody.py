@@ -12,6 +12,7 @@ và chuyển giao có kiểm soát sang giọng TTS tiếng Việt (an toàn tha
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import subprocess
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dub.utils import ffmpeg_exe, log, read_json, read_wav, run_ffmpeg, time_stretch, write_json, write_wav
+from dub.utils import ffmpeg_exe, log, read_json, read_wav, run_ffmpeg, soft_limit, time_stretch, write_json, write_wav
 
 
 # ---------------------------------------------------------------- trích xuất F0 (FFT-YIN) & năng lượng thuần NumPy
@@ -30,7 +31,12 @@ def fast_yin_stats(seg: np.ndarray, sr: int, fmin: float = 70.0, fmax: float = 4
     if seg.ndim > 1:
         seg = seg.mean(axis=1)
     step = max(1, sr // 16000)
-    y = np.asarray(seg[::step], dtype=np.float64)
+    raw = np.asarray(seg, dtype=np.float64)
+    if step > 1 and raw.size >= step * 3:
+        # Lọc thông thấp nhẹ trước khi hạ mẫu để giảm aliasing từ âm xát tần số cao vào dải F0
+        kernel = np.ones(step, dtype=np.float64) / step
+        raw = np.convolve(raw, kernel, mode="same")
+    y = raw[::step]
     s = sr / step
     frame = 1024
     hop = 256
@@ -133,6 +139,20 @@ def extract_utterance_prosody(seg: np.ndarray, sr: int) -> dict:
     }
 
 
+def infer_speaker_gender(median_f0_hz: float | None) -> str | None:
+    """Ước lượng bảo thủ giới tính diễn giả gốc từ F0 trung vị (Hz) để cảnh báo lệch giọng lồng tiếng.
+
+    Chỉ kết luận khi F0 rõ ràng (>= 175 Hz -> nữ, <= 135 Hz -> nam); vùng giao thoa 135–175 Hz trả None.
+    """
+    if median_f0_hz is None or median_f0_hz <= 0:
+        return None
+    if median_f0_hz >= 175.0:
+        return "female"
+    if median_f0_hz <= 135.0:
+        return "male"
+    return None
+
+
 def classify_style(rel_energy_db: float, rel_pitch_st: float, f0_std_st: float,
                    end_slope_st: float, text: str = "") -> str:
     """Phân loại sắc thái giọng nói của câu gốc: excited | question | calm | neutral."""
@@ -160,11 +180,18 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
 
     cache_path = work / "prosody.json"
     st = audio_path.stat()
+    sent_digest = hashlib.sha256(
+        "|".join(
+            f"{s['id']}:{s['start']}:{s['end']}:{str(s.get('vi') or s.get('en') or s.get('text') or '').strip()[-2:]}"
+            for s in sentences
+        ).encode("utf-8")
+    ).hexdigest()[:16]
     sig = {
         "audio": audio_path.name,
         "size": st.st_size,
         "mtime": st.st_mtime_ns,
         "n_sents": len(sentences),
+        "sent_digest": sent_digest,
         "cfg": {k: c.get(k) for k in (
             "energy_strength", "max_energy_db", "pitch_strength", "max_pitch_semitones",
             "min_pitch_semitones", "adaptive_temperature", "temp_delta_excited", "temp_delta_calm",
@@ -309,7 +336,6 @@ def apply_energy_envelope(wav: np.ndarray, sr: int, energy_arc: list[float] | No
         pts_db = [float(np.clip(v * strength, -max_db, max_db)) for v in energy_arc]
         # Nội suy cosine mượt qua 3 tâm vùng (0.15, 0.50, 0.85) để không bị gãy biên độ
         if max(abs(d) for d in pts_db) >= 0.15:
-            t = np.linspace(0.0, 1.0, n, dtype=np.float32)
             # Dùng smoothstep nội suy giữa 3 điểm neo [0.0->p0, 0.5->p1, 1.0->p2]
             db_curve = np.empty(n, dtype=np.float32)
             mid = n // 2
@@ -326,7 +352,7 @@ def apply_energy_envelope(wav: np.ndarray, sr: int, energy_arc: list[float] | No
             ramp = np.linspace(0.0, 1.0, nf, dtype=np.float32)
             out[:nf] *= ramp
             out[-nf:] *= ramp[::-1]
-    return np.clip(out, -1.0, 1.0)
+    return soft_limit(out, ceiling=0.95, knee=0.85)
 
 
 def apply_prosody_dsp(src: Path, dst: Path, speed: float = 1.0, pitch_st: float = 0.0,

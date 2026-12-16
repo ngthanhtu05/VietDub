@@ -74,14 +74,14 @@ khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần 
 | Khâu | Module | Đầu ra |
 | --- | --- | --- |
 | 1. Tải | `dub/download.py` | `video.mp4`, `audio.wav`, `meta.json`, `subs_en.vtt` (nếu có phụ đề người làm) |
-| 2. Nhận dạng | `dub/asr.py` | `asr.json` (mốc thời gian từng từ; tự dùng `subs_en.vtt` bỏ qua Whisper nếu có phụ đề người làm) |
-| 3. Gom câu | `dub/segment.py` | `sentences.json` |
-| 4a. Hồ sơ video | `dub/translate.py` | `profile.json`: tóm tắt, giọng điệu, xưng hô, thuật ngữ |
-| 4b. Dịch + biên tập | `dub/translate.py`, `dub/llm.py` | `translated.json`, `out/vi_nhap.srt` để đọc nhanh |
-| 5. Đọc tiếng Việt | `dub/tts.py`, `dub/textnorm.py` | `tts/0001.wav`… và `tts/index.json` |
-| Căn thời gian | `dub/align.py` | `timeline.json`, `align_log.txt`, `shortened.json`, `tts_fit/` |
-| 6. Tách nhạc nền | `dub/separate.py` | `stems/vocals.wav`, `stems/no_vocals.wav` (chỉ ở chế độ lồng tiếng) |
-| 7. Trộn, xuất | `dub/mix.py` | `out/dubbed.mp4`, `out/*.srt` |
+| 2. Tách nhạc nền | `dub/separate.py` | `stems/vocals.wav`, `stems/no_vocals.wav` (chế độ `long_tieng`, chạy trước ASR để nhận dạng giọng sạch) |
+| 3. Nhận dạng | `dub/asr.py`, `dub/vad.py` | `asr.json`, `vad.json` (tự dùng `subs_en.vtt` bỏ qua Whisper nếu có phụ đề người làm) |
+| 4. Gom câu | `dub/segment.py` | `sentences.json` |
+| 5a. Hồ sơ video | `dub/translate.py` | `profile.json`: tóm tắt, giọng điệu, xưng hô, thuật ngữ |
+| 5b. Dịch + biên tập | `dub/translate.py`, `dub/llm.py` | `translated.json`, `out/vi_nhap.srt` để đọc nhanh |
+| 6. Đọc tiếng Việt | `dub/tts.py`, `dub/textnorm.py` | `tts/0001.wav`… (48 kHz) và `tts/index.json` |
+| Căn thời gian & GĐ 6–7 | `dub/align.py`, `dub/timeline.py`, `dub/prosody.py`, `dub/qc.py` | `timeline.json`, `qc_report.json`, `anchors.json`, `prosody.json`, `tts_fit/` (song song + cache) |
+| 7. Trộn, xuất | `dub/mix.py` | `out/dubbed.mp4`, `out/*.srt`, `out/nhac_nen.m4a` (`loudnorm` 2-pass tuyến tính giữ dải động GĐ 7) |
 
 ### Sửa tay rồi chạy lại
 
@@ -108,10 +108,31 @@ khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần 
    ```
    *(Nếu ChatGPT lỡ sót câu nào, chương trình tự tạo `missing.txt` để bạn hỏi bổ sung rồi dán nối xuống cuối `reply.txt`.)*
 
+### Giao diện Web cục bộ, Sửa nhanh QC & Xuất bản YouTube
+
+- **Mở Web UI (FastAPI + Uvicorn trên `127.0.0.1:8765`):** nhấp đúp `start.bat` hoặc chạy `.venv\Scripts\python -m dub web` để quản lý dự án, nghe thử trộn âm 15 giây tức thì, sửa lời thoại & IPA, sửa nhanh câu trượt QC bằng LLM và tạo gói xuất bản YouTube.
+- **Vòng sửa nhanh câu trượt QC (`fix-qc`):** xuất riêng các câu gắn cờ QC để ChatGPT/Claude viết lại rồi gộp & đọc lại đúng các câu đó (các câu khác dùng cache TTS & `tts_fit/`):
+  ```powershell
+  .venv\Scripts\python -m dub fix-qc "<video_id>" --clip
+  .venv\Scripts\python -m dub fix-qc "<video_id>" --apply --run
+  ```
+- **Gói xuất bản YouTube (`publish-pack`):** tạo `out/youtube_meta.txt`, `out/youtube_meta.json` (tự động hoặc biên tập bằng LLM):
+  ```powershell
+  .venv\Scripts\python -m dub publish-pack "<video_id>"                    # tự động
+  .venv\Scripts\python -m dub publish-pack "<video_id>" --llm              # gọi Gemini/Ollama API
+  .venv\Scripts\python -m dub publish-pack "<video_id>" --export-prompt --clip  # copy prompt cho ChatGPT/Claude
+  .venv\Scripts\python -m dub publish-pack "<video_id>" --apply            # áp dụng JSON từ manual/publish_reply.txt
+  ```
+- **Xóa sạch một dự án video (`delete`):** xóa toàn bộ thư mục `work/<video_id>/` (gồm video gốc đã tải, file tạm và toàn bộ output) mà không đụng tới bất kỳ video nào khác (cũng có nút **Xóa dự án** trên Web UI):
+  ```powershell
+  .venv\Scripts\python -m dub delete "<video_id>"          # hỏi xác nhận trước khi xóa
+  .venv\Scripts\python -m dub delete "<video_id>" --yes    # xóa ngay không hỏi
+  ```
+
 ## Căn thời gian
 
-Mỗi câu tiếng Việt bắt đầu đúng lúc câu gốc bắt đầu. Nếu dài hơn khung: lấn vào khoảng lặng sau câu → đọc
-nhanh lên tới `align.max_speed` (1,25 lần, bằng `atempo` của ffmpeg, giữ nguyên cao độ) → nhờ
+Mỗi câu tiếng Việt bắt đầu đúng lúc câu gốc bắt đầu (hoặc mượn nhịp linh hoạt trong khối giữa hai mốc chuyển cảnh/anchor ở GĐ 6). Nếu dài hơn khung: lấn vào khoảng lặng sau câu → đọc
+nhanh lên tới `align.max_speed` (1,15 lần, bằng `rubberband`/`atempo` của ffmpeg, giữ nguyên cao độ) → nhờ
 LLM rút gọn câu theo số âm tiết tối đa → cuối cùng đẩy lùi câu sau, độ lệch tích lũy không quá `align.max_drift`
 (1 giây) và ghi vào `align_log.txt`.
 
@@ -142,8 +163,8 @@ Chỉ dùng giọng của chính bạn làm mẫu và không đăng lại video 
 .venv\Scripts\python -m pytest -q
 ```
 
-## Chưa làm (giai đoạn 4 và v2)
+## Chưa làm (v2)
 
 - Xử lý theo đoạn để xem phần đầu khi phần sau còn chạy.
-- Server FastAPI + extension Chrome phát tiếng Việt đồng bộ với player YouTube.
+- Extension Chrome phát tiếng Việt đồng bộ trực tiếp với player YouTube.
 - Nhiều giọng cho nhiều người nói (WhisperX), khớp khẩu hình.

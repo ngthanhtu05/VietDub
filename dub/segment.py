@@ -18,6 +18,11 @@ ABBREVIATIONS = {
 CLAUSE_END = (",", ";", ":", "—", "–")
 CONJUNCTIONS = {"and", "but", "so", "because", "which", "that", "or", "when", "where", "while",
                 "if", "then", "although", "since", "until", "unless", "however", "whereas"}
+# Từ đệm mở đầu ngắn Whisper hay tự đóng dấu chấm riêng ("So.", "Okay.", "Right.")
+DISCOURSE_FILLERS = {"so", "okay", "ok", "right", "well", "now", "alright", "yeah", "yes", "wait", "look", "actually"}
+# Mệnh đề phụ ngắn bám ngay sau câu trước bị Whisper đặt dấu chấm sớm ("If you care about that.", "So they come along.")
+SUBORDINATE_STARTERS = {"if", "so", "because", "cause", "which", "that", "unless", "although", "though",
+                        "while", "when", "where", "since", "until", "and", "but", "or"}
 # Không cắt ngay sau mạo từ, giới từ, từ sở hữu hay trợ động từ treo lơ lửng (tránh cắt giữa cụm danh/động từ)
 NO_BREAK_AFTER = {
     "a", "an", "the", "of", "to", "for", "in", "on", "at", "by", "with", "from", "into", "about", "as",
@@ -113,35 +118,75 @@ def split_long(words: list[dict], max_duration: float, max_words: int,
 
 def merge_short_fragments(pieces: list[list[dict]], max_duration: float, max_words: int,
                           min_words: int = 3, max_merge_gap: float = 1.5) -> list[list[dict]]:
-    """Gộp các mảnh cụt dở câu (<= min_words từ, chưa có dấu kết câu . ? !) vào câu kề nó
-    để TTS không đọc rời từng 1–2 chữ như 'Đây,' hoặc 'Vì vậy,' làm gãy ngữ điệu."""
+    """Gộp các mảnh cụt dở câu (<= min_words từ, chưa có dấu kết câu . ? !) và câu đệm/mệnh đề phụ cực ngắn
+    (vd 'So.', 'Okay.', 'Right.', 'That's fine.', 'If you care about that.') vào câu kề nó để tránh nhịp cụt."""
     if min_words <= 0 or len(pieces) <= 1:
         return pieces
+    pieces = list(pieces)
     out: list[list[dict]] = []
     i = 0
     n = len(pieces)
     while i < n:
         p = pieces[i]
-        is_short_frag = (len(p) <= min_words or _duration(p) < 1.0) and not is_sentence_end(p[-1]["word"])
-        if is_short_frag:
-            # Ưu tiên gộp về phía sau (vd "Vì vậy," + "khi xây dựng...")
+        dur = _duration(p)
+        last_clean = _clean(p[-1]["word"])
+        has_end = is_sentence_end(p[-1]["word"])
+        is_emphatic = last_clean.endswith(("?", "!"))
+        is_short_frag = (len(p) <= min_words or dur < 1.0) and not has_end
+
+        # 1) Từ đệm mở đầu ngắn ("So.", "Okay.", hoặc chuỗi "So. Okay.") bám trước câu tiếp theo -> gộp về sau
+        all_fillers = all(_bare(w["word"]) in DISCOURSE_FILLERS for w in p)
+        gap_fwd = (pieces[i + 1][0]["start"] - p[-1]["end"]) if i + 1 < n else 999.0
+        is_micro_fwd = (
+            not is_emphatic
+            and i + 1 < n
+            and (
+                (len(p) == 1 and dur < 0.65 and gap_fwd <= (0.65 if all_fillers else 0.45))
+                or (all_fillers and len(p) <= 2 and dur < 1.5 and gap_fwd <= 0.45)
+            )
+        )
+
+        # 2) Đuôi cực ngắn hoặc mệnh đề phụ ngắn bám sát ngay sau câu trước -> gộp ngược về trước
+        prev_emphatic = bool(out) and _clean(out[-1][-1]["word"]).endswith(("?", "!"))
+        gap_bwd = (p[0]["start"] - out[-1][-1]["end"]) if out else 999.0
+        is_micro_bwd = (
+            bool(out)
+            and not prev_emphatic
+            and not is_emphatic
+            and gap_bwd <= 0.28
+            and (
+                (len(p) == 1 and dur < 0.50)
+                or (len(p) == 2 and dur < 0.45)
+                or (len(p) <= 5 and dur < 0.80 and _bare(p[0]["word"]) in SUBORDINATE_STARTERS)
+            )
+        )
+
+        if is_short_frag or is_micro_fwd:
+            # Ưu tiên gộp về phía sau (vd "Vì vậy," + "khi xây dựng...", "So." + "Okay." + "Now...")
             if i + 1 < n:
                 nxt = pieces[i + 1]
-                gap_fwd = nxt[0]["start"] - p[-1]["end"]
                 if (gap_fwd <= max_merge_gap and len(p) + len(nxt) <= max_words
                         and nxt[-1]["end"] - p[0]["start"] <= max_duration * 1.15):
                     pieces[i + 1] = p + nxt
                     i += 1
                     continue
             # Nếu không gộp được về sau thì gộp vào mảnh dở phía trước
-            if out and not is_sentence_end(out[-1][-1]["word"]):
+            if is_short_frag and out and not is_sentence_end(out[-1][-1]["word"]):
                 prev = out[-1]
-                gap_bwd = p[0]["start"] - prev[-1]["end"]
                 if (gap_bwd <= max_merge_gap and len(prev) + len(p) <= max_words
                         and p[-1]["end"] - prev[0]["start"] <= max_duration * 1.15):
                     out[-1] = prev + p
                     i += 1
                     continue
+
+        if is_micro_bwd:
+            prev = out[-1]
+            if (len(prev) + len(p) <= max_words
+                    and p[-1]["end"] - prev[0]["start"] <= max_duration * 1.15):
+                out[-1] = prev + p
+                i += 1
+                continue
+
         out.append(p)
         i += 1
     return out

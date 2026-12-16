@@ -1,4 +1,6 @@
 import asyncio
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -7,11 +9,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from dub import asr, cli
+from dub import asr, cli, download
 from dub.segment import build_sentences
 from dub.subtitles import cues_to_asr, parse_vtt
 from dub.tts import Synth
-from dub.utils import WorkLockError, read_json, work_lock
+from dub.utils import WorkLockError, read_json, work_lock, write_json
 
 
 # ---------------------------------------------------------------- cli & lock
@@ -34,6 +36,72 @@ def test_build_stages_all_providers(tmp_path, provider):
     assert "translate" in names and "profile" in names
     prof = next(s for s in stages if s.name == "profile")
     assert prof.enabled
+
+
+_VID = "dQw4w9WgXcQ"
+_DL_CFG = {
+    "mode": "thuyet_minh", "download": {}, "asr": {}, "segment": {},
+    "translate": {"provider": "manual"}, "tts": {"engine": "vieneu"},
+    "align": {}, "prosody": {}, "separate": {}, "mix": {},
+}
+
+
+@pytest.fixture
+def fake_download(monkeypatch):
+    calls = []
+
+    def fake_run(source, work, cfg):
+        calls.append(source)
+        for name in ("video.mp4", "audio.wav", "meta.json"):
+            (work / name).write_text("x", encoding="utf-8")
+
+    monkeypatch.setattr(download, "run", fake_run)
+    return calls
+
+
+def _run_until_download(work_root: Path, source: str) -> int:
+    from dub.utils import log
+
+    args = SimpleNamespace(source=source, verbose=False, redo=None, redo_from=None, until="download")
+    try:
+        return cli._run_pipeline_locked(args, _DL_CFG, work_root, work_root / _VID)
+    finally:
+        for h in list(log.handlers):
+            h.close()
+        log.handlers.clear()
+
+
+def test_rerun_with_video_id_after_url_does_not_redownload(tmp_path, fake_download):
+    # Web UI gửi mã video, CLI hay dùng link: cùng một video thì không được tải/tách nhạc/nhận dạng lại
+    (tmp_path / _VID).mkdir()
+    assert _run_until_download(tmp_path, f"https://www.youtube.com/watch?v={_VID}") == 0
+    assert _run_until_download(tmp_path, _VID) == 0
+    assert _run_until_download(tmp_path, f"https://youtu.be/{_VID}?t=42") == 0
+    assert fake_download == [f"https://www.youtube.com/watch?v={_VID}"]
+
+
+def _write_legacy_download_stamp(work_root: Path, src: str, fmt=None) -> None:
+    # Định dạng cũ: dấu vân tay khâu tải chứa nguyên chuỗi nguồn người dùng gõ
+    work = work_root / _VID
+    work.mkdir(exist_ok=True)
+    (work / "video.mp4").write_text("x", encoding="utf-8")
+    (work / "audio.wav").write_text("x", encoding="utf-8")
+    (work / "meta.json").write_text(json.dumps({"id": _VID, "url": f"https://www.youtube.com/watch?v={_VID}"}),
+                                    encoding="utf-8")
+    old = cli.Stage("download", [], [], {"src": src, "fmt": fmt, "subs": None}, lambda: None)
+    write_json(work / "stages.json", {"download": cli._stamp(old, work_root)})
+
+
+def test_legacy_download_stamp_from_url_is_kept_when_rerun_with_video_id(tmp_path, fake_download):
+    _write_legacy_download_stamp(tmp_path, f"https://www.youtube.com/watch?v={_VID}")
+    assert _run_until_download(tmp_path, _VID) == 0
+    assert fake_download == []
+
+
+def test_legacy_download_stamp_with_other_format_still_redownloads(tmp_path, fake_download):
+    _write_legacy_download_stamp(tmp_path, f"https://www.youtube.com/watch?v={_VID}", fmt="bv*+ba/b")
+    assert _run_until_download(tmp_path, _VID) == 0
+    assert fake_download == [_VID]
 
 
 def test_cmd_check_google_api_key_message(tmp_path, monkeypatch, capsys):
@@ -64,13 +132,16 @@ def test_work_lock_blocks_second_process_and_releases(tmp_path):
         "    print('LOCKED:', e)\n"
         "    sys.exit(2)\n"
     )
+    # Thông báo khóa có tiếng Việt: ép tiến trình con in UTF-8 (console Windows mặc định cp1252)
+    run_kw = {"capture_output": True, "text": True, "encoding": "utf-8",
+              "env": {**os.environ, "PYTHONIOENCODING": "utf-8"}}
     with work_lock(tmp_path):
-        res = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], capture_output=True, text=True)
-        assert res.returncode == 2
+        res = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], **run_kw)
+        assert res.returncode == 2, res.stderr
         assert "LOCKED:" in res.stdout
         assert "pid=" in res.stdout
 
-    res2 = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], capture_output=True, text=True)
+    res2 = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], **run_kw)
     assert res2.returncode == 0
     assert "ACQUIRED" in res2.stdout
     assert not (tmp_path / ".lock").exists()
@@ -598,6 +669,45 @@ def test_manual_phonemes_ipa_expand_keys_and_audit_terms(tmp_path):
     assert "url" in by_term and "bị Việt hóa" not in by_term["url"]["flags"]
 
 
+def test_load_ipa_phonemes_filters_redundant_oxford_but_keeps_real_fixes(tmp_path):
+    import json
+    from dub.translate import load_ipa_phonemes
+    from dub.tts import expand_phoneme_keys
+    from vieneu_utils.phonemize_text import phonemize_text_with_emotions
+
+    # Mô phỏng phonemes.json sinh từ ChatGPT kiểu Oxford (như ở video RabbitMQ)
+    (tmp_path / "phonemes.json").write_text(json.dumps({
+        "CLI": "ˌsiː ɛl ˈaɪ",         # Oxford trùng âm với phonemes_en.csv -> phải giữ sˌiːˈɛlˈaɪ của CSV
+        "file": "faɪl",               # Oxford thiếu trọng âm -> nhường sea-g2p gốc (fˈaɪl)
+        "server": "ˈsɝvɚ",            # Oxford có ɝ OOV + sai vị trí ˈ -> nhường sea-g2p gốc (sˈɜːvɚ)
+        "terminal": "ˈtɝmɪnəl",       # Oxford có ɝ OOV -> nhường sea-g2p gốc (tˈɜːmɪnəl)
+        "Docker": "ˈdɑkɚ",            # Oxford -> nhường sea-g2p gốc (dˈɑːkɚ)
+        "consume": "kənˈsuːm",        # Oxford -> nhường sea-g2p gốc (kənsˈuːm)
+        "RabbitMQ": "ˈɹæbɪt ɛm kjuː", # sea-g2p Việt hóa MQ -> PHẢI giữ lại!
+        "CustomV": "ˈviːt",           # Khác hẳn âm gốc -> PHẢI giữ lại!
+    }, ensure_ascii=False), encoding="utf-8")
+
+    merged = load_ipa_phonemes(cli.ROOT, work=tmp_path)
+    assert merged["cli"] == "sˌiːˈɛlˈaɪ"
+    for redundant in ("file", "server", "terminal", "Docker", "consume"):
+        assert redundant not in merged and redundant.lower() not in merged
+    assert merged["RabbitMQ"] == "ˈɹæbɪt ɛm kjuː"
+    assert merged["CustomV"] == "ˈviːt"
+
+    # Kiểm chứng chuỗi IPA cuối cùng đưa vào VieNeu sạch hoàn toàn, không còn ɝ và CLI giữ chuẩn espeak
+    pdict = expand_phoneme_keys(merged)
+    ipa = phonemize_text_with_emotions(
+        "RabbitMQ dùng CLI để đọc file trên server, terminal và Docker.",
+        phoneme_dict=pdict,
+    )
+    assert "ɝ" not in ipa
+    assert "sˌiːˈɛlˈaɪ" in ipa
+    assert "fˈaɪl" in ipa
+    assert "sˈɜːvɚ" in ipa
+    assert "tˈɜːmɪnəl" in ipa
+    assert "dˈɑːkɚ" in ipa
+
+
 # ---------------------------------------------------------------- Giai đoạn 1-5: VAD, Smart Pause, Expand, Align 2-chiều & QC
 
 def test_vad_snap_monotonic_classify_pause_and_smart_gap():
@@ -747,3 +857,130 @@ def test_align_run_two_way_llm_qc_report_and_cli(tmp_path, monkeypatch, capsys):
         log.handlers.clear()
     assert rc == 0
     assert "QC tự động: đạt 2/2 câu" in out
+
+
+def test_whisper_qc_fast_beam_and_skips_ultra_short_utterances(tmp_path):
+    from dub.tts import Listener, Synth
+
+    seen_calls = []
+
+    class FakeWhisperModel:
+        def transcribe(self, path, **kw):
+            seen_calls.append((Path(path).name, kw))
+            return [SimpleNamespace(text="Xin chào các bạn hôm nay")], None
+
+    # Listener mặc định dùng beam_size=1 và without_timestamps=True
+    lst = Listener("large-v3-turbo")
+    lst.model = FakeWhisperModel()
+    out_txt = lst.transcribe(tmp_path / "sample.wav")
+    assert "Xin chào" in out_txt
+    assert seen_calls[-1][1]["beam_size"] == 1
+    assert seen_calls[-1][1]["without_timestamps"] is True
+
+    # Synth._listen bỏ qua câu < 3 âm tiết (vd "Vậy...") để tránh lặp retry CER vô ích
+    seen_calls.clear()
+    cfg = {"engine": "vieneu", "qc": {"duration_check": False, "whisper": True, "min_whisper_syllables": 3}}
+    synth = Synth(cfg, cli.ROOT, tmp_path, [])
+    synth.listener.model = FakeWhisperModel()
+    synth.listener.unload = lambda: None
+    synth.engine.unload = lambda: None
+    p1, p2 = tmp_path / "0001.wav", tmp_path / "0002.wav"
+    p1.write_bytes(b"RIFF")
+    p2.write_bytes(b"RIFF")
+    idx = {
+        "1": {"text": "Vậy...", "syllables": 1, "duration": 0.3},
+        "2": {"text": "Xin chào các bạn hôm nay", "syllables": 6, "duration": 1.3},
+    }
+    synth._listen([{"id": 1}, {"id": 2}], idx, {1: p1, 2: p2})
+    assert [c[0] for c in seen_calls] == ["0002.wav"]
+    assert "cer" not in idx["1"] and "cer" in idx["2"]
+
+
+def test_export_qc_fix_prompt_apply_partial_and_cli_fix_qc(tmp_path):
+    from dub.translate import apply_partial_reply, export_qc_fix_prompt
+    from dub.tts import text_hash
+    from dub.utils import log
+
+    work = tmp_path / "dQw4w9WgXcQ"
+    (work / "tts").mkdir(parents=True)
+    (work / "meta.json").write_text(json.dumps({"title": "Demo Talk", "duration": 20.0}), encoding="utf-8")
+    rows = [
+        {"id": 1, "start": 0.0, "end": 6.0, "en": "Long explanation about APIs.", "vi": "Câu một quá ngắn.",
+         "pause_type": "sentence"},
+        {"id": 2, "start": 6.2, "end": 8.0, "en": "Quick note.", "vi": "Câu hai quá dài vượt tốc độ."},
+        {"id": 3, "start": 8.5, "end": 11.0, "en": "Use PyTorch now.", "vi": "Dùng PyTorch ngay nhé."},
+        {"id": 4, "start": 11.5, "end": 14.0, "en": "All good.", "vi": "Câu bốn đạt chuẩn."},
+    ]
+    write_json(work / "translated.json", rows)
+    write_json(work / "shortened.json", {"2": {"src": text_hash("Câu hai quá dài vượt tốc độ."), "vi": "Câu hai rút gọn cũ."}})
+    write_json(work / "phonemes.json", {"API": "ˌeɪpˌiːˈaɪ"})
+    write_json(work / "tts" / "index.json", {
+        "1": {"duration": 2.5, "syllables": 12, "speed": 1.0},
+        "2": {"duration": 2.6, "syllables": 12, "speed": 1.0},
+        "3": {"duration": 2.1, "syllables": 10, "speed": 1.0, "cer": 0.55, "heard": "Dùng bay tót ngay nhé"},
+        "4": {"duration": 2.3, "syllables": 10, "speed": 1.0},
+    })
+    write_json(work / "qc_report.json", {
+        "total": 4, "passed": 1, "failed": 3, "pass_rate": 25.0,
+        "segments": [
+            {"id": 1, "ratio": 0.42, "manual_review": True, "issues": ["im lặng dư thừa 1800ms > 500ms"]},
+            {"id": 2, "ratio": 1.44, "manual_review": True, "issues": ["tốc độ x1.35 ngoài [0.90, 1.15]"]},
+            {"id": 3, "ratio": 0.84, "manual_review": True, "issues": ["CER 0.55 > 0.35"]},
+            {"id": 4, "ratio": 0.92, "manual_review": False, "issues": []},
+        ],
+    })
+
+    # 1. Export prompt chỉ chứa đúng 3 câu trượt QC với đúng action và tts_heard
+    exp = export_qc_fix_prompt(work, cli.ROOT, align_cfg={"syllables_per_second": 4.5})
+    assert exp["count"] == 3 and exp["flagged_ids"] == [1, 2, 3]
+    txt = exp["prompt_text"]
+    assert '"action": "expand"' in txt
+    assert '"action": "shorten"' in txt
+    assert '"action": "rewrite_pronounce"' in txt
+    assert "Dùng bay tót ngay nhé" in txt
+    assert '"id": 4' not in txt
+
+    # 2. Apply partial JSON: chỉ cập nhật 3 câu, giữ nguyên câu 4 + pause_type câu 1, gộp thêm IPA mới, xóa shortened cũ câu 2
+    partial = json.dumps({
+        "phonemes": {"PyTorch": "/ˈpaɪ.tɔːrtʃ/"},
+        "sentences": [
+            {"id": 1, "vi": "Câu một đã được diễn đạt đầy đủ hơn nhiều cho vừa khung."},
+            {"id": 2, "vi": "Câu hai gọn gàng."},
+            {"id": 999, "vi": "ID lạ phải bị bỏ qua."},
+        ],
+    }, ensure_ascii=False)
+    res = apply_partial_reply(work, cli.ROOT, partial)
+    assert res["updated"] == 2 and res["updated_ids"] == [1, 2]
+    assert res["ignored_ids"] == [999]
+    assert res["phonemes_added"] == 1
+    new_rows = {r["id"]: r for r in read_json(work / "translated.json")}
+    assert new_rows[1]["vi"].startswith("Câu một đã được diễn đạt") and new_rows[1]["pause_type"] == "sentence"
+    assert new_rows[2]["vi"] == "Câu hai gọn gàng."
+    assert new_rows[4]["vi"] == "Câu bốn đạt chuẩn."
+    assert "2" not in read_json(work / "shortened.json")
+    ph = read_json(work / "phonemes.json")
+    assert ph["API"] == "ˌeɪpˌiːˈaɪ" and "PyTorch" in ph
+
+    # 3. Kiểm thử lệnh CLI fix-qc (xuất prompt & --apply)
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntranslate:\n  provider: manual\ntts:\n  engine: vieneu\n",
+                        encoding="utf-8")
+    try:
+        rc1 = cli.cmd_fix_qc(SimpleNamespace(
+            config=str(cfg_file), verbose=False, mode=None, keep_music=None, topic=None,
+            engine=None, voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
+            clip=False, apply=False, run=False,
+        ))
+        assert rc1 == 0 and (work / "manual" / "qc_fix_prompt.txt").exists()
+        (work / "manual" / "qc_fix_reply.txt").write_text('[{"id": 3, "vi": "Dùng PyTorch ngay bây giờ nhé."}]', encoding="utf-8")
+        rc2 = cli.cmd_fix_qc(SimpleNamespace(
+            config=str(cfg_file), verbose=False, mode=None, keep_music=None, topic=None,
+            engine=None, voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
+            clip=False, apply=True, run=False,
+        ))
+        assert rc2 == 0
+    finally:
+        for h in list(log.handlers):
+            h.close()
+        log.handlers.clear()
+    assert {r["id"]: r["vi"] for r in read_json(work / "translated.json")}[3] == "Dùng PyTorch ngay bây giờ nhé."

@@ -43,3 +43,21 @@ def test_subtitle_entries_no_overlap():
     subs = subtitle_entries(timeline, rows, {})
     assert subs[0][1] <= subs[1][0]
     assert subs[1][1] >= 3.2
+
+
+def test_pure_silence_empty_audio_qc_and_48khz_pipeline(tmp_path):
+    from dub import mix, tts
+    from dub.utils import max_internal_silence
+
+    assert tts.SR == 48000
+    assert mix.VOICE_SR == 48000
+
+    zeros = np.zeros(48000, dtype=np.float32)
+    assert trim_silence(zeros, 48000).size == 0
+    assert max_internal_silence(zeros, 48000) == 0.0
+
+    synth = tts.Synth({"engine": "vieneu", "qc": {"duration_check": True, "whisper": False}}, tmp_path, tmp_path, [])
+    empty_entry = {"text": "Xin chào các bạn.", "syllables": 4, "duration": 0.0, "speed": 1.0}
+    good_entry = {"text": "Xin chào các bạn.", "syllables": 4, "duration": 0.9, "speed": 1.0}
+    assert synth._is_bad(empty_entry, rate=4.5) is True
+    assert synth._score(empty_entry, rate=4.5) > synth._score(good_entry, rate=4.5)

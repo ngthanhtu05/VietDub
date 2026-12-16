@@ -11,11 +11,19 @@ Xử lý theo thứ tự, dừng ở bước đầu tiên vừa:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
 import math
+import os
+import re
 import statistics
+import time
 from pathlib import Path
 
-from dub.utils import fmt_time, log, read_json, read_wav, time_stretch, write_json
+import numpy as np
+
+from dub.utils import fmt_time, log, read_json, read_wav, time_stretch, write_json, write_wav
 
 
 # ---------------------------------------------------------------- logic thuần (có test)
@@ -154,6 +162,150 @@ def measured_rate(index: dict) -> float | None:
     return statistics.median(rates) if len(rates) >= 3 else None
 
 
+def find_internal_pause_valleys(wav: np.ndarray, sr: int, min_valley_ms: float = 50.0,
+                                min_sep_sec: float = 0.70, max_count: int = 4) -> list[tuple[int, float]]:
+    """Tìm các thung lũng im lặng tự nhiên bên trong câu (ngắt phẩy / lấy hơi giữa vế).
+
+    Trả về danh sách `(sample_index, existing_dur_sec)` sắp tăng dần theo thời gian,
+    bảo đảm nằm trong khoảng [12%, 88%] câu và cách mép ít nhất 0.35s để không cắt ngang chữ.
+    """
+    dur = wav.size / sr
+    if dur < 1.5 or sr <= 0:
+        return []
+    frame = max(1, int(round(0.02 * sr)))
+    hop = max(1, int(round(0.01 * sr)))
+    if wav.size < frame * 4:
+        return []
+
+    n_frames = 1 + (wav.size - frame) // hop
+    # Tính RMS nhanh bằng tổng tích lũy bình phương (O(N), không tạo cửa sổ 2D nặng RAM)
+    sq = wav.astype(np.float64) ** 2
+    cs = np.concatenate(([0.0], np.cumsum(sq)))
+    starts = np.arange(n_frames) * hop
+    rms = np.sqrt(np.maximum(0.0, (cs[starts + frame] - cs[starts]) / frame))
+
+    ref_rms = float(np.percentile(rms, 75))
+    if ref_rms < 1e-4:
+        return []
+    thresh = ref_rms * 0.05  # ~ -26 dB so với phần thoại chính: chỉ bắt khoảng ngắt thật sự
+    min_frames = max(2, int(math.ceil(min_valley_ms / 10.0)))
+    lo_sec = max(0.35, dur * 0.12)
+    hi_sec = min(dur - 0.35, dur * 0.88)
+    if hi_sec <= lo_sec:
+        return []
+
+    quiet = rms < thresh
+    candidates: list[tuple[float, int, float]] = []  # (score, sample_idx, valley_dur)
+    i = 0
+    while i < n_frames:
+        if not quiet[i]:
+            i += 1
+            continue
+        j = i
+        while j < n_frames and quiet[j]:
+            j += 1
+        if j - i >= min_frames:
+            mid_f = i + int(np.argmin(rms[i:j]))
+            center_sample = min(wav.size - 1, mid_f * hop + frame // 2)
+            center_sec = center_sample / sr
+            if lo_sec <= center_sec <= hi_sec:
+                v_dur = (j - i) * (hop / sr)
+                # Điểm ưu tiên: thung lũng dài và sạch tiếng (RMS thấp)
+                depth = 1.0 - min(1.0, float(rms[mid_f]) / max(thresh, 1e-9))
+                candidates.append((v_dur * (0.7 + 0.3 * depth), center_sample, v_dur))
+        i = j
+
+    if not candidates:
+        return []
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    chosen: list[tuple[int, float]] = []
+    min_sep_samples = int(round(min_sep_sec * sr))
+    for _, pos, v_dur in candidates:
+        if all(abs(pos - c_pos) >= min_sep_samples for c_pos, _ in chosen):
+            chosen.append((pos, v_dur))
+            if len(chosen) >= max_count:
+                break
+    chosen.sort(key=lambda x: x[0])
+    return chosen
+
+
+def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
+                           text: str = "", cfg: dict | None = None) -> float:
+    """Dàn thêm khoảng nghỉ thở tự nhiên vào các điểm ngắt giữa câu khi TTS đọc xong sớm.
+
+    Thay vì dồn toàn bộ khoảng im lặng dư ra cuối câu, chèn thêm tối đa ~260ms tại mỗi điểm
+    ngắt vế/dấu phẩy có sẵn trong waveform (fade cosine 8ms chống click/pop). Trả về số giây
+    đã giãn thực tế (0.0 nếu không tìm thấy điểm ngắt an toàn).
+    """
+    c = cfg or {}
+    max_each = float(c.get("internal_pause_max_each", 0.26))
+    max_total = float(c.get("internal_pause_max_total", 0.85))
+    max_final_pause = float(c.get("internal_pause_cap_final", 0.55))
+    min_valley_ms = float(c.get("internal_pause_min_valley_ms", 50.0))
+
+    budget = min(float(target_add), max_total)
+    if budget < 0.08 or max_each <= 0 or max_total <= 0:
+        return 0.0
+
+    wav, sr = read_wav(src_wav)
+    dur = wav.size / sr
+    if dur < 1.8:
+        return 0.0
+
+    punct_n = len(re.findall(r"[,;:—–]|(?<!\.)\.\.\.(?!\.)", text or ""))
+    if punct_n > 0:
+        max_spots = min(4, max(1, punct_n + 1))
+        eff_min_ms = min_valley_ms
+    else:
+        if dur < 3.2:
+            return 0.0
+        max_spots = 2
+        eff_min_ms = max(min_valley_ms, 80.0)
+
+    valleys = find_internal_pause_valleys(wav, sr, min_valley_ms=eff_min_ms, max_count=max_spots)
+    if not valleys:
+        return 0.0
+
+    # Tính phần giãn hợp lệ cho từng điểm ngắt (không bao giờ để khoảng ngắt vượt max_final_pause)
+    caps = [max(0.0, min(max_each, max_final_pause - v_dur)) for _, v_dur in valleys]
+    total_cap = sum(caps)
+    if total_cap < 0.05:
+        return 0.0
+
+    scale = min(1.0, budget / total_cap)
+    adds = [cap * scale for cap in caps]
+    total_added = sum(adds)
+    if total_added < 0.04:
+        return 0.0
+
+    fade_n = max(1, int(round(0.008 * sr)))
+    parts: list[np.ndarray] = []
+    prev = 0
+    for (pos, _), add_sec in zip(valleys, adds):
+        pad_n = int(round(add_sec * sr))
+        if pad_n <= 0 or pos <= prev:
+            continue
+        seg = wav[prev:pos].astype(np.float32, copy=True)
+        if parts and seg.size > 1:
+            fn_in = min(fade_n, seg.size)
+            seg[:fn_in] *= np.sin(np.linspace(0.0, math.pi * 0.5, fn_in, dtype=np.float32))
+        fn_out = min(fade_n, seg.size)
+        if fn_out > 1:
+            seg[-fn_out:] *= np.cos(np.linspace(0.0, math.pi * 0.5, fn_out, dtype=np.float32))
+        parts.append(seg)
+        parts.append(np.zeros(pad_n, dtype=np.float32))
+        prev = pos
+    tail = wav[prev:].astype(np.float32, copy=True)
+    if parts and tail.size > 1:
+        fn = min(fade_n, tail.size)
+        tail[:fn] *= np.sin(np.linspace(0.0, math.pi * 0.5, fn, dtype=np.float32))
+    parts.append(tail)
+
+    out_wav = np.concatenate(parts) if parts else wav
+    write_wav(dst_wav, out_wav, sr)
+    return round((out_wav.size - wav.size) / sr, 4)
+
+
 # ---------------------------------------------------------------- rút gọn ước lượng trước khi đọc TTS
 
 def pre_shorten(work: Path, rows: list[dict], synth, cfg_align: dict, cfg_translate: dict, root: Path,
@@ -232,6 +384,16 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
     from dub.translate import load_tts_readings
 
     rows = sorted(read_json(work / "translated.json"), key=lambda r: r["start"])
+    # Bù metadata nhịp nghỉ / người nói từ sentences.json nếu translated.json cũ chưa mang theo
+    sents_path = work / "sentences.json"
+    if sents_path.exists():
+        sents_by = {s["id"]: s for s in read_json(sents_path)}
+        for r in rows:
+            s_orig = sents_by.get(r["id"])
+            if s_orig:
+                for k in ("pause_after", "pause_type", "speaker", "anchor"):
+                    if k not in r and k in s_orig:
+                        r[k] = s_orig[k]
     meta = read_json(work / "meta.json")
     total = float(meta["duration"])
     shortened_path = work / "shortened.json"
@@ -381,13 +543,95 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
         placed = place(rows, durations, total, cfg_align)
     fit_dir = work / "tts_fit"
     fit_dir.mkdir(exist_ok=True)
+    fit_index_path = fit_dir / "index.json"
+    old_fit_index = read_json(fit_index_path) if fit_index_path.exists() else {}
 
     use_prosody_dsp = bool(cfg_prosody and cfg_prosody.get("enabled", True))
     if use_prosody_dsp:
-        from dub.prosody import apply_prosody_dsp
+        from dub.prosody import apply_prosody_dsp, has_rubberband
 
-    timeline = []
-    for p in placed:
+        has_rubberband()  # nạp sẵn cache trên luồng chính trước khi chạy song song
+    use_internal_pauses = bool(cfg_align.get("distribute_internal_pauses", True))
+    from dub.vad import classify_pause, smart_min_gap
+
+    pause_cfg = cfg_align.get("pause") if isinstance(cfg_align.get("pause"), dict) else None
+    prosody_dsp_sig = {
+        k: (cfg_prosody or {}).get(k)
+        for k in ("enabled", "transfer_pitch", "transfer_energy_arc", "arc_strength", "arc_max_db")
+    } if use_prosody_dsp else None
+    pause_dsp_sig = {
+        k: cfg_align.get(k)
+        for k in ("internal_pause_max_each", "internal_pause_max_total",
+                  "internal_pause_cap_final", "internal_pause_min_valley_ms")
+    }
+
+    def _make_dsp_key(payload: dict) -> str:
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    def _run_one_dsp(task: dict) -> dict:
+        sid = task["sid"]
+        base = task["base"]
+        speed = task["speed"]
+        src = base
+        if use_prosody_dsp:
+            out = fit_dir / f"{sid:04d}.prosody.wav"
+            src = apply_prosody_dsp(base, out, speed=speed, pitch_st=task["pitch_st"],
+                                    energy_arc=task["arc"], cfg_prosody=cfg_prosody)
+        else:
+            target = task["raw_dur"] / speed
+            if speed > 1.01:
+                got = _dur(src)
+                if got > target * 1.02:  # vẫn dài hơn khung: atempo phần còn thiếu
+                    out = fit_dir / f"{sid:04d}.atempo.wav"
+                    time_stretch(src, out, got / target)
+                    src = out
+            elif speed < 0.99:
+                out = fit_dir / f"{sid:04d}.atempo.wav"
+                time_stretch(src, out, speed)
+                src = out
+
+        cur_dur = _dur(src)
+        max_dur_allowed = task["max_dur_allowed"]
+        # Bảo đảm 0 ms chồng lấn nếu rubberband/atempo làm dôi nhẹ mép cuối (STFT padding)
+        if max_dur_allowed is not None and max_dur_allowed > 0.1 and cur_dur > max_dur_allowed + 0.002:
+            wav_c, sr_c = read_wav(src)
+            keep_n = max(1, int(math.floor(max_dur_allowed * sr_c)))
+            if keep_n < wav_c.size:
+                trimmed_c = wav_c[:keep_n].copy()
+                fn_c = min(int(0.008 * sr_c), trimmed_c.size // 4)
+                if fn_c > 1:
+                    trimmed_c[-fn_c:] *= np.linspace(1.0, 0.0, fn_c, dtype=np.float32)
+                out_trim = fit_dir / f"{sid:04d}.fit.wav"
+                write_wav(out_trim, trimmed_c, sr_c)
+                src = out_trim
+                cur_dur = trimmed_c.size / sr_c
+
+        added_ms = 0
+        pspec = task["pause_spec"]
+        if pspec is not None:
+            room = pspec["safe_end"] - (pspec["start"] + cur_dur)
+            if room >= 0.20:
+                out_paused = fit_dir / f"{sid:04d}.paused.wav"
+                added = extend_internal_pauses(src, out_paused, target_add=room, text=pspec["text"], cfg=cfg_align)
+                if added > 0.03:
+                    src = out_paused
+                    cur_dur = _dur(src)
+                    added_ms = round(added * 1000)
+
+        return {
+            "key": task["key"],
+            "file": src.relative_to(work).as_posix(),
+            "duration": round(cur_dur, 3),
+            "internal_pause_ms": added_ms,
+        }
+
+    timeline: list[dict] = []
+    todo_tasks: list[dict] = []
+    new_fit_index: dict[str, dict] = {}
+    cached_hits = 0
+
+    for idx_i, p in enumerate(placed):
         sid = p["id"]
         base = work / "tts" / f"{sid:04d}.wav"
         p_seg = prosody_segs.get(str(sid)) if prosody_segs else None
@@ -401,37 +645,97 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
             entry["prosody_style"] = p_seg.get("style", "neutral")
             entry["pitch_st"] = p_seg.get("target_pitch_st", 0.0)
             entry["target_energy_db"] = p_seg.get("target_energy_db", 0.0)
-        if durations.get(sid, 0) <= 0 or not base.exists():
-            timeline.append(entry)
-            continue
-        src = base
-        if use_prosody_dsp:
-            out = fit_dir / f"{sid:04d}.prosody.wav"
-            pitch_st = float(p_seg.get("target_pitch_st", 0.0)) if p_seg else 0.0
-            arc = p_seg.get("energy_arc") if p_seg else None
-            src = apply_prosody_dsp(base, out, speed=p["speed"], pitch_st=pitch_st,
-                                    energy_arc=arc, cfg_prosody=cfg_prosody)
-        else:
-            target = durations[sid] / p["speed"]
-            if p["speed"] > 1.01:
-                got = _dur(src)
-                if got > target * 1.02:  # vẫn dài hơn khung: atempo phần còn thiếu
-                    out = fit_dir / f"{sid:04d}.atempo.wav"
-                    time_stretch(src, out, got / target)
-                    src = out
-            elif p["speed"] < 0.99:
-                out = fit_dir / f"{sid:04d}.atempo.wav"
-                time_stretch(src, out, p["speed"])
-                src = out
-        entry["file"] = src.relative_to(work).as_posix()
-        entry["duration"] = round(_dur(src), 3)
         timeline.append(entry)
+        if durations.get(sid, 0) <= 0 or not base.exists():
+            continue
+
+        pitch_st = float(p_seg.get("target_pitch_st", 0.0)) if p_seg else 0.0
+        arc = p_seg.get("energy_arc") if p_seg else None
+        max_dur_allowed = (
+            round(float(placed[idx_i + 1]["start"]) - float(p["start"]) - 0.005, 4)
+            if idx_i + 1 < len(placed) else None
+        )
+        orig_end = float(by_id[sid]["end"])
+        orig_slot = max(0.0, orig_end - float(by_id[sid]["start"]))
+        pause_spec = None
+        if use_internal_pauses and orig_slot >= 2.5 and p["speed"] <= 1.001:
+            vi_txt = effective_text(by_id[sid], shortened)
+            if idx_i + 1 < len(placed):
+                nxt_p = placed[idx_i + 1]
+                nxt_orig_start = float(by_id[nxt_p["id"]]["start"])
+                orig_gap = max(0.0, nxt_orig_start - orig_end)
+                _, target_pause = classify_pause(orig_gap, vi_txt, pause_cfg)
+                req_gap = max(smart_min_gap(vi_txt, orig_gap, cfg_align), target_pause)
+                safe_end = min(orig_end, float(nxt_p["start"]) - req_gap)
+            else:
+                safe_end = min(orig_end, total)
+            pause_spec = {
+                "safe_end": round(safe_end, 4),
+                "start": round(float(p["start"]), 4),
+                "text": vi_txt,
+                "cfg": pause_dsp_sig,
+            }
+
+        st_b = base.stat()
+        dsp_key = _make_dsp_key({
+            "base": [st_b.st_size, st_b.st_mtime_ns],
+            "raw_dur": round(float(durations[sid]), 4),
+            "speed": round(float(p["speed"]), 4),
+            "use_prosody": use_prosody_dsp,
+            "pitch_st": round(pitch_st, 3),
+            "arc": arc,
+            "prosody_cfg": prosody_dsp_sig,
+            "max_dur_allowed": max_dur_allowed,
+            "pause_spec": pause_spec,
+        })
+
+        cached = old_fit_index.get(str(sid))
+        if (isinstance(cached, dict) and cached.get("key") == dsp_key
+                and cached.get("file") and (work / cached["file"]).is_file()):
+            entry["file"] = cached["file"]
+            entry["duration"] = cached["duration"]
+            if cached.get("internal_pause_ms"):
+                entry["internal_pause_ms"] = cached["internal_pause_ms"]
+            new_fit_index[str(sid)] = cached
+            cached_hits += 1
+        else:
+            todo_tasks.append({
+                "idx": idx_i, "sid": sid, "base": base, "speed": float(p["speed"]),
+                "raw_dur": float(durations[sid]), "pitch_st": pitch_st, "arc": arc,
+                "max_dur_allowed": max_dur_allowed, "pause_spec": pause_spec, "key": dsp_key,
+            })
+
+    if todo_tasks:
+        workers = max(1, min(int(cfg_align.get("dsp_workers", 6)), os.cpu_count() or 4, len(todo_tasks)))
+        t_dsp = time.perf_counter()
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(_run_one_dsp, todo_tasks))
+        else:
+            results = [_run_one_dsp(task) for task in todo_tasks]
+        for task, res in zip(todo_tasks, results):
+            entry = timeline[task["idx"]]
+            entry["file"] = res["file"]
+            entry["duration"] = res["duration"]
+            if res.get("internal_pause_ms"):
+                entry["internal_pause_ms"] = res["internal_pause_ms"]
+            new_fit_index[str(task["sid"])] = res
+        log.info("DSP hậu xử lý (tts_fit): xử lý %d câu (%d từ cache) với %d luồng sau %.1fs.",
+                 len(todo_tasks), cached_hits, workers, time.perf_counter() - t_dsp)
+    elif cached_hits:
+        log.info("DSP hậu xử lý (tts_fit): dùng lại %d/%d câu từ cache (0.0s).", cached_hits, cached_hits)
+
+    write_json(fit_index_path, new_fit_index)
+    paused_count = sum(1 for e in timeline if e.get("internal_pause_ms"))
+    if paused_count:
+        log.info("Đã dàn thêm khoảng nghỉ giữa câu tự nhiên cho %d câu đọc ngắn hơn khung.", paused_count)
 
     # Giai đoạn 5: Kiểm soát chất lượng tự động (Automatic Quality Control)
     from dub.qc import evaluate_timeline, format_qc_summary
 
     qc_cfg = cfg_align.get("qc", {}) if isinstance(cfg_align.get("qc"), dict) else {}
-    qc_report = evaluate_timeline(timeline, rows, tts_index=index, cfg_qc=qc_cfg, cfg_tts_qc=cfg_tts.get("qc"))
+    qc_report = evaluate_timeline(timeline, rows, tts_index=index, cfg_qc=qc_cfg,
+                                  cfg_tts_qc=cfg_tts.get("qc"), cfg_pause=pause_cfg)
     qc_by_id = {seg["id"]: seg for seg in qc_report["segments"]}
     for entry in timeline:
         q = qc_by_id.get(entry["id"])
@@ -450,13 +754,17 @@ def _dur(path: Path) -> float:
 
 
 def _report(work: Path, timeline: list[dict], by_id: dict, shortened: dict) -> None:
+    from dub.tts import text_hash
+
     lines = []
     for t in timeline:
-        if t["notes"] or str(t["id"]) in shortened:
-            r = by_id[t["id"]]
-            tag = "; ".join(t["notes"] + (["đã rút gọn"] if str(t["id"]) in shortened else []))
+        r = by_id[t["id"]]
+        sh = shortened.get(str(t["id"]))
+        active_sh = sh if (sh and sh.get("src") == text_hash(r["vi"])) else None
+        if t["notes"] or active_sh:
+            tag = "; ".join(t["notes"] + (["đã rút gọn"] if active_sh else []))
             lines.append(f"[{fmt_time(r['start'])}] câu {t['id']}: {tag}\n  EN: {r['en']}\n  VI: {r['vi']}"
-                         + (f"\n  Rút gọn: {shortened[str(t['id'])]['vi']}" if str(t["id"]) in shortened else ""))
+                         + (f"\n  Rút gọn: {active_sh['vi']}" if active_sh else ""))
     (work / "align_log.txt").write_text("\n\n".join(lines) + "\n", encoding="utf-8")
     speeds = [t["speed"] for t in timeline if t["file"]]
     drift = max((t["drift"] for t in timeline), default=0)

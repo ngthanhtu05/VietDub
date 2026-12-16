@@ -14,21 +14,67 @@ import re
 import subprocess
 from pathlib import Path
 
-from dub.utils import ffmpeg_exe, log, read_json, write_json
+from dub.utils import ffmpeg_exe, log, media_duration, read_json, write_json
 from dub.vad import smart_min_gap
 
 
 # ---------------------------------------------------------------- nhận diện mốc quan trọng (anchors)
 
+def _merge_scene_times(times: list[float], min_interval: float) -> list[float]:
+    """Gộp các khung chuyển tiếp liên tiếp trong cùng một cú chuyển cảnh (vd 206.5, 207.0 -> 206.5)."""
+    merged: list[float] = []
+    for t in sorted(times):
+        if not merged or t - merged[-1] >= min_interval:
+            merged.append(round(t, 3))
+    return merged
+
+
+def _select_adaptive_scenes(scored: list[tuple[float, float]], threshold: float, min_interval: float,
+                            duration: float = 0.0, adaptive: bool = True,
+                            fallback_floor: float = 0.06) -> tuple[list[float], float]:
+    """Chọn các mốc chuyển cảnh từ danh sách (pts_time, scene_score).
+
+    Nếu ngưỡng chính (vd 0.18) bắt quá ít mốc trên video slide nền tối / chia sẻ màn hình,
+    tự động hạ dần ngưỡng xuống fallback_floor (vd 0.06) mà vẫn khống chế trần tránh nhiễu.
+    """
+    primary = _merge_scene_times([t for t, sc in scored if sc >= threshold], min_interval)
+    if not adaptive or fallback_floor >= threshold or not scored:
+        return primary, threshold
+
+    eff_dur = duration if duration > 0 else max((t for t, _ in scored), default=0.0)
+    min_expected = max(3, int(eff_dur / 180.0)) if eff_dur >= 60.0 else 1
+    if len(primary) >= min_expected:
+        return primary, threshold
+
+    max_allowed = max(45, int(eff_dur / 15.0)) if eff_dur >= 60.0 else 15
+    target_n = max(4, int(eff_dur / 90.0)) if eff_dur >= 60.0 else 2
+    steps = sorted({round(x, 3) for x in (0.12, 0.09, 0.07, fallback_floor) if fallback_floor <= x < threshold},
+                   reverse=True)
+    best_events = primary
+    best_thr = threshold
+    for thr in steps:
+        cand = _merge_scene_times([t for t, sc in scored if sc >= thr], min_interval)
+        if len(cand) > max_allowed:
+            continue
+        if len(cand) >= target_n:
+            return cand, thr
+        if len(cand) > len(best_events):
+            best_events, best_thr = cand, thr
+    return best_events, best_thr
+
+
 def detect_scene_changes(video_path: Path, cfg: dict | None = None) -> list[float]:
-    """Phát hiện các mốc chuyển cảnh / chuyển slide trong video bằng bộ lọc scene của FFmpeg."""
+    """Phát hiện các mốc chuyển cảnh / chuyển slide trong video bằng bộ lọc scene của FFmpeg (1 lượt quét)."""
     c = cfg or {}
     if not c.get("scene_detect", True) or not video_path.exists():
         return []
     threshold = float(c.get("scene_threshold", 0.18))
+    adaptive = bool(c.get("scene_adaptive", True))
+    fallback_floor = min(threshold, max(0.02, float(c.get("scene_fallback_threshold", 0.06))))
+    scan_floor = fallback_floor if adaptive else threshold
     fps = float(c.get("scene_fps", 2.0))
     min_interval = float(c.get("scene_min_interval", 1.5))
-    vf = f"fps={fps:g},scale=240:-1,select='gt(scene,{threshold:.3f})',showinfo"
+    vf = f"fps={fps:g},scale=240:-1,select='gte(scene,{scan_floor:.3f})',metadata=print:file=-"
     try:
         res = subprocess.run(
             [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(video_path), "-vf", vf, "-f", "null", "-"],
@@ -39,12 +85,30 @@ def detect_scene_changes(video_path: Path, cfg: dict | None = None) -> list[floa
         return []
     if res.returncode != 0:
         return []
-    raw = [float(x) for x in re.findall(r"pts_time:([\d.]+)", res.stderr)]
-    # Gộp các khung chuyển tiếp liên tiếp trong cùng một cú chuyển cảnh (vd 206.5, 207.0, 207.5 -> 206.5)
-    merged: list[float] = []
-    for t in sorted(raw):
-        if not merged or t - merged[-1] >= min_interval:
-            merged.append(round(t, 3))
+    scored: list[tuple[float, float]] = []
+    cur_t: float | None = None
+    for line in res.stdout.splitlines():
+        mt = re.search(r"pts_time:([\d.]+)", line)
+        if mt:
+            cur_t = float(mt.group(1))
+        ms = re.search(r"lavfi\.scene_score=([\d.]+)", line)
+        if ms and cur_t is not None:
+            scored.append((cur_t, float(ms.group(1))))
+            cur_t = None
+    if not scored and res.stderr:
+        # Fallback nếu định dạng log chỉ in pts_time (tương thích showinfo)
+        scored = [(float(x), threshold) for x in re.findall(r"pts_time:([\d.]+)", res.stderr)]
+    try:
+        vid_dur = media_duration(video_path)
+    except Exception:  # noqa: BLE001
+        vid_dur = 0.0
+    merged, used_thr = _select_adaptive_scenes(
+        scored, threshold=threshold, min_interval=min_interval,
+        duration=vid_dur, adaptive=adaptive, fallback_floor=fallback_floor,
+    )
+    if used_thr < threshold and merged:
+        log.info("Video ít biến thiên điểm ảnh (slide nền tối): tự hạ ngưỡng chuyển cảnh %.2f -> %.2f (%d mốc).",
+                 threshold, used_thr, len(merged))
     return merged
 
 
@@ -92,6 +156,8 @@ def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None) -> d
     scene_cfg_sig = {
         "scene_detect": bool(c.get("scene_detect", True)),
         "scene_threshold": float(c.get("scene_threshold", 0.18)),
+        "scene_adaptive": bool(c.get("scene_adaptive", True)),
+        "scene_fallback_threshold": float(c.get("scene_fallback_threshold", 0.06)),
         "scene_fps": float(c.get("scene_fps", 2.0)),
         "scene_min_interval": float(c.get("scene_min_interval", 1.5)),
     }

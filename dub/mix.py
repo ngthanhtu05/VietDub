@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+import json
+import math
 import os
+import re
+import subprocess
 from pathlib import Path
 
 import numpy as np
 
 from dub.subtitles import write_srt
-from dub.utils import decode_audio, log, read_json, read_wav, rms_db, run_ffmpeg, write_wav
+from dub.utils import decode_audio, ffmpeg_exe, log, read_json, read_wav, rms_db, run_ffmpeg, soft_limit, write_wav
 
-VOICE_SR = 24000
+VOICE_SR = 48000
 
 
 def build_voice_track(work: Path, timeline: list[dict], total: float, sr: int = VOICE_SR,
-                      clip_db: float = -20.0, prosody: dict | None = None,
+                      clip_db: float = -23.0, prosody: dict | None = None,
                       cfg_prosody: dict | None = None) -> np.ndarray:
-    """Đặt từng câu vào đúng thời điểm; cân âm lượng theo ngữ điệu gốc (GĐ 7) và fade mượt 8ms ở hai mép."""
+    """Đặt từng câu vào đúng thời điểm; cân âm lượng theo ngữ điệu gốc (GĐ 7), giới hạn đỉnh mượt và fade 8ms."""
     from dub.prosody import transfer_energy_db
 
     track = np.zeros(int(total * sr) + 1, dtype=np.float32)
@@ -32,7 +36,7 @@ def build_voice_track(work: Path, timeline: list[dict], total: float, sr: int = 
         )
         target_db = transfer_energy_db(clip_db, p_entry, cfg_prosody)
         gain = 10 ** ((target_db - rms_db(wav)) / 20)
-        wav = (wav * float(np.clip(gain, 0.20, 4.5))).astype(np.float32)
+        wav = soft_limit((wav * float(np.clip(gain, 0.20, 4.5))).astype(np.float32), ceiling=0.94, knee=0.84)
         nf = min(fade_n, wav.size // 4)
         if nf > 1:
             ramp = np.linspace(0.0, 1.0, nf, dtype=np.float32)
@@ -42,12 +46,16 @@ def build_voice_track(work: Path, timeline: list[dict], total: float, sr: int = 
         if i >= track.size:
             continue
         seg = wav[: track.size - i]
+        if seg.size < wav.size and seg.size > 1:
+            nf_clip = min(fade_n, seg.size)
+            seg = seg.copy()
+            seg[-nf_clip:] *= np.linspace(1.0, 0.0, nf_clip, dtype=np.float32)
         track[i: i + seg.size] += seg
-    return np.clip(track, -1.0, 1.0)
+    return soft_limit(track, ceiling=0.95, knee=0.86)
 
 
-def subtitle_entries(timeline: list[dict], rows: dict, spoken: dict) -> list[tuple[float, float, str, str]]:
-    """(start, end, vi, en) theo thời điểm câu tiếng Việt được đọc."""
+def subtitle_entries(timeline: list[dict], rows: dict, spoken: dict) -> list[tuple[float, float, str, str, float]]:
+    """(start, end, vi, en, speech_end) theo thời điểm câu tiếng Việt được đọc (speech_end: lúc giọng Việt dứt)."""
     items = [t for t in timeline if t.get("file")]
     out = []
     for k, t in enumerate(items):
@@ -56,8 +64,34 @@ def subtitle_entries(timeline: list[dict], rows: dict, spoken: dict) -> list[tup
         if k + 1 < len(items):
             end = min(end, items[k + 1]["start"] - 0.05)
         end = max(end, start + t["duration"] * 0.8)
-        out.append((start, end, spoken.get(t["id"], rows[t["id"]]["vi"]), rows[t["id"]]["en"]))
+        out.append((start, end, spoken.get(t["id"], rows[t["id"]]["vi"]), rows[t["id"]]["en"],
+                    start + t["duration"]))
     return out
+
+
+def write_subtitle_files(out: Path, subs: list[tuple], rows: dict, cfg: dict) -> None:
+    """Ghi vi.srt, song_ngu.srt và en.srt; câu dài được tách thành nhiều phụ đề ngắn dễ đọc.
+
+    vi.srt / en.srt: mỗi phụ đề tối đa subtitle_max_lines dòng × subtitle_max_chars ký tự.
+    song_ngu.srt: mỗi phụ đề một dòng tiếng Việt + một dòng tiếng Anh (câu quá ngắn giờ thì mới thêm dòng)."""
+    from dub.subtitles import split_bilingual_cue, split_cue
+
+    max_chars = int(cfg.get("subtitle_max_chars", 42))
+    max_lines = int(cfg.get("subtitle_max_lines", 2))
+    min_dur = float(cfg.get("subtitle_min_duration", 1.2))
+    vi_cues: list[tuple[float, float, str]] = []
+    bi_cues: list[tuple[float, float, str]] = []
+    for start, end, vi, en, speech_end in subs:
+        vi_cues += split_cue(start, end, vi, max_chars, max_lines, min_dur, speech_end=speech_end)
+        bi_cues += [(a, b, f"{v}\n{e}" if e else v)
+                    for a, b, v, e in split_bilingual_cue(start, end, vi, en, max_chars, 1, min_dur,
+                                                          speech_end=speech_end)]
+    en_cues: list[tuple[float, float, str]] = []
+    for r in sorted(rows.values(), key=lambda r: r["start"]):
+        en_cues += split_cue(r["start"], r["end"], r["en"], max_chars, max_lines, min_dur)
+    write_srt(out / "vi.srt", vi_cues)
+    write_srt(out / "song_ngu.srt", bi_cues)
+    write_srt(out / "en.srt", en_cues)
 
 
 def auto_bg_gain(bg_rms_db: float, target_db: float = -24.0, min_active_db: float = -34.0) -> float:
@@ -68,7 +102,30 @@ def auto_bg_gain(bg_rms_db: float, target_db: float = -24.0, min_active_db: floa
     return float(np.clip(gain, 0.35, 1.5))
 
 
-def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None) -> str:
+def measure_loudnorm(wav_path: Path, target_lufs: float = -16.0, tp: float = -1.5, lra: float = 11.0) -> dict | None:
+    """Pass 1 của FFmpeg loudnorm: đo integrated loudness để Pass 2 dùng linear=true (giữ nguyên dải động GĐ 7)."""
+    af = f"highpass=f=75,loudnorm=I={target_lufs}:TP={tp}:LRA={lra}:print_format=json"
+    cmd = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(wav_path), "-af", af, "-f", "null", "-"]
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if res.returncode != 0:
+        return None
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", res.stderr, re.S)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(0))
+        keys = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+        vals = {k: float(data[k]) for k in keys}
+        if not all(math.isfinite(v) for v in vals.values()):
+            return None
+        return vals
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None,
+                     voice_idx: int = 1, bg_idx: int = 2,
+                     loudnorm_measured: dict | None = None) -> str:
     """Tạo chuỗi filter_complex trộn giọng Việt (stereo, highpass 75Hz, loudnorm) và nhạc nền (có auto-ducking)."""
     sr = int(cfg.get("sample_rate", 48000))
     lufs = float(cfg.get("voice_lufs", -16))
@@ -79,7 +136,18 @@ def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None)
         bg_vol = float(bg_vol_override if bg_vol_override is not None else cfg.get("original_volume", 0.12))
         duck = False
 
-    voice_chain = f"[1:a]highpass=f=75,loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample={sr},aformat=channel_layouts=stereo"
+    if loudnorm_measured:
+        ln_flt = (
+            f"loudnorm=I={lufs}:TP=-1.5:LRA=11:"
+            f"measured_I={loudnorm_measured['input_i']:.2f}:"
+            f"measured_TP={loudnorm_measured['input_tp']:.2f}:"
+            f"measured_LRA={loudnorm_measured['input_lra']:.2f}:"
+            f"measured_thresh={loudnorm_measured['input_thresh']:.2f}:"
+            f"offset={loudnorm_measured['target_offset']:.2f}:linear=true"
+        )
+    else:
+        ln_flt = f"loudnorm=I={lufs}:TP=-1.5:LRA=11"
+    voice_chain = f"[{voice_idx}:a]highpass=f=75,{ln_flt},aresample={sr},aformat=channel_layouts=stereo"
     if duck:
         threshold = float(cfg.get("duck_threshold", 0.02))
         ratio = float(cfg.get("duck_ratio", 4.0))
@@ -87,13 +155,13 @@ def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None)
         release = float(cfg.get("duck_release", 350))
         return (
             f"{voice_chain},asplit=2[vi][vi_sc];"
-            f"[2:a]aresample={sr},aformat=channel_layouts=stereo,volume={bg_vol:.4f}[bg_raw];"
+            f"[{bg_idx}:a]aresample={sr},aformat=channel_layouts=stereo,volume={bg_vol:.4f}[bg_raw];"
             f"[bg_raw][vi_sc]sidechaincompress=threshold={threshold}:ratio={ratio}:attack={attack}:release={release}:makeup=1[bg];"
             f"[vi][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[mix]"
         )
     return (
         f"{voice_chain}[vi];"
-        f"[2:a]aresample={sr},aformat=channel_layouts=stereo,volume={bg_vol:.4f}[bg];"
+        f"[{bg_idx}:a]aresample={sr},aformat=channel_layouts=stereo,volume={bg_vol:.4f}[bg];"
         f"[vi][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[mix]"
     )
 
@@ -132,10 +200,7 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> No
     voice = build_voice_track(work, timeline, total, prosody=prosody_segs, cfg_prosody=cfg_prosody)
     write_wav(work / "vi_voice.wav", voice, VOICE_SR)
 
-    subs = subtitle_entries(timeline, rows, spoken)
-    write_srt(out / "vi.srt", [(s, e, vi) for s, e, vi, _ in subs])
-    write_srt(out / "song_ngu.srt", [(s, e, f"{vi}\n{en}") for s, e, vi, en in subs])
-    write_srt(out / "en.srt", [(r["start"], r["end"], r["en"]) for r in sorted(rows.values(), key=lambda r: r["start"])])
+    write_subtitle_files(out, subtitle_entries(timeline, rows, spoken), rows, cfg)
 
     sr = int(cfg.get("sample_rate", 48000))
     bitrate = str(cfg.get("audio_bitrate", "192k"))
@@ -169,10 +234,16 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> No
     else:
         bg_path = work / "audio.wav"
     inputs += ["-i", bg_path]
-    fc = build_mix_filter(eff_cfg, mode, bg_vol_override=bg_vol_override)
+    measured = None
+    if cfg.get("loudnorm_two_pass", True):
+        measured = measure_loudnorm(work / "vi_voice.wav", target_lufs=float(cfg.get("voice_lufs", -16)))
+        if measured:
+            log.debug("Loudnorm 2-pass tuyến tính: input_I=%.2f LUFS, LRA=%.2f LU, offset=%.2f dB.",
+                      measured["input_i"], measured["input_lra"], measured["target_offset"])
+    fc = build_mix_filter(eff_cfg, mode, bg_vol_override=bg_vol_override, loudnorm_measured=measured)
     args = [*inputs]
     sub_maps = []
-    if cfg.get("embed_subtitles", True):
+    if cfg.get("embed_subtitles", True) and (out / "vi.srt").stat().st_size > 0 and (out / "song_ngu.srt").stat().st_size > 0:
         args += ["-i", out / "vi.srt", "-i", out / "song_ngu.srt"]
         sub_maps = ["-map", "3:s", "-map", "4:s", "-c:s", "mov_text",
                     "-metadata:s:s:0", "language=vie", "-metadata:s:s:0", "title=Tiếng Việt",

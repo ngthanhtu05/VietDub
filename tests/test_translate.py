@@ -66,4 +66,28 @@ def test_prompt_contains_glossary_and_profile(tmp_path):
     prompt = llm.calls[0]
     assert "GPU → GPU" in prompt and "shader → shader (giữ nguyên)" in prompt
     assert "speaker: mình" in prompt
-    assert re.search(r'\{"id": 1, "sec": 1(\.0)?, "max_syllables": \d+, "en": "Hello\."\}', prompt)
+    assert re.search(
+        r'\{"id": 1, "sec": 1(\.0)?, "min_syllables": \d+, "target_syllables": \d+, "max_syllables": \d+, "en": "Hello\."\}',
+        prompt,
+    )
+
+
+def test_render_single_pass_parse_json_backticks_and_carry_meta(tmp_path):
+    from dub.translate import render
+
+    # Giá trị thay thế chứa "{sentences}" không được bị thay tiếp ở lượt sau
+    rendered = render("A={title} | B={sentences}", title="Mẫu {sentences}", sentences="OK")
+    assert rendered == "A=Mẫu {sentences} | B=OK"
+
+    # parse_json chịu được dấu ``` nằm bên trong chuỗi JSON
+    payload = 'Kết quả:\n```json\n[{"id": 1, "vi": "Dùng ```python``` để chạy"}]\n```'
+    assert parse_json(payload) == [{"id": 1, "vi": "Dùng ```python``` để chạy"}]
+
+    # translate_all giữ lại pause_type / pause_after / speaker cho GĐ 6
+    sents = [{"id": 1, "start": 0.0, "end": 2.0, "text": "Hello.",
+              "pause_after": 1.1, "pause_type": "topic_shift", "speaker": "A"}]
+    rows = translate_all(FakeLLM(drop_first=False), sents, {"summary": "t"}, [],
+                         {"block_size": 10, "edit_pass": False, "provider": "fake"}, tmp_path / "c.json")
+    assert rows[0]["pause_type"] == "topic_shift"
+    assert rows[0]["pause_after"] == 1.1
+    assert rows[0]["speaker"] == "A"

@@ -6,6 +6,7 @@ trên CPU, không chiếm VRAM GPU) để lấy timestamp lời nói thực tế
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from pathlib import Path
 
 from dub.utils import decode_audio, log
@@ -95,20 +96,26 @@ def vad_silence_between(t1: float, t2: float, speech_spans: list[dict] | None) -
     """
     if not speech_spans:
         return round(max(0.0, t2 - t1), 3)
+    n = len(speech_spans)
     lo, hi = min(t1, t2) - 0.15, max(t1, t2) + 0.15
-    for a, b in zip(speech_spans, speech_spans[1:]):
-        g_start, g_end = a["end"], b["start"]
-        if g_end <= g_start:
-            continue
-        mid = (g_start + g_end) / 2.0
-        if lo <= mid <= hi:
-            return round(g_end - g_start, 3)
+    if n >= 2:
+        start_i = max(0, bisect_left(speech_spans, lo, key=lambda sp: sp["start"]) - 1)
+        for idx in range(start_i, n - 1):
+            g_start = speech_spans[idx]["end"]
+            if g_start > hi:
+                break
+            g_end = speech_spans[idx + 1]["start"]
+            if g_end <= g_start:
+                continue
+            mid = (g_start + g_end) * 0.5
+            if lo <= mid <= hi:
+                return round(g_end - g_start, 3)
     if t2 <= t1:
         return 0.0
     speech = 0.0
-    for sp in speech_spans:
-        if sp["end"] <= t1:
-            continue
+    pos = bisect_left(speech_spans, t1, key=lambda sp: sp["end"])
+    for idx in range(pos, n):
+        sp = speech_spans[idx]
         if sp["start"] >= t2:
             break
         speech += max(0.0, min(t2, sp["end"]) - max(t1, sp["start"]))

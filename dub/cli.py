@@ -21,13 +21,14 @@ import shutil
 import sys
 import sysconfig
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
 import yaml
 
-from dub.utils import WorkLockError, fmt_time, log, read_json, set_ffmpeg, work_lock, write_json
+from dub.utils import (WorkLockError, delete_project, fmt_time, log, project_disk_usage, read_json,
+                       resolve_project_dir, set_ffmpeg, work_lock, write_json)
 
 ROOT = Path(__file__).resolve().parent.parent
 STAGE_NAMES = ["download", "separate", "asr", "segment", "profile", "translate", "tts", "align", "mix"]
@@ -73,6 +74,57 @@ def _rel(p: Path, root: Path) -> str:
 
 # ---------------------------------------------------------------- cấu hình
 
+PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "weak_background_volume")
+
+
+def load_project_config(work: Path) -> dict:
+    """Đọc cấu hình riêng của từng dự án video (work/<id>/project.json) nếu có."""
+    p = work / "project.json"
+    if not p.exists():
+        return {}
+    try:
+        data = read_json(p)
+        return {k: data[k] for k in PROJECT_CFG_KEYS if k in data and data[k] is not None} if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_project_config(work: Path, updates: dict) -> dict:
+    """Lưu cấu hình riêng theo từng video vào work/<id>/project.json (giọng, chế độ trộn, âm lượng)."""
+    cur = load_project_config(work)
+    for k in PROJECT_CFG_KEYS:
+        if k in updates and updates[k] is not None:
+            cur[k] = updates[k]
+    write_json(work / "project.json", cur)
+    return cur
+
+
+def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
+    """Áp dụng cấu hình riêng của dự án (project.json); cờ dòng lệnh (--voice, --mode) luôn được ưu tiên và tự lưu lại."""
+    proj = load_project_config(work)
+    explicit_mode = bool(getattr(args, "mode", None)) or (getattr(args, "keep_music", None) is not None)
+    explicit_voice = bool(getattr(args, "voice", None))
+
+    if not explicit_mode and proj.get("mode") in ("long_tieng", "thuyet_minh"):
+        cfg["mode"] = proj["mode"]
+    if not explicit_voice and proj.get("voice"):
+        cfg.setdefault("tts", {}).setdefault("vieneu", {})["voice"] = str(proj["voice"])
+        cfg["tts"]["vieneu"]["use_ref_audio"] = False
+    mix_cfg = cfg.setdefault("mix", {})
+    for key in ("original_volume", "background_volume", "weak_background_volume"):
+        if proj.get(key) is not None:
+            mix_cfg[key] = float(proj[key])
+
+    to_save: dict = {}
+    if explicit_mode:
+        to_save["mode"] = cfg["mode"]
+    if explicit_voice:
+        to_save["voice"] = cfg["tts"]["vieneu"]["voice"]
+    if to_save:
+        save_project_config(work, to_save)
+    return cfg
+
+
 def load_config(path: Path, args) -> dict:
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     for key in ("download", "asr", "segment", "translate", "tts", "align", "prosody", "separate", "mix"):
@@ -116,6 +168,11 @@ def setup_logging(verbose: bool, logfile: Path | None = None) -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
+    for old_h in list(log.handlers):
+        try:
+            old_h.close()
+        except Exception:  # noqa: BLE001
+            pass
     log.handlers.clear()
     log.setLevel(logging.DEBUG)  # file log luôn ghi đủ chi tiết lỗi; màn hình chỉ in chi tiết khi -v
     h = logging.StreamHandler(sys.stdout)
@@ -150,9 +207,10 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     prompts = ROOT / "prompts"
     provider = tr.get("provider", "gemini")
     llm = translate.uses_llm(tr)
-    llm_fp = {"provider": provider, "model": (tr.get(provider) or {}).get("model")}
+    llm_fp = {"provider": provider, "model": (tr.get(provider) or {}).get("model"),
+              "temperature": (tr.get(provider) or {}).get("temperature")}
     tr_inputs = [work / "profile.json", prompts / "translate.md", prompts / "edit.md"]
-    tr_fp = {**llm_fp, **{k: tr.get(k) for k in ("block_size", "context_sentences", "edit_pass")}}
+    tr_fp = {**llm_fp, **{k: tr.get(k) for k in ("block_size", "context_sentences", "lookahead_sentences", "edit_pass")}}
     mode = cfg["mode"]
     topic = cfg.get("topic")
     g_files = translate.glossary_paths(ROOT, topic)
@@ -178,9 +236,11 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
         Stage("translate", [work / "sentences.json"], [work / "translated.json"], {"provider": "manual"},
               lambda: _require_manual_translation(work), sticky=True)
     )
+    # Cùng một video gọi bằng link đầy đủ, youtu.be hay mã video (Web UI) đều cho cùng dấu vân tay
+    src_key = str(Path(source).expanduser().resolve()) if download.is_local(source) else work.name
     return [
         Stage("download", [], [work / "video.mp4", work / "audio.wav", work / "meta.json"],
-              {"src": source, "fmt": cfg["download"].get("format"), "subs": cfg["download"].get("subtitles")},
+              {"src": src_key, "fmt": cfg["download"].get("format"), "subs": cfg["download"].get("subtitles")},
               lambda: download.run(source, work, cfg["download"])),
         Stage("separate", [work / "audio.wav"], stems, cfg["separate"],
               lambda: separate.run(work, cfg["separate"]), enabled=mode == "long_tieng"),
@@ -208,6 +268,28 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     ]
 
 
+def _legacy_download_ok(stored: dict | None, stage: Stage, work_root: Path, source: str, work: Path) -> bool:
+    """Dấu vân tay khâu tải kiểu cũ chứa nguyên chuỗi nguồn người dùng gõ (link hoặc mã video).
+
+    Chấp nhận nếu nó khớp với một cách gọi khác của cùng video, để dự án cũ không phải tải,
+    tách nhạc và nhận dạng lại chỉ vì đổi cách gọi nguồn."""
+    if not stored:
+        return False
+    cands = {source, work.name, f"https://www.youtube.com/watch?v={work.name}", f"https://youtu.be/{work.name}"}
+    meta_p = work / "meta.json"
+    if meta_p.exists():
+        try:
+            url = read_json(meta_p).get("url")
+        except (OSError, ValueError, AttributeError):
+            url = None
+        if url:
+            cands.add(str(url))
+    return any(
+        _stamp(replace(stage, fingerprint={**stage.fingerprint, "src": src}), work_root) == stored
+        for src in cands
+    )
+
+
 def run_pipeline(args) -> int:
     from dub.download import video_id
 
@@ -226,6 +308,7 @@ def run_pipeline(args) -> int:
         log.error("%s", exc)
         return 1
     try:
+        apply_project_config(cfg, work, args)
         return _run_pipeline_locked(args, cfg, work_root, work)
     finally:
         lock_cm.__exit__(None, None, None)
@@ -262,6 +345,11 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
         stamp = _stamp(stage, work_root)
         have = all(p.exists() for p in stage.outputs)
         fresh = have and stamps.get(stage.name) == stamp
+        if (not fresh and have and stage.name == "download"
+                and _legacy_download_ok(stamps.get("download"), stage, work_root, args.source, work)):
+            stamps["download"] = stamp  # nâng cấp dấu vân tay sang dạng mới, không tải lại
+            write_json(stamps_path, stamps)
+            fresh = True
         if stage.name in redo:
             fresh = False
         elif have and stage.sticky:
@@ -269,8 +357,10 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
         if fresh:
             log.info("— %s: đã có, bỏ qua", STAGE_HELP[stage.name])
         else:
-            missing = [p for p in stage.inputs if not p.exists() and p.suffix not in (".csv", ".vtt")]
-            if missing and stage.name != "tts":
+            optional_names = {"readings.json", "phonemes.json"}
+            missing = [p for p in stage.inputs
+                       if not p.exists() and p.suffix not in (".csv", ".vtt") and p.name not in optional_names]
+            if missing:
                 log.error("Thiếu đầu vào cho khâu %s: %s", stage.name, ", ".join(map(str, missing)))
                 return 1
             for b in stage.backup:
@@ -332,7 +422,7 @@ def cmd_check(args) -> int:
         line("ffmpeg", True, ffmpeg_exe())
     except RuntimeError as exc:
         line("ffmpeg", False, str(exc))
-    for mod in ("yt_dlp", "faster_whisper", "vieneu", "demucs", "google.genai"):
+    for mod in ("yt_dlp", "faster_whisper", "vieneu", "demucs", "google.genai", "fastapi", "uvicorn"):
         try:
             __import__(mod)
             line(mod, True, "đã cài")
@@ -348,9 +438,12 @@ def cmd_check(args) -> int:
         from dub.prosody import has_rubberband
 
         rb = has_rubberband()
-        line("FFmpeg rubberband (GĐ 7 cao độ bảo toàn formant)", rb, "sẵn sàng" if rb else "không có (sẽ fallback atempo)")
+        if rb:
+            line("FFmpeg rubberband (GĐ 7 cao độ bảo toàn formant)", True, "sẵn sàng")
+        else:
+            print("  [--] FFmpeg rubberband (GĐ 7 cao độ bảo toàn formant): không có (tùy chọn — sẽ fallback atempo)")
     except Exception as exc:  # noqa: BLE001
-        line("FFmpeg rubberband", False, str(exc))
+        print(f"  [--] FFmpeg rubberband: {exc} (tùy chọn — sẽ fallback atempo)")
     line("deno (yt-dlp cần để tải YouTube)", bool(shutil.which("deno")), shutil.which("deno") or "chưa có")
     try:
         from dub.utils import setup_cuda_dlls
@@ -375,7 +468,8 @@ def cmd_check(args) -> int:
 
         host = tr.get("ollama", {}).get("host", "http://localhost:11434")
         try:
-            urllib.request.urlopen(host + "/api/tags", timeout=3)
+            with urllib.request.urlopen(host + "/api/tags", timeout=3):
+                pass
             line("Ollama", True, host)
         except Exception as exc:  # noqa: BLE001
             line("Ollama", False, f"{host}: {exc}")
@@ -529,6 +623,14 @@ def cmd_import_translate(args) -> int:
                     len(over), max_spd)
         for item in over[:8]:
             log.warning("  id %d (%d/%d âm tiết): %s", item["id"], item["syllables"], item["max_syllables"], item["vi"])
+    lf = res.get("length_fix") or {}
+    if lf.get("path"):
+        log.warning("%d câu quá ngắn (id %s) và %d câu quá dài (id %s) so với khung âm tiết.",
+                    len(lf["short"]), ", ".join(map(str, lf["short"][:12])) or "-",
+                    len(lf["long"]), ", ".join(map(str, lf["long"][:12])) or "-")
+        log.warning("Nên sửa trước khi đọc TTS: dán %s vào cùng cuộc trò chuyện ChatGPT, dán nối JSON trả về xuống cuối "
+                    "%s rồi chạy lại import-translate.", lf["path"],
+                    Path(args.reply) if args.reply else (work / "manual" / "reply.txt"))
     if args.run:
         run_args = argparse.Namespace(
             config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice, provider="manual",
@@ -595,7 +697,9 @@ def cmd_qc_report(args) -> int:
         idx_path = work / "tts" / "index.json"
         idx = read_json(idx_path) if idx_path.exists() else {}
         qc_cfg = cfg["align"].get("qc", {}) if isinstance(cfg["align"].get("qc"), dict) else {}
-        report = evaluate_timeline(tl, rows, tts_index=idx, cfg_qc=qc_cfg, cfg_tts_qc=cfg["tts"].get("qc"))
+        pause_cfg = cfg["align"].get("pause") if isinstance(cfg["align"].get("pause"), dict) else None
+        report = evaluate_timeline(tl, rows, tts_index=idx, cfg_qc=qc_cfg,
+                                   cfg_tts_qc=cfg["tts"].get("qc"), cfg_pause=pause_cfg)
         write_json(qc_path, report)
     print(f"Báo cáo QC tự động ({work.name}):")
     print(format_qc_summary(report, by_id=by_id, limit=10000 if args.all else 20))
@@ -613,33 +717,158 @@ def cmd_qc_report(args) -> int:
     re_path = work / "manual" / "retranslate_duration.txt"
     if re_path.exists():
         print(f"Gợi ý dịch lại theo thời lượng (manual): {re_path}")
+    if report.get("failed"):
+        print(f"Sửa nhanh {report['failed']} câu trượt QC bằng LLM: python -m dub fix-qc \"{args.source}\" --clip")
     return 0
 
 
-def cmd_publish_pack(args) -> int:
+def cmd_fix_qc(args) -> int:
     from dub.download import video_id
-    from dub.publish import run_publish_pack
+    from dub.translate import apply_partial_reply, export_qc_fix_prompt
 
     cfg = load_config(Path(args.config).resolve(), args)
     setup_env(cfg)
     setup_logging(args.verbose)
     work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    if args.apply:
+        reply_p = Path(args.reply) if args.reply else (work / "manual" / "qc_fix_reply.txt")
+        if not reply_p.exists():
+            log.error("Không tìm thấy file JSON sửa QC: %s. Hãy dán JSON trả về từ ChatGPT vào đó trước.", reply_p)
+            return 1
+        try:
+            with work_lock(work):
+                res = apply_partial_reply(work, ROOT, reply_p.read_text(encoding="utf-8-sig"))
+        except (WorkLockError, FileNotFoundError, ValueError) as exc:
+            log.error("%s", exc)
+            return 1
+        log.info("Đã gộp %d/%d câu sửa QC vào translated.json (IDs: %s%s).",
+                 res["updated"], res["matched"],
+                 ", ".join(map(str, res["updated_ids"][:20])),
+                 "..." if len(res["updated_ids"]) > 20 else "")
+        if res.get("phonemes_added"):
+            log.info("Đã cập nhật thêm %d mục IPA vào phonemes.json.", res["phonemes_added"])
+        if res.get("ignored_ids"):
+            log.warning("Bỏ qua %d ID không có trong dự án: %s", len(res["ignored_ids"]), res["ignored_ids"][:10])
+        if args.run:
+            run_args = argparse.Namespace(
+                config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice,
+                provider=cfg["translate"].get("provider", "manual"),
+                mode=args.mode, keep_music=args.keep_music, topic=args.topic,
+                source=args.source, redo=["tts", "align", "mix"], redo_from=None, until=None,
+            )
+            return run_pipeline(run_args)
+        log.info("Chạy tiếp để đọc lại đúng các câu vừa sửa & xuất MP4: python -m dub \"%s\" --redo tts align mix",
+                 args.source)
+        return 0
+
     try:
-        res = run_publish_pack(
-            work,
-            shorts_count=int(args.shorts),
-            render_shorts=not bool(args.no_shorts),
-            max_chapters=int(args.chapters),
-        )
+        res = export_qc_fix_prompt(work, ROOT, align_cfg=cfg["align"])
     except FileNotFoundError as exc:
         log.error("%s", exc)
         return 1
+    if res["count"] == 0:
+        log.info("Không có câu nào bị gắn cờ QC trong %s (đạt 100%%)!", work.name)
+        return 0
+    copied = _copy_clipboard(res["prompt_text"]) if args.clip else False
+    log.info("Đã xuất prompt sửa nhanh %d câu trượt QC: %s%s",
+             res["count"], res["prompt_path"], " (đã copy vào clipboard!)" if copied else "")
+    log.info("Bước tiếp theo:")
+    log.info("  1) Dán %s vào ChatGPT / Claude.", res["prompt_path"])
+    log.info("  2) Copy mảng JSON kết quả dán vào: %s", res["reply_path"])
+    log.info("  3) Gộp & xuất lại MP4: python -m dub fix-qc \"%s\" --apply --run", args.source)
+    return 0
+
+
+def cmd_publish_pack(args) -> int:
+    from dub.download import video_id
+    from dub.publish import apply_publish_llm, export_publish_prompt, run_publish_pack
+
+    cfg = load_config(Path(args.config).resolve(), args)
+    setup_env(cfg)
+    setup_logging(args.verbose)
+    work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    max_chaps = int(args.chapters)
+
+    if args.export_prompt:
+        try:
+            exp = export_publish_prompt(work, root=ROOT, max_chapters=max_chaps)
+        except FileNotFoundError as exc:
+            log.error("%s", exc)
+            return 1
+        copied = _copy_clipboard(exp["prompt_text"]) if args.clip else False
+        log.info("Đã xuất prompt biên tập YouTube Metadata: %s%s",
+                 exp["prompt_path"], " (đã copy vào clipboard!)" if copied else "")
+        log.info("Bước tiếp theo:")
+        log.info("  1) Dán %s vào ChatGPT / Claude.", exp["prompt_path"])
+        log.info("  2) Copy JSON kết quả dán vào: %s", exp["reply_path"])
+        log.info("  3) Áp dụng: python -m dub publish-pack \"%s\" --apply", args.source)
+        return 0
+
+    if args.apply:
+        reply_p = Path(args.reply) if args.reply else (work / "manual" / "publish_reply.txt")
+        if not reply_p.exists():
+            log.error("Không tìm thấy file JSON xuất bản: %s. Hãy dán JSON trả về từ ChatGPT vào đó trước.", reply_p)
+            return 1
+        try:
+            with work_lock(work):
+                res = apply_publish_llm(work, reply_p.read_text(encoding="utf-8-sig"), max_chapters=max_chaps)
+        except (WorkLockError, FileNotFoundError, ValueError) as exc:
+            log.error("%s", exc)
+            return 1
+    else:
+        try:
+            res = run_publish_pack(
+                work, max_chapters=max_chaps, cfg_translate=cfg.get("translate"),
+                root=ROOT, use_llm=bool(args.llm),
+            )
+        except (FileNotFoundError, ValueError, RuntimeError) as exc:
+            log.error("%s", exc)
+            return 1
     meta = res["meta"]
-    print(f"Gói xuất bản YouTube ({work.name}):")
+    src_lbl = "LLM" if meta.get("source") == "llm" else "tự động"
+    print(f"Gói xuất bản YouTube ({work.name} — {src_lbl}):")
     print(f"  - Metadata & Chapters: {meta['txt_path']} ({len(meta['chapters'])} mốc, {len(meta['tags'])} tags)")
-    for s in res["shorts"]:
-        loc = s.get("path") or f"{s['start']}s–{s['end']}s"
-        print(f"  - Short #{s['index']} ({s['duration']:.0f}s): {loc} | {s['hook']}")
+    return 0
+
+
+def cmd_delete(args) -> int:
+    from dub.download import is_local, video_id
+
+    cfg = load_config(Path(args.config), args)
+    setup_logging(args.verbose)
+    work_root = (ROOT / cfg.get("work_dir", "work")).resolve()
+    raw = str(args.source or "").strip()
+    if raw.startswith(("http://", "https://")) or is_local(raw):
+        vid = video_id(raw)
+    else:
+        vid = raw
+    try:
+        target = resolve_project_dir(work_root, vid)
+    except (ValueError, FileNotFoundError) as exc:
+        log.error("%s", exc)
+        return 1
+    meta = read_json(target / "meta.json") if (target / "meta.json").exists() else {}
+    title = str(meta.get("title") or vid)
+    size_bytes, n_files = project_disk_usage(target)
+    size_mb = size_bytes / (1024 * 1024)
+    if not getattr(args, "yes", False):
+        print(f"Dự án sẽ xóa: {title}")
+        print(f"  Thư mục: {target} ({n_files} tệp, {size_mb:.1f} MB — gồm video gốc đã tải và toàn bộ output)")
+        print("  Các dự án khác trong work/ hoàn toàn không bị ảnh hưởng.")
+        try:
+            ans = input("Xác nhận xóa vĩnh viễn? [y/N]: ").strip().lower()
+        except EOFError:
+            ans = ""
+        if ans not in ("y", "yes"):
+            print("Đã hủy, chưa xóa tệp nào.")
+            return 0
+    try:
+        res = delete_project(work_root, vid)
+    except (WorkLockError, PermissionError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        log.error("%s", exc)
+        return 1
+    freed_mb = res["freed_bytes"] / (1024 * 1024)
+    print(f"Đã xóa sạch dự án {vid} ({res['removed_files']} tệp, giải phóng {freed_mb:.1f} MB).")
     return 0
 
 
@@ -667,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="tách giọng gốc giữ nhạc nền (--keep-music = long_tieng, --no-keep-music = thuyet_minh)")
     common.add_argument("--topic", help="chủ đề glossary trong glossaries/ (ví dụ: tech, finance, science; cách nhau bằng dấu phẩy)")
 
-    subcmds = ("check", "voices", "audit-terms", "qc-report", "publish-pack", "web",
+    subcmds = ("check", "voices", "audit-terms", "qc-report", "fix-qc", "publish-pack", "delete", "web",
                "prepare-voice", "measure-rate", "export-translate", "import-translate")
     if argv and argv[0] in subcmds:
         p = argparse.ArgumentParser(prog="python -m dub " + argv[0], parents=[common])
@@ -682,11 +911,23 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")
             p.add_argument("--all", action="store_true", help="in tất cả các câu gắn cờ thay vì giới hạn 20 câu")
             p.add_argument("--recompute", action="store_true", help="tính lại qc_report.json từ timeline.json hiện tại")
+        elif argv[0] == "fix-qc":
+            p.add_argument("source", help="link YouTube, file video, hoặc video_id")
+            p.add_argument("reply", nargs="?", help="file JSON sửa từng phần (mặc định: work/<id>/manual/qc_fix_reply.txt)")
+            p.add_argument("--clip", action="store_true", help="copy prompt sửa QC vào clipboard")
+            p.add_argument("--apply", action="store_true", help="gộp JSON đã sửa từ reply vào translated.json")
+            p.add_argument("--run", action="store_true", help="dùng kèm --apply: đọc lại đúng các câu vừa sửa và xuất MP4")
         elif argv[0] == "publish-pack":
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")
-            p.add_argument("--shorts", type=int, default=2, help="số clip YouTube Shorts dọc 9:16 cần cắt (mặc định: 2)")
+            p.add_argument("reply", nargs="?", help="file JSON từ ChatGPT/Claude dùng kèm --apply (mặc định: work/<id>/manual/publish_reply.txt)")
             p.add_argument("--chapters", type=int, default=6, help="số mốc Chapters tối đa (mặc định: 6)")
-            p.add_argument("--no-shorts", action="store_true", help="chỉ xuất metadata/Chapters/Tags, không cắt video Shorts")
+            p.add_argument("--llm", action="store_true", help="gọi Gemini/Ollama API để biên tập tiêu đề, Chapters tiếng Việt, Tags và bình luận ghim")
+            p.add_argument("--export-prompt", action="store_true", help="xuất prompt cho ChatGPT/Claude (chế độ manual)")
+            p.add_argument("--clip", action="store_true", help="dùng kèm --export-prompt để copy vào clipboard")
+            p.add_argument("--apply", action="store_true", help="nhập JSON biên tập xuất bản từ reply vào out/youtube_meta.txt")
+        elif argv[0] == "delete":
+            p.add_argument("source", help="mã video_id hoặc link YouTube của dự án cần xóa sạch trong work/")
+            p.add_argument("-y", "--yes", action="store_true", help="xóa ngay không hỏi xác nhận")
         elif argv[0] == "web":
             p.add_argument("--host", default="127.0.0.1", help="địa chỉ lắng nghe (mặc định: 127.0.0.1)")
             p.add_argument("--port", type=int, default=8765, help="cổng Web UI (mặc định: 8765)")
@@ -701,14 +942,14 @@ def main(argv: list[str] | None = None) -> int:
         args = p.parse_args(argv[1:])
         return {
             "check": cmd_check, "voices": cmd_voices, "audit-terms": cmd_audit_terms, "qc-report": cmd_qc_report,
-            "publish-pack": cmd_publish_pack, "web": cmd_web,
+            "fix-qc": cmd_fix_qc, "publish-pack": cmd_publish_pack, "delete": cmd_delete, "web": cmd_web,
             "prepare-voice": cmd_prepare_voice, "measure-rate": cmd_measure_rate,
             "export-translate": cmd_export_translate, "import-translate": cmd_import_translate,
         }[argv[0]](args)
 
     p = argparse.ArgumentParser(
         prog="python -m dub", parents=[common],
-        description="Lồng tiếng Việt cho video YouTube tiếng Anh. Lệnh phụ: check, voices, audit-terms, qc-report, publish-pack, web, prepare-voice, measure-rate, export-translate, import-translate.",
+        description="Lồng tiếng Việt cho video YouTube tiếng Anh. Lệnh phụ: check, voices, audit-terms, qc-report, fix-qc, publish-pack, delete, web, prepare-voice, measure-rate, export-translate, import-translate.",
     )
     p.add_argument("source", help="link YouTube hoặc đường dẫn file video")
     p.add_argument("--redo", nargs="+", choices=STAGE_NAMES, metavar="KHÂU",

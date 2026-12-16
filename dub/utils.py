@@ -10,8 +10,11 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -28,9 +31,18 @@ def read_json(path):
 def write_json(path, data) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------- ffmpeg
@@ -132,9 +144,9 @@ def trim_silence(audio: np.ndarray, sr: int, threshold_db: float = -42.0, pad: f
     n = audio.size // frame
     if n == 0:
         return audio
-    rms = np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1) + 1e-12)
-    peak = rms.max()
-    if peak <= 0:
+    rms = np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1))
+    peak = float(rms.max())
+    if peak <= 1e-6:
         return audio[:0]
     loud = np.where(20 * np.log10(rms / peak + 1e-12) > threshold_db)[0]
     if loud.size == 0:
@@ -157,6 +169,27 @@ def rms_db(audio: np.ndarray) -> float:
     return float(20 * np.log10(np.sqrt(np.mean(audio**2)) + 1e-12))
 
 
+def soft_limit(audio: np.ndarray, ceiling: float = 0.95, knee: float = 0.85) -> np.ndarray:
+    """Giới hạn đỉnh mượt (soft-knee tanh) tránh cắt đỉnh cứng (hard clipping) khi lưu PCM 16-bit.
+
+    Mọi mẫu trong vùng |x| <= knee được giữ nguyên hoàn toàn; đỉnh vượt knee được nén mượt
+    tiệm cận ceiling (< 1.0) thay vì cắt phẳng ở ±1.0.
+    """
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.size == 0:
+        return arr
+    peak = float(np.max(np.abs(arr)))
+    if peak <= knee:
+        return arr
+    headroom = max(1e-4, float(ceiling) - float(knee))
+    out = arr.copy()
+    mag = np.abs(out)
+    over = mag > knee
+    excess = (mag[over].astype(np.float64) - knee) / headroom
+    out[over] = (np.sign(out[over]) * (knee + headroom * np.tanh(excess))).astype(np.float32)
+    return np.clip(out, -float(ceiling), float(ceiling))
+
+
 def max_internal_silence(audio: np.ndarray, sr: int, threshold_db: float = -40.0) -> float:
     """Khoảng lặng dài nhất (giây) nằm ở GIỮA câu (phát hiện lỗi TTS bị ngập ngừng/đứng giữa câu)."""
     if audio.size == 0 or sr <= 0:
@@ -165,9 +198,9 @@ def max_internal_silence(audio: np.ndarray, sr: int, threshold_db: float = -40.0
     n = audio.size // frame
     if n < 3:
         return 0.0
-    rms = np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1) + 1e-12)
-    peak = rms.max()
-    if peak <= 0:
+    rms = np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1))
+    peak = float(rms.max())
+    if peak <= 1e-6:
         return 0.0
     loud = 20 * np.log10(rms / peak + 1e-12) > threshold_db
     idx = np.where(loud)[0]
@@ -344,3 +377,87 @@ def _read_lock_holder(fd: int) -> str:
         return raw.splitlines()[0].strip() if raw else ""
     except OSError:
         return ""
+
+
+# ---------------------------------------------------------------- xóa sạch một dự án video (cô lập tuyệt đối)
+
+PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,80}$")
+
+
+def resolve_project_dir(work_root: Path, vid: str) -> Path:
+    """Xác thực mã dự án và trả về đúng thư mục con trực tiếp work/<vid> (chặn traversal, symlink, thư mục nội bộ '_*')."""
+    if not isinstance(vid, str) or not PROJECT_ID_RE.fullmatch(vid) or vid.startswith("_"):
+        raise ValueError(f"Mã dự án không hợp lệ hoặc là thư mục hệ thống: {vid!r}")
+    root = Path(work_root).resolve()
+    target = root / vid
+    if target.is_symlink():
+        raise ValueError(f"Từ chối thao tác trên đường dẫn symlink: {target}")
+    resolved = target.resolve()
+    if resolved.parent != root or resolved == root:
+        raise ValueError(f"Đường dẫn nằm ngoài thư mục work: {vid!r}")
+    if not target.is_dir():
+        raise FileNotFoundError(f"Không tìm thấy thư mục dự án: {vid}")
+    return target
+
+
+def project_disk_usage(work: Path) -> tuple[int, int]:
+    """Tính tổng (số byte, số file) nằm trực tiếp trong work/<vid> (không đi theo symlink)."""
+    total_bytes = 0
+    total_files = 0
+    for dirpath, _dirnames, filenames in os.walk(work, followlinks=False):
+        for fn in filenames:
+            p = os.path.join(dirpath, fn)
+            try:
+                st = os.lstat(p)
+                total_files += 1
+                if not stat.S_ISLNK(st.st_mode):
+                    total_bytes += int(st.st_size)
+            except OSError:
+                continue
+    return total_bytes, total_files
+
+
+def _on_rm_error(func, path, _exc_info) -> None:
+    """Bỏ cờ chỉ đọc (read-only) trên Windows trước khi thử xóa lại."""
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        func(path)
+    except OSError:
+        raise
+
+
+def delete_project(work_root: Path, vid: str) -> dict:
+    """Xóa sạch toàn bộ dữ liệu (video gốc đã tải, file tạm và thành phẩm out/) của ĐÚNG một dự án work/<vid>.
+
+    Đảm bảo cô lập tuyệt đối:
+      - Không bao giờ chạm tới thư mục dự án khác, thư mục hệ thống (_rate...), hay file ngoài work/.
+      - Kiểm tra work_lock trước để chặn xóa khi có tiến trình pipeline đang chạy trên video này.
+      - Đổi tên nguyên tử sang _deleting_<vid>_... trước khi xóa đệ quy: nếu có file đang mở ở trình phát video
+        (VLC/Windows Media Player...), đổi tên sẽ thất bại ngay và giữ nguyên dự án thay vì xóa dở dang.
+    """
+    target = resolve_project_dir(work_root, vid)
+    root = Path(work_root).resolve()
+    freed_bytes, removed_files = project_disk_usage(target)
+
+    # Bảo đảm không có tiến trình nào khác đang giữ khóa trên thư mục này
+    with work_lock(target):
+        pass
+
+    trash = root / f"_deleting_{vid}_{os.getpid()}_{time.time_ns()}"
+    try:
+        os.rename(target, trash)
+    except PermissionError as exc:
+        raise PermissionError(
+            f"Không thể xóa dự án {vid} vì có tệp đang được mở (ví dụ trình phát video hoặc tiến trình khác). "
+            f"Hãy đóng trình phát rồi thử lại."
+        ) from exc
+    except OSError as exc:
+        raise RuntimeError(f"Không thể cô lập thư mục dự án {vid} để xóa: {exc}") from exc
+
+    shutil.rmtree(trash, onerror=_on_rm_error)
+    return {
+        "ok": True,
+        "id": vid,
+        "freed_bytes": freed_bytes,
+        "removed_files": removed_files,
+    }

@@ -230,3 +230,78 @@ def test_normalize_bilingual_emotion_tags_and_vieneu_per_job_temperature(tmp_pat
     by_temp = {t: texts for t, texts in temps_seen}
     assert by_temp[0.62] == ["Câu trầm một."]
     assert by_temp[0.78] == ["Câu hào hứng một!", "Câu hào hứng hai!"]
+
+
+def test_prosody_cache_invalidates_when_punctuation_changes(tmp_path):
+    sr = 24000
+    write_wav(tmp_path / "audio.wav", _tone(165.0, 2.5, sr, amp=0.2), sr)
+    s1 = [{"id": 1, "start": 0.0, "end": 2.0, "en": "Hello.", "vi": "Xin chào."}]
+    p1 = analyze_video_prosody(tmp_path, s1, cfg_prosody={"enabled": True})
+    assert p1["segments"]["1"]["style"] == "neutral"
+
+    # Đổi dấu chấm sang dấu chấm than -> cache prosody.json phải tính lại sang excited
+    s2 = [{"id": 1, "start": 0.0, "end": 2.0, "en": "Hello!", "vi": "Xin chào!"}]
+    p2 = analyze_video_prosody(tmp_path, s2, cfg_prosody={"enabled": True})
+    assert p2["segments"]["1"]["style"] == "excited"
+
+
+def test_loudnorm_two_pass_measure_and_linear_filter(tmp_path):
+    from dub.mix import build_mix_filter, measure_loudnorm
+    from dub.utils import run_ffmpeg
+
+    sr = 48000
+    voice = np.concatenate([_tone(180.0, 2.0, sr, amp=0.12), _tone(210.0, 2.0, sr, amp=0.30)])
+    bg = _tone(110.0, 4.0, sr, amp=0.08)
+    v_p, b_p, out_p = tmp_path / "vi.wav", tmp_path / "bg.wav", tmp_path / "mix.wav"
+    write_wav(v_p, voice, sr)
+    write_wav(b_p, bg, sr)
+
+    measured = measure_loudnorm(v_p, target_lufs=-16.0)
+    assert measured is not None
+    assert all(k in measured for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset"))
+    fc = build_mix_filter({"original_volume": 0.12, "voice_lufs": -16}, "thuyet_minh",
+                          voice_idx=0, bg_idx=1, loudnorm_measured=measured)
+    assert "linear=true" in fc and "measured_I=" in fc
+    run_ffmpeg(["-i", v_p, "-i", b_p, "-filter_complex", fc, "-map", "[mix]", out_p], "test 2-pass loudnorm")
+    mixed, out_sr = read_wav(out_p)
+    assert out_sr == 48000 and mixed.size > 48000 * 3
+
+
+def test_soft_limit_prevents_hard_clipping_in_voice_track_and_envelope(tmp_path):
+    from dub.utils import soft_limit
+
+    # Vùng dưới knee giữ nguyên bit-exact; đỉnh vượt 1.0 được nén mượt < ceiling
+    x = np.array([0.0, 0.5, -0.84, 1.2, -2.5], dtype=np.float32)
+    y = soft_limit(x, ceiling=0.95, knee=0.85)
+    assert np.allclose(y[:3], x[:3])
+    assert 0.85 < y[3] <= 0.95 and -0.95 <= y[4] < -0.85
+
+    # Tạo 1 clip giống tiếng bật hơi (crest factor cực cao: RMS nhỏ nhưng có đỉnh nhọn) rồi tăng +3.5 dB
+    sr = 48000
+    (tmp_path / "tts").mkdir()
+    sig = _tone(190.0, 1.0, sr, amp=0.05)
+    sig[sr // 2 : sr // 2 + 20] = 0.85  # xung đỉnh rất lớn so với RMS
+    write_wav(tmp_path / "tts" / "0001.wav", sig, sr)
+    tl = [{"id": 1, "start": 0.0, "file": "tts/0001.wav", "duration": 1.0, "target_energy_db": 3.5}]
+    track = build_voice_track(tmp_path, tl, total=1.2, sr=sr, cfg_prosody={"enabled": True})
+    assert float(np.max(np.abs(track))) <= 0.951
+    assert int(np.sum(np.abs(track) >= 0.999)) == 0
+
+    # apply_energy_envelope không hard-clip ở ±1.0
+    env = apply_energy_envelope(np.full(sr // 2, 0.92, dtype=np.float32), sr, [3.0, 3.0, 3.0], strength=0.5, max_db=1.5)
+    assert float(np.max(np.abs(env))) <= 0.951
+
+
+def test_adaptive_dark_slide_scene_selection():
+    from dub.timeline import _select_adaptive_scenes
+
+    # 1. Video slide nền tối (17 phút): 0 mốc >= 0.18, nhưng 18 slide đổi rõ ở 0.08–0.13 -> tự hạ ngưỡng
+    dark_slides = [(i * 50.0 + 10.0, 0.085 + (i % 5) * 0.01) for i in range(18)]
+    events, used = _select_adaptive_scenes(dark_slides, threshold=0.18, min_interval=1.5, duration=1000.0)
+    assert used < 0.18 and len(events) >= 12
+    assert any(abs(t - 110.0) < 0.1 for t in events)
+
+    # 2. Video quay trực tiếp bình thường: đã có 12 mốc >= 0.18 -> giữ nguyên ngưỡng 0.18
+    normal_cam = [(i * 75.0 + 5.0, 0.25) for i in range(12)] + [(i * 20.0, 0.07) for i in range(40)]
+    events2, used2 = _select_adaptive_scenes(normal_cam, threshold=0.18, min_interval=1.5, duration=1000.0)
+    assert used2 == 0.18 and len(events2) == 12

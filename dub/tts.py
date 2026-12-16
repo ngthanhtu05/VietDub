@@ -21,7 +21,7 @@ from dub.textnorm import (count_syllables, count_syllables_bilingual, expand_num
 from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, read_wav, trim_silence,
                        write_json, write_wav)
 
-SR = 24000
+SR = 48000
 
 def _file_hash(path: Path) -> str:
     if not path.exists():
@@ -72,18 +72,26 @@ def expand_phoneme_keys(raw: dict[str, str]) -> dict[str, str]:
             _add(derived, bi, ipa)
         if norm is not None:
             probes = [term, bi]
-            if term.isascii() and 2 <= len(term) <= 5 and term.isalnum() and term.upper() not in probes:
-                probes.append(term.upper())
+            if term.isascii() and 2 <= len(term) <= 6 and term.isalnum():
+                if term.upper() not in probes:
+                    probes.append(term.upper())
+                if term.lower() not in probes:
+                    probes.append(term.lower())
             for variant in probes:
                 if not variant:
                     continue
                 try:
-                    iso = norm.normalize(variant, punc_norm=False)
-                    _add(derived, iso, ipa)
+                    for pn in (False, True):
+                        iso = norm.normalize(variant, punc_norm=pn)
+                        _add(derived, iso, ipa)
                     framed = norm.normalize(f"đây là {variant} trong", punc_norm=False)
                     m = re.search(r"đây là\s+(.+?)\s+trong\b", framed, flags=re.IGNORECASE)
                     if m:
                         _add(derived, m.group(1), ipa)
+                    ended = norm.normalize(f"mở tệp {variant}.", punc_norm=True)
+                    m_end = re.search(r"mở tệp\s+(.+?)[.!?]*$", ended, flags=re.IGNORECASE)
+                    if m_end:
+                        _add(derived, m_end.group(1), ipa)
                 except Exception:  # noqa: BLE001
                     continue
 
@@ -254,11 +262,11 @@ class VieNeuEngine:
             "|".join(f"{k}={v}" for k, v in sorted(self.phoneme_dict.items())).encode("utf-8")
         ).hexdigest()[:10] if self.phoneme_dict else "-"
         return "|".join(map(str, ["vieneu", self.mode, voice_tag, self.temperature, self.repetition_penalty,
-                                  self.bilingual, ipa_hash]))
+                                  self.bilingual, ipa_hash, f"sr={SR}"]))
 
 
-def list_vieneu_voices(mode: str = "v3turbo") -> list[tuple[str, str]]:
-    """Đọc danh sách giọng preset có sẵn trong gói vieneu (không cần tải model)."""
+def list_vieneu_voices_meta(mode: str = "v3turbo") -> list[dict]:
+    """Đọc danh sách giọng preset có sẵn kèm giới tính/vùng miền (không cần tải model)."""
     import json
 
     try:
@@ -272,7 +280,33 @@ def list_vieneu_voices(mode: str = "v3turbo") -> list[tuple[str, str]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     presets = data.get("presets", {})
     items = sorted(presets.items(), key=lambda kv: (kv[1].get("featured") is None, kv[1].get("featured") or 0))
-    return [(name, str(meta.get("description") or "")) for name, meta in items]
+    return [
+        {
+            "name": name,
+            "desc": str(meta.get("description") or ""),
+            "gender": str(meta.get("gender") or "").lower() or None,
+            "region": str(meta.get("region") or ""),
+            "aliases": list(meta.get("aliases") or []),
+        }
+        for name, meta in items
+    ]
+
+
+def list_vieneu_voices(mode: str = "v3turbo") -> list[tuple[str, str]]:
+    """Đọc danh sách giọng preset có sẵn trong gói vieneu (không cần tải model)."""
+    return [(v["name"], v["desc"]) for v in list_vieneu_voices_meta(mode)]
+
+
+def voice_gender(voice_name: str | None, mode: str = "v3turbo") -> str | None:
+    """Tra cứu giới tính ('male' | 'female' | None) của một giọng preset VieNeu."""
+    target = (voice_name or "").strip().lower()
+    if not target:
+        return None
+    for v in list_vieneu_voices_meta(mode):
+        names = [v["name"].lower(), *(str(a).lower() for a in v.get("aliases") or [])]
+        if target in names:
+            return v.get("gender")
+    return None
 
 
 def make_engine(cfg: dict, root: Path, work: Path):
@@ -308,15 +342,26 @@ def cer(ref: str, hyp: str) -> float:
 class Listener:
     """Cho Whisper nghe lại câu vừa đọc."""
 
-    def __init__(self, model_name: str):
+    def __init__(self, model_name: str, beam_size: int = 1):
         self.model_name = model_name
+        self.beam_size = max(1, int(beam_size))
         self.model = None
+        self._device = "cuda"
 
     def load(self) -> None:
         if self.model is None:
             from dub.asr import load_whisper
 
-            self.model = load_whisper(self.model_name, "cuda", "int8_float16")
+            try:
+                self.model = load_whisper(self.model_name, self._device,
+                                          "int8_float16" if self._device == "cuda" else "int8")
+            except RuntimeError as exc:
+                if self._device == "cpu":
+                    raise
+                log.warning("Whisper QC lỗi nạp trên GPU (%s); chuyển sang CPU.", str(exc).splitlines()[0])
+                self._device = "cpu"
+                free_gpu()
+                self.model = load_whisper(self.model_name, "cpu", "int8")
 
     def unload(self) -> None:
         self.model = None
@@ -324,9 +369,25 @@ class Listener:
 
     def transcribe(self, path: Path) -> str:
         self.load()
-        segments, _ = self.model.transcribe(str(path), language="vi", beam_size=5, vad_filter=False,
-                                            condition_on_previous_text=False)
-        return " ".join(s.text.strip() for s in segments)
+        kw = {
+            "language": "vi",
+            "beam_size": self.beam_size,
+            "vad_filter": False,
+            "condition_on_previous_text": False,
+            "without_timestamps": True,
+        }
+        try:
+            segments, _ = self.model.transcribe(str(path), **kw)
+            return " ".join(s.text.strip() for s in segments)
+        except RuntimeError as exc:
+            if self._device == "cpu":
+                raise
+            log.warning("Whisper QC lỗi trên GPU (%s); thử lại trên CPU.", str(exc).splitlines()[0])
+            self.unload()
+            self._device = "cpu"
+            self.load()
+            segments, _ = self.model.transcribe(str(path), **kw)
+            return " ".join(s.text.strip() for s in segments)
 
 
 # ---------------------------------------------------------------- bộ đọc có bộ nhớ đệm
@@ -347,7 +408,9 @@ class Synth:
         self.max_cer = float(qc.get("max_cer", 0.35))
         self.max_silence = float(qc.get("max_internal_silence", 1.2))
         self.retries = int(qc.get("retries", 2))
-        self.listener = Listener(qc.get("whisper_model", "large-v3-turbo")) if self.qc_whisper else None
+        self.min_whisper_syllables = int(qc.get("min_whisper_syllables", 3))
+        whisper_beam = int(qc.get("whisper_beam_size", 1))
+        self.listener = Listener(qc.get("whisper_model", "large-v3-turbo"), beam_size=whisper_beam) if self.qc_whisper else None
 
     def normalize(self, vi: str) -> str:
         if getattr(self.engine, "bilingual", False):
@@ -413,10 +476,13 @@ class Synth:
             log.info("Đọc %d câu (%s, %d %s)...", len(active), self.engine.name, min(parallel, len(active)), unit_lbl)
         else:
             log.info("Đọc %d câu (%s)...", len(active), self.engine.name)
+        flush_every = max(1, min(8, parallel))
+        done_since_flush = 0
         try:
             if use_batch:
                 with tqdm(total=len(active), desc="Đọc", unit="câu", leave=False) as bar:
                     def on_done(job: dict, wav) -> None:
+                        nonlocal done_since_flush
                         trimmed = trim_silence(wav, SR)
                         write_wav(job["path"], trimmed, SR)
                         gap = round(max_internal_silence(trimmed, SR), 3)
@@ -428,10 +494,15 @@ class Synth:
                         if gap >= 0.4:
                             entry["max_gap"] = gap
                         index[str(job["id"])] = entry
-                        write_json(index_path, index)
+                        done_since_flush += 1
+                        if done_since_flush >= flush_every:
+                            write_json(index_path, index)
+                            done_since_flush = 0
                         bar.update(1)
 
                     self.engine.synth_many(active, on_done)
+                    if done_since_flush:
+                        write_json(index_path, index)
             else:
                 for job in tqdm(active, desc="Đọc", unit="câu", leave=False):
                     dur, gap = self._gen(job["text"], job.get("speed", 1.0), self.seed, job["path"],
@@ -442,6 +513,11 @@ class Synth:
                     if gap >= 0.4:
                         entry["max_gap"] = round(gap, 3)
                     index[str(job["id"])] = entry
+                    done_since_flush += 1
+                    if done_since_flush >= flush_every:
+                        write_json(index_path, index)
+                        done_since_flush = 0
+                if done_since_flush:
                     write_json(index_path, index)
             self._quality_control(todo, index, folder)
         finally:
@@ -461,16 +537,21 @@ class Synth:
         return statistics.median(rates) if len(rates) >= 5 else None
 
     def _duration_badness(self, entry: dict, rate: float | None) -> float:
-        if not rate or entry.get("syllables", 0) < 4 or not entry.get("duration"):
+        dur = float(entry.get("duration") or 0.0)
+        if entry.get("text") and dur <= 0.05:
+            return 10.0  # audio rỗng / gần rỗng cho câu có chữ -> phạt nặng
+        if not rate or entry.get("syllables", 0) < 4 or dur <= 0:
             return 0.0
         expected = entry["syllables"] / (rate * entry.get("speed", 1.0))
-        return abs(math.log(entry["duration"] / expected))
+        return abs(math.log(dur / expected))
 
     def _score(self, entry: dict, rate: float | None) -> float:
         gap_pen = 0.4 * max(0.0, entry.get("max_gap", 0.0) - self.max_silence) if self.max_silence > 0 else 0.0
         return entry.get("cer", 0.0) + 0.5 * self._duration_badness(entry, rate) + gap_pen
 
     def _is_bad(self, entry: dict, rate: float | None) -> bool:
+        if entry.get("text") and float(entry.get("duration") or 0.0) <= 0.05:
+            return True
         if self.qc_whisper and entry.get("cer", 0.0) > self.max_cer:
             return True
         if self.qc_duration and self.max_silence > 0 and entry.get("max_gap", 0.0) > self.max_silence:
@@ -482,7 +563,12 @@ class Synth:
             return
         from tqdm import tqdm
 
-        valid = [j for j in jobs if index[str(j["id"])]["text"] and paths[j["id"]].exists()]
+        valid = [
+            j for j in jobs
+            if index[str(j["id"])]["text"]
+            and paths[j["id"]].exists()
+            and index[str(j["id"])].get("syllables", 0) >= self.min_whisper_syllables
+        ]
         if not valid:
             return
         self.engine.unload()
@@ -593,11 +679,26 @@ def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
         shortened = pre_shorten(work, rows, synth, cfg_align, cfg_translate, root, shortened)
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True) and cfg_prosody.get("adaptive_temperature", True):
-        from dub.prosody import analyze_video_prosody
+        from dub.prosody import analyze_video_prosody, infer_speaker_gender
 
         pdata = analyze_video_prosody(work, rows, cfg_prosody,
                                       base_temperature=float(getattr(synth.engine, "temperature", 0.68)))
         prosody_segs = pdata.get("segments") or {}
+        if not getattr(synth.engine, "use_ref_audio", False):
+            med_f0 = (pdata.get("baseline") or {}).get("median_f0_hz")
+            spk_gender = infer_speaker_gender(med_f0)
+            v_name = getattr(synth.engine, "voice", None)
+            v_mode = getattr(synth.engine, "mode", "v3turbo")
+            v_gender = voice_gender(v_name, v_mode)
+            if spk_gender and v_gender and spk_gender != v_gender:
+                spk_lbl = "nữ" if spk_gender == "female" else "nam"
+                v_lbl = "nữ" if v_gender == "female" else "nam"
+                rec = "Trúc Ly / Ngọc Huyền" if spk_gender == "female" else "Hải Đăng / Thiện Minh"
+                log.warning(
+                    "Cảnh báo lệch giới tính giọng: diễn giả gốc giọng %s (F0=%.0f Hz), "
+                    "nhưng đang chọn giọng %s '%s'. Gợi ý đổi sang %s (--voice hoặc trên Web UI).",
+                    spk_lbl, float(med_f0 or 0.0), v_lbl, v_name, rec,
+                )
     jobs = []
     for r in rows:
         norm_text = synth.normalize(effective_text(r, shortened))
@@ -608,6 +709,13 @@ def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
             job["temperature"] = p_seg["tts_temperature"]
         jobs.append(job)
     index = synth.ensure(jobs)
+    # Dọn các khóa cũ trong tts/index.json nếu số câu thay đổi sau khi chia lại câu
+    valid_ids = {str(r["id"]) for r in rows}
+    stale = [k for k in index if k not in valid_ids]
+    if stale:
+        for k in stale:
+            index.pop(k, None)
+        write_json(work / "tts" / "index.json", index)
     total = sum(e.get("duration", 0) for e in index.values())
     warn = sum(1 for e in index.values() if e.get("qc_warning"))
     log.info("TTS xong: %d câu, %.0f giây tiếng Việt%s.", len(jobs), total,
@@ -760,18 +868,17 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
         if has_g2p and phonemize_text_with_emotions is not None and norm is not None:
             for form in forms:
                 b = normalize_bilingual(form)
-                p_iso = phonemize_text_with_emotions(b, phoneme_dict=expanded_ipa).strip().rstrip(".")
                 framed = phonemize_text_with_emotions(f"đây là {b} trong", phoneme_dict=expanded_ipa).strip().rstrip(".")
                 toks = framed.split()
-                p_ctx = " ".join(toks[pre_n: len(toks) - suf_n]).strip() if len(toks) > pre_n + suf_n else p_iso
-                chosen = p_ctx or p_iso
-                if chosen and chosen not in ipas:
-                    ipas.append(chosen)
-                    ipa_cores.add(_ipa_core(chosen))
-                if p_iso and _ipa_core(p_iso) not in ipa_cores and p_iso not in ipas:
-                    # Chỉ ghi nhận thêm nếu IPA đứng riêng khác biệt rõ rệt với IPA trong câu Việt
-                    ipas.append(p_iso)
-                    ipa_cores.add(_ipa_core(p_iso))
+                p_ctx = " ".join(toks[pre_n: len(toks) - suf_n]).strip() if len(toks) > pre_n + suf_n else ""
+                ended = phonemize_text_with_emotions(f"đây là {b}.", phoneme_dict=expanded_ipa).strip().rstrip(".")
+                etoks = ended.split()
+                p_end = " ".join(etoks[pre_n:]).strip() if len(etoks) > pre_n else ""
+                p_iso = phonemize_text_with_emotions(b, phoneme_dict=expanded_ipa).strip().rstrip(".") if not (p_ctx or p_end) else ""
+                for cand in (p_ctx, p_end, p_iso):
+                    if cand and _ipa_core(cand) not in ipa_cores and cand not in ipas:
+                        ipas.append(cand)
+                        ipa_cores.add(_ipa_core(cand))
                 fn = norm.normalize(f"đây là {b} trong", punc_norm=False)
                 m = re.search(r"đây là\s+(.+?)\s+trong\b", fn, flags=re.IGNORECASE)
                 g2p_keys.add(m.group(1).strip() if m else b.lower())
@@ -841,10 +948,12 @@ def prepare_voice(src: Path, root: Path, cfg: dict, start: float | None = None, 
     if end is not None:
         args += ["-to", f"{end:.3f}"]
     tmp = out_wav.with_name("ref_tmp.wav")
-    run_ffmpeg([*args, "-i", src, "-ac", "1", "-ar", str(SR), "-af", "highpass=f=70,loudnorm=I=-20:TP=-2", tmp],
-               "chuyển giọng mẫu")
-    wav, sr = read_wav(tmp)
-    tmp.unlink()
+    try:
+        run_ffmpeg([*args, "-i", src, "-ac", "1", "-ar", str(SR), "-af", "highpass=f=70,loudnorm=I=-20:TP=-2", tmp],
+                   "chuyển giọng mẫu")
+        wav, sr = read_wav(tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
     wav = trim_silence(wav, sr, pad=0.15)
     dur = wav.size / sr
     if dur > 12:
@@ -852,9 +961,11 @@ def prepare_voice(src: Path, root: Path, cfg: dict, start: float | None = None, 
     elif dur < 3:
         log.warning("Giọng mẫu chỉ %.1f giây, quá ngắn; nên 5–10 giây.", dur)
     write_wav(out_wav, wav, sr)
-    listener = Listener(cfg.get("qc", {}).get("whisper_model", "large-v3-turbo"))
-    text = listener.transcribe(out_wav)
-    listener.unload()
+    listener = Listener(cfg.get("qc", {}).get("whisper_model", "large-v3-turbo"), beam_size=5)
+    try:
+        text = listener.transcribe(out_wav)
+    finally:
+        listener.unload()
     out_txt.write_text(text.strip() + "\n", encoding="utf-8")
     log.info("Đã lưu %s (%.1f giây) và %s:\n  \"%s\"\nHãy mở %s, sửa cho đúng từng chữ bạn đã đọc.",
              out_wav, dur, out_txt, text.strip(), out_txt)

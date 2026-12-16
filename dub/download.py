@@ -62,7 +62,12 @@ def _download_youtube(source: str, work: Path, cfg: dict) -> dict:
     if video is None:
         raise RuntimeError("yt-dlp không tạo ra file video")
     if video.suffix.lower() != ".mp4":  # hiếm: không có định dạng mp4
-        run_ffmpeg(["-i", video, "-c", "copy", work / "video.mp4"], "đổi sang mp4")
+        try:
+            run_ffmpeg(["-i", video, "-c", "copy", work / "video.mp4"], "đổi sang mp4")
+        except RuntimeError:
+            log.info("Không chép thẳng %s sang mp4, mã hóa lại...", video.name)
+            run_ffmpeg(["-i", video, "-c:v", "libx264", "-crf", "20", "-preset", "veryfast",
+                        "-c:a", "aac", "-b:a", "192k", work / "video.mp4"], "mã hóa lại sang mp4")
         video.unlink()
     subs = sorted(work.glob("video.*.vtt"))
     subs_file = None
@@ -99,6 +104,7 @@ def run(source: str, work: Path, cfg: dict) -> None:
     work.mkdir(parents=True, exist_ok=True)
     for old in work.glob("video.*"):
         old.unlink()
+    (work / "subs_en.vtt").unlink(missing_ok=True)
     if is_local(source):
         log.info("Dùng file trên máy: %s", source)
         meta = _import_local(source, work)

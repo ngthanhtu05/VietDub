@@ -17,35 +17,50 @@ class LLMError(RuntimeError):
 
 
 def parse_json(text: str):
-    """Đọc JSON từ câu trả lời, chịu được rào ```json và chữ thừa ở hai đầu."""
-    text = text.strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
-    if fence:
-        text = fence.group(1).strip()
+    """Đọc JSON từ câu trả lời, chịu được rào ```json, chữ thừa và backticks bên trong chuỗi JSON."""
+    raw = text.strip()
+    if not raw:
+        raise LLMError("Câu trả lời rỗng, không có JSON")
     try:
-        return json.loads(text)
+        return json.loads(raw)
     except json.JSONDecodeError:
         pass
-    starts = [i for i in (text.find("["), text.find("{")) if i >= 0]
-    if not starts:
-        raise LLMError(f"Câu trả lời không có JSON: {text[:200]}")
-    start = min(starts)
-    end = max(text.rfind("]"), text.rfind("}"))
-    try:
-        return json.loads(text[start: end + 1])
-    except json.JSONDecodeError as exc:
-        raise LLMError(f"JSON hỏng: {exc}; đầu câu trả lời: {text[:200]}") from exc
+    # Thử tách rào ```json ... ``` (dùng rfind để không bị cắt sớm nếu JSON chứa ``` bên trong chuỗi)
+    open_m = re.search(r"```(?:json)?\s*", raw)
+    if open_m:
+        close_idx = raw.rfind("```")
+        if close_idx > open_m.end():
+            fenced = raw[open_m.end():close_idx].strip()
+            try:
+                return json.loads(fenced)
+            except json.JSONDecodeError:
+                pass
+    # Quét bằng JSONDecoder.raw_decode từ mỗi dấu '[' hoặc '{' đầu tiên hợp lệ
+    decoder = json.JSONDecoder()
+    pos = 0
+    while pos < len(raw):
+        cands = [i for i in (raw.find("[", pos), raw.find("{", pos)) if i >= 0]
+        if not cands:
+            break
+        start = min(cands)
+        try:
+            obj, _ = decoder.raw_decode(raw, start)
+            return obj
+        except json.JSONDecodeError:
+            pos = start + 1
+    raise LLMError(f"JSON hỏng hoặc không tìm thấy JSON; đầu câu trả lời: {raw[:200]}")
 
 
 class RateLimiter:
     def __init__(self, per_minute: float):
         self.interval = 60.0 / per_minute if per_minute and per_minute > 0 else 0.0
-        self.last = 0.0
+        self.last: float | None = None
 
     def wait(self) -> None:
-        delay = self.last + self.interval - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
+        if self.last is not None and self.interval > 0:
+            delay = self.last + self.interval - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
         self.last = time.monotonic()
 
 
@@ -61,7 +76,7 @@ class GeminiClient:
                 f"biến môi trường {key_env} (xem README)."
             )
         self.client = genai.Client(api_key=key)
-        self.model = cfg.get("model", "gemini-flash-latest")
+        self.model = cfg.get("model", "gemini-3.5-flash-lite")
         self.temperature = float(cfg.get("temperature", 0.3))
         self.limiter = RateLimiter(float(cfg.get("requests_per_minute", 8)))
         self.max_retries = max_retries
@@ -124,8 +139,11 @@ class OllamaClient:
             try:
                 with urllib.request.urlopen(req, timeout=900) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
-                return data["message"]["content"]
-            except urllib.error.URLError as exc:
+                content = (data.get("message") or {}).get("content")
+                if not isinstance(content, str):
+                    raise LLMError(f"Ollama trả phản hồi thiếu 'message.content': {str(data)[:200]}")
+                return content
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
                 if attempt >= self.max_retries:
                     raise LLMError(f"Không gọi được Ollama ở {self.host}: {exc}. Đã chạy 'ollama serve' "
                                    f"và 'ollama pull {self.model}' chưa?") from exc

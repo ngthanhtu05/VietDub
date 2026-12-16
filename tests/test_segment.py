@@ -98,3 +98,67 @@ def test_vad_guided_split_and_pause_metadata():
     assert s2[0]["pause_type"] == "topic_shift"
     assert s2[1]["pause_type"] == "sentence"
     assert s2[0]["pause_after"] >= 0.8
+
+
+def test_micro_one_word_sentence_merges_only_when_tightly_attached_and_vad_bisect():
+    from dub.vad import vad_silence_between
+
+    # "So." bám sát ngay trước câu tiếp theo (gap 0.1s) -> gộp vào câu sau tránh 1 từ đứng lẻ
+    w_tight = words_from("So. Today we build an AI tool.", step=0.3)
+    s_tight = build_sentences(w_tight)
+    assert len(s_tight) == 1 and s_tight[0]["text"] == "So. Today we build an AI tool."
+
+    # "No!" đứng riêng với khoảng nghỉ dài 1.2s -> giữ riêng để giữ nhịp nhấn
+    w_drama = words_from("No! We should never do that.", step=0.3, pauses={1: 1.2})
+    s_drama = build_sentences(w_drama)
+    assert len(s_drama) == 2 and s_drama[0]["text"] == "No!"
+
+    # Kiểm chứng vad_silence_between dùng bisect cho kết quả chính xác trên danh sách nhiều vùng thoại
+    spans = [{"start": i * 2.0, "end": i * 2.0 + 1.4} for i in range(50)]
+    assert vad_silence_between(1.4, 2.0, spans) == 0.6
+    assert vad_silence_between(51.4, 52.0, spans) == 0.6
+    assert vad_silence_between(10.2, 11.2, spans) == 0.0
+
+
+def test_merge_short_discourse_fillers_and_subordinate_tails():
+    # Chuỗi từ đệm "So." + "Okay." bám trước câu tiếp theo -> gộp thành 1 câu mượt
+    w_chain = [
+        {"start": 0.00, "end": 0.21, "word": " So."},
+        {"start": 0.77, "end": 1.27, "word": " Okay."},
+        {"start": 1.37, "end": 1.70, "word": " Now"},
+        {"start": 1.72, "end": 2.00, "word": " we"},
+        {"start": 2.02, "end": 2.40, "word": " run"},
+        {"start": 2.42, "end": 2.80, "word": " it."},
+    ]
+    s_chain = build_sentences(w_chain, max_pause=0.85)
+    assert len(s_chain) == 1
+    assert s_chain[0]["text"] == "So. Okay. Now we run it."
+
+    # Mệnh đề phụ ngắn bám sát ngay sau câu trước ("If you care about that.") -> gộp ngược vào câu trước
+    w_sub = [
+        {"start": 0.00, "end": 0.50, "word": " Add"},
+        {"start": 0.52, "end": 1.00, "word": " a"},
+        {"start": 1.02, "end": 1.50, "word": " rule"},
+        {"start": 1.52, "end": 2.20, "word": " here."},
+        {"start": 2.38, "end": 2.50, "word": " If"},
+        {"start": 2.51, "end": 2.65, "word": " you"},
+        {"start": 2.66, "end": 2.80, "word": " care"},
+        {"start": 2.81, "end": 2.95, "word": " about"},
+        {"start": 2.96, "end": 3.00, "word": " that."},
+    ]
+    s_sub = build_sentences(w_sub, max_pause=0.85)
+    assert len(s_sub) == 1
+    assert s_sub[0]["text"] == "Add a rule here. If you care about that."
+
+    # Câu đuôi 2 từ siêu ngắn ("That's fine.", 0.38s, cách 0.10s) -> gộp ngược vào câu trước
+    w_tail = [
+        {"start": 0.00, "end": 0.40, "word": " Auto"},
+        {"start": 0.42, "end": 0.80, "word": " mode"},
+        {"start": 0.82, "end": 1.20, "word": " runs"},
+        {"start": 1.22, "end": 1.50, "word": " it."},
+        {"start": 1.60, "end": 1.78, "word": " That's"},
+        {"start": 1.80, "end": 1.98, "word": " fine."},
+    ]
+    s_tail = build_sentences(w_tail, max_pause=0.85)
+    assert len(s_tail) == 1
+    assert s_tail[0]["text"] == "Auto mode runs it. That's fine."

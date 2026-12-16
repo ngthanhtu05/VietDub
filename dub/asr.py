@@ -126,17 +126,22 @@ def run(work: Path, cfg: dict, root: Path | None = None, topic: str | None = Non
     name = cfg.get("model", "large-v3-turbo")
     vocals = work / "stems" / "vocals.wav"
     asr_audio = vocals if (cfg.get("use_vocals", True) and vocals.exists()) else (work / "audio.wav")
-    model = load_whisper(name, device, compute)
+    model = None
     try:
-        result = _transcribe(model, asr_audio, cfg, initial_prompt=prompt)
-    except RuntimeError as exc:
-        if device == "cpu":
-            raise
-        log.warning("Whisper lỗi trên GPU (%s); thử lại trên CPU.", str(exc).splitlines()[0])
-        del model
+        try:
+            model = load_whisper(name, device, compute)
+            result = _transcribe(model, asr_audio, cfg, initial_prompt=prompt)
+        except RuntimeError as exc:
+            if device == "cpu":
+                raise
+            log.warning("Whisper lỗi trên GPU (%s); thử lại trên CPU.", str(exc).splitlines()[0])
+            model = None
+            free_gpu()
+            model = load_whisper(name, "cpu", "int8")
+            result = _transcribe(model, asr_audio, cfg, initial_prompt=prompt)
+    finally:
+        model = None
         free_gpu()
-        model = load_whisper(name, "cpu", "int8")
-        result = _transcribe(model, asr_audio, cfg, initial_prompt=prompt)
     if vad_spans and snap_max > 0:
         result["segments"] = snap_segments_to_vad(result["segments"], vad_spans, max_shift=snap_max)
     result["model"] = name
@@ -144,5 +149,3 @@ def run(work: Path, cfg: dict, root: Path | None = None, topic: str | None = Non
     write_json(work / "asr.json", result)
     n_words = sum(len(s["words"]) for s in result["segments"])
     log.info("Nhận dạng xong: %d đoạn, %d từ.", len(result["segments"]), n_words)
-    del model
-    free_gpu()

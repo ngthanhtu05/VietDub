@@ -92,7 +92,7 @@ def read_number(token: str) -> str:
         int_part, frac = token[:last], token[last + 1:]
         int_part = re.sub(r"[.,]", "", int_part)
     elif len(seps) == 1:
-        if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", token):  # nhóm nghìn: 1.000, 10,000
+        if re.fullmatch(r"[1-9]\d{0,2}(?:[.,]\d{3})+", token):  # nhóm nghìn: 1.000, 10,000 (không bắt đầu bằng 0)
             int_part = re.sub(r"[.,]", "", token)
         else:
             parts = re.split(r"[.,]", token)
@@ -218,6 +218,15 @@ def expand_numbers(text: str) -> str:
     # thứ 1, thứ 4
     text = re.sub(r"\bthứ\s+1\b", "thứ nhất", text, flags=re.IGNORECASE)
     text = re.sub(r"\bthứ\s+4\b", "thứ tư", text, flags=re.IGNORECASE)
+    # ngày chuẩn ISO: 2024-05-01 (tránh dính quy tắc khoảng 5-10)
+    text = re.sub(
+        r"(?:\b(?:ngày|năm)\s+)?\b((?:19|20)\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b",
+        lambda m: f"ngày {read_int(int(m.group(3)))} tháng {read_int(int(m.group(2)))} năm {read_int(int(m.group(1)))}",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # thập niên: 1990s, 2000s, 80s (tránh dính đơn vị "s" = giây)
+    text = re.sub(r"(?<![\w])((?:19|20)\d0|[5-9]0)s(?![\w])", lambda m: read_int(int(m.group(1))), text)
     # giờ:phút
     text = re.sub(r"\b(\d{1,2}):(\d{2})\b",
                   lambda m: f"{read_int(int(m.group(1)))} giờ" + ("" if m.group(2) == "00"
@@ -237,16 +246,24 @@ def expand_numbers(text: str) -> str:
     # khoảng: 5-10, 5–10
     text = re.sub(r"(?<![\w.,])(" + NUM + r")\s?[-–]\s?(" + NUM + r")(?![\w])",
                   lambda m: f"{m.group(1)} đến {m.group(2)}", text)
+    # tách gạch nối giữa chữ và số (vd GPT-4o -> GPT 4o, Llama-3.1 -> Llama 3.1)
+    text = re.sub(r"(?<=[A-Za-z])-(?=\d)", " ", text)
     # số âm
     text = re.sub(r"(?<![\w.,])-(\d)", r"âm \1", text)
     # đơn vị
     for unit, name in UNITS:
-        text = re.sub(r"(" + NUM + r")\s?" + re.escape(unit) + r"(?![\w])",
+        text = re.sub(r"(?<![A-Za-z])(" + NUM + r")\s?" + re.escape(unit) + r"(?![\w])",
                       lambda m, name=name: f"{read_number(m.group(1))} {name}", text)
     # x2 -> nhân hai
     text = re.sub(r"(?<![\w])x(\d+)\b", lambda m: f"nhân {read_number(m.group(1))}", text)
-    # còn lại: mọi con số
-    text = re.sub(NUM, lambda m: read_number(m.group(0)), text)
+    # còn lại: mọi con số (chèn khoảng trắng nếu số dính sát chữ như Web3, MP4, 5G, 3D, GPT 4o, H2O)
+    def _repl_num(m: re.Match) -> str:
+        s, e = m.start(), m.end()
+        pre = " " if s > 0 and text[s - 1].isalpha() else ""
+        post = " " if e < len(text) and text[e].isalpha() else ""
+        return pre + read_number(m.group(0)) + post
+
+    text = re.sub(NUM, _repl_num, text)
     return text
 
 
@@ -267,6 +284,9 @@ def normalize(text: str, glossary: list[dict] | None = None, acronyms: bool = Tr
         if split_text != text:
             text = apply_readings(split_text, glossary) if glossary else split_text
     text = expand_numbers(text)
+    # Ngôn ngữ lập trình C++, C#, F# (xử lý trước khi SYMBOLS xóa '#' hoặc tách '+')
+    text = re.sub(r"(?<![\w])([Cc])\+\+(?![\w+])", r"\1 cộng cộng", text)
+    text = re.sub(r"(?<![\w])([CFcf])#(?![\w#])", r"\1 thăng", text)
     for sym, rep in SYMBOLS.items():
         text = text.replace(sym, rep)
     if acronyms:
@@ -296,7 +316,41 @@ BILINGUAL_PRE_FIXES = [
     (r"\bD3\.js\b", "D3 JS"),
     (r"\bxAI\b", "Ex AI"),
     (r"\bSpaceX\b", "Space ex"),
+    (r"\bOAuth\b", "oauth"),
 ]
+
+# Đuôi tệp mà sea-g2p hay biến dấu chấm thành dấu phẩy/chấm hết câu (vd index.tsx -> "index, tsx", .env -> ", env")
+_BILINGUAL_BROKEN_EXTS = ("tsx", "jsx", "ts", "css", "html", "env", "toml", "sql")
+_BILINGUAL_DOTFILES = ("env", "gitignore", "eslintrc", "prettierrc", "dockerignore", "npmrc", "bashrc", "zshrc")
+# Viết tắt kỹ thuật viết HOA >= 4 chữ giữ nguyên dạng in hoa (không hạ chữ thường như từ thường)
+_BILINGUAL_KEEP_UPPER = {
+    "HTTPS", "HTTP", "ASCII", "MYSQL", "OAUTH", "JSON", "HTML", "YAML", "TOML", "WASM",
+    "ONNX", "GGUF", "SIMD", "LLVM", "NVME", "VRAM", "GRPC", "CRUD", "CORS", "REST",
+    "SAAS", "PAAS", "IAAS", "PNPM", "CUDA", "LORA", "OPENAI",
+}
+
+
+def _fix_bilingual_allcaps(text: str) -> str:
+    """Hạ chữ thường các từ tiếng Anh viết HOA toàn bộ đứng độc lập (vd AGENTS, CLAUDE, README)
+    để sea-g2p không đánh vần từng chữ cái tiếng Việt ('a gờ e nờ tê ét'). Không đụng tên tệp có đuôi (.md)."""
+    def _repl(m: re.Match) -> str:
+        tok = m.group(1)
+        if tok in _BILINGUAL_KEEP_UPPER:
+            return tok
+        if tok in UPPER_WORDS or (len(tok) >= 5 and any(ch in "AEIOU" for ch in tok)):
+            return tok.lower()
+        return tok
+
+    return re.sub(r"(?<![\w.])([A-Z]{4,})(?![\w.])", _repl, text)
+
+
+def _fix_bilingual_extensions(text: str) -> str:
+    """Sửa các đuôi tệp & dotfile bị sea-g2p biến dấu chấm thành ngắt câu (index.tsx -> index dot tsx, .env -> dot env)."""
+    dot_re = "|".join(_BILINGUAL_DOTFILES)
+    text = re.sub(rf"(?<![A-Za-z0-9_])\.({dot_re})(?![A-Za-z0-9_])", r"dot \1", text, flags=re.IGNORECASE)
+    ext_re = "|".join(_BILINGUAL_BROKEN_EXTS)
+    text = re.sub(rf"(?<=[A-Za-z0-9_-])\.({ext_re})(?![A-Za-z0-9_])", r" dot \1", text, flags=re.IGNORECASE)
+    return text
 
 
 EMOTION_CUES_RE = re.compile(
@@ -320,6 +374,8 @@ def normalize_bilingual(text: str) -> str:
     masked = EMOTION_CUES_RE.sub(_stash, text)
     for pat, rep in BILINGUAL_PRE_FIXES:
         masked = re.sub(pat, rep, masked, flags=re.IGNORECASE)
+    masked = _fix_bilingual_extensions(masked)
+    masked = _fix_bilingual_allcaps(masked)
     out = split_camel_case(normalize(masked, None, acronyms=False, lowercase=False))
     for i, cue in enumerate(cues):
         out = re.sub(rf"\b{_tag(i)}\b", cue, out)
@@ -327,21 +383,63 @@ def normalize_bilingual(text: str) -> str:
 
 
 def sanitize_ipa(ipa: str) -> str:
-    """Làm sạch chuỗi IPA (từ ChatGPT/từ điển Oxford) về chuẩn âm vị của VieNeu-TTS v3 Turbo (sea-g2p).
+    """Làm sạch chuỗi IPA (từ ChatGPT/từ điển Oxford) về chuẩn âm vị của VieNeu-TTS v3 Turbo (sea-g2p/espeak).
 
-    - Bỏ dấu gạch chéo /.../, ngoặc [...], dấu chấm tách âm tiết (.)
-    - Chuẩn hóa ký tự hay lệch: ':' -> 'ː', 'g' -> 'ɡ', 'ər' -> 'ɚ', 'r' -> 'ɹ'
+    - Bỏ dấu gạch chéo /.../, ngoặc [...], dấu chấm tách âm tiết (.), dấu nối tie-bar
+    - Chuẩn hóa ký tự hay lệch/OOV trong tokenizer VieNeu: ':' -> 'ː', 'g' -> 'ɡ', 'ɝ' -> 'ɜː', 'ər' -> 'ɚ', 'r' -> 'ɹ', 'ɫ' -> 'l', 'ɒ' -> 'ɑː'
     """
     s = str(ipa or "").strip()
     if not s:
         return ""
     s = s.strip("/[]\"'“”")
     s = s.replace("/", " ").replace("[", " ").replace("]", " ").replace(".", "")
+    s = s.replace("\u0361", "").replace("\u035c", "")  # bỏ dấu nối t͡ʃ / d͡ʒ gây vỡ token BPE
     s = s.replace(":", "ː")
     s = s.replace("g", "ɡ")
+    s = s.replace("ɝː", "ɜː").replace("ɝ", "ɜː")  # ɝ (U+025D) là OOV trong tokenizer VieNeu v3 Turbo
+    s = s.replace("ɫ", "l").replace("ɒ", "ɑː")
     s = s.replace("ər", "ɚ").replace("əɹ", "ɚ")
     s = s.replace("r", "ɹ")
     return re.sub(r"\s+", " ", s).strip()
+
+
+_VN_IPA_MARKER_RE = re.compile(r"[23456]|ɜ(?!ː)|[ɗɓɣ]")
+_OXFORD_CONSONANT_STRESS_RE = re.compile(r"[ˈˌ](?=[bcdfghjklmnpqrstvwxyzɡɹɾʃʒθðŋ])")
+
+
+def is_native_english_ipa(ipa: str) -> bool:
+    """Kiểm tra chuỗi IPA sinh bởi sea-g2p đã là phát âm tiếng Anh sạch (không dính thanh điệu/âm vị Việt)."""
+    s = str(ipa or "").strip()
+    if not s or "," in s or "." in s:
+        return False
+    return not bool(_VN_IPA_MARKER_RE.search(s))
+
+
+def looks_like_oxford_ipa(ipa: str) -> bool:
+    """Phát hiện chuỗi IPA viết theo kiểu từ điển Oxford thay vì chuẩn espeak/VieNeu:
+    - Đặt dấu trọng âm ˈ/ˌ trước phụ âm (vd ˈsɜːvɚ, kənˈsuːm, ˌsiː ɛl ˈaɪ) thay vì trước nguyên âm (sˈɜːvɚ, kənsˈuːm)
+    - Hoặc thiếu hẳn dấu trọng âm ˈ/ˌ ở từ nội dung (vd faɪl, koʊd, ɹɛst) hoặc có âm tiết tiếng Anh tách rời không trọng âm (ˌeɪ piː ˈaɪ).
+    """
+    s = sanitize_ipa(ipa)
+    if not s:
+        return False
+    if "ˈ" not in s and "ˌ" not in s:
+        return True
+    if _OXFORD_CONSONANT_STRESS_RE.search(s):
+        return True
+    toks = s.split()
+    if len(toks) >= 2 and any("ˈ" not in t and "ˌ" not in t and len(t) >= 2 for t in toks):
+        return True
+    return False
+
+
+def ipa_skeleton(ipa: str) -> str:
+    """Rút gọn khung âm vị (bỏ trọng âm, độ dài, khoảng trắng, quy đồng âm vị gần nhau) để so sánh đồng âm."""
+    s = sanitize_ipa(ipa)
+    s = re.sub(r"[\sˈˌː]", "", s)
+    for src_ch, dst_ch in (("ɾ", "t"), ("ᵻ", "ɪ"), ("ɐ", "ə"), ("ɚ", "ɜ"), ("ɹ̩", "ɜ"), ("z", "s")):
+        s = s.replace(src_ch, dst_ch)
+    return re.sub(r"(.)\1+", r"\1", s)
 
 
 def count_syllables(text: str) -> int:
