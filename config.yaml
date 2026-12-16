@@ -1,0 +1,179 @@
+# Cấu hình hệ thống lồng tiếng Việt. Đường dẫn tương đối tính từ thư mục chứa file này.
+# Mỗi khâu lưu "dấu vân tay" cấu hình của nó: đổi một mục ở đây thì chỉ khâu đó
+# và các khâu sau chạy lại.
+
+work_dir: work
+# Đường dẫn ffmpeg. Để trống thì tìm trong PATH, không có thì dùng bản đi kèm imageio-ffmpeg.
+ffmpeg: null
+
+# Chế độ trộn: long_tieng (tách giọng gốc bằng Demucs, giữ nhạc nền + tự hạ nhạc khi nói) hoặc thuyet_minh (giữ âm gốc nhỏ 12%)
+mode: long_tieng
+# Chủ đề glossary trong glossaries/ (ví dụ: tech, finance, science; có thể ghi nhiều chủ đề cách nhau bằng dấu phẩy)
+topic: null
+
+download:
+  # Ưu tiên H.264 để mp4 mở được ở mọi trình phát
+  format: "bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/bv*[ext=mp4][height<=1080]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
+  subtitles: true            # lấy phụ đề tiếng Anh do người làm (không lấy phụ đề tự động)
+  cookies_from_browser: null # ví dụ "chrome" nếu video cần đăng nhập
+
+asr:
+  # GPU 4 GB: large-v3-turbo. GPU từ 8 GB: large-v3 cho chính xác hơn một chút.
+  model: large-v3-turbo
+  device: cuda               # cuda | cpu
+  compute_type: int8_float16 # trên CPU tự chuyển sang int8
+  language: en
+  beam_size: 5
+  vad_filter: true
+  # Bản turbo hay bỏ dấu câu theo từng cửa sổ 30 giây, làm câu bị cắt giữa chừng. Câu mồi có dấu câu
+  # + dựa vào câu trước giữ được dấu câu (video Docker: 21% -> 88% đoạn có dấu câu, không lặp câu).
+  # Nếu thấy Whisper lặp đi lặp lại một câu thì đặt condition_on_previous_text: false.
+  condition_on_previous_text: true
+  initial_prompt: "Hello, and welcome back. Today, we're going to talk about it. Let's get started!"
+  use_human_subtitles: true  # nếu YouTube có phụ đề tiếng Anh do người làm (subs_en.vtt) thì dùng luôn, bỏ qua Whisper
+  use_vocals: true           # khi có stems/vocals.wav (tách Demucs trước ASR ở chế độ long_tieng), ưu tiên nhận dạng trên giọng sạch
+  hint_from_meta: true       # ghép tiêu đề video và thuật ngữ trong glossary.csv vào câu mồi cho Whisper
+  vad:
+    enabled: true              # dùng Silero VAD lấy timestamp giọng nói thực tế (lưu work/<id>/vad.json)
+    threshold: 0.5             # ngưỡng phát hiện giọng nói (0.3–0.7)
+    min_speech_duration_ms: 120
+    min_silence_duration_ms: 180
+    speech_pad_ms: 40
+    snap_max_shift: 0.25       # dịch nhẹ mép start/end tối đa (giây) để bám sát lời nói thực tế
+
+segment:
+  max_pause: 0.85        # khoảng lặng (giây) giữa hai từ được coi là hết câu
+  max_duration: 13.5     # câu dài hơn thì cắt ở dấu phẩy gần giữa nhất
+  max_words: 45
+  merge_short_words: 3   # tự gộp mảnh cụt dở câu (<= 3 từ, chưa có dấu . ? !) vào câu kề nó
+  merge_max_gap: 1.5     # khoảng lặng tối đa (giây) khi gộp mảnh cụt
+
+translate:
+  # gemini | ollama: dịch tự động bằng LLM theo khối có ngữ cảnh, hồ sơ video, biên tập và rút gọn
+  # manual: dịch thủ công qua ChatGPT/Claude (dùng export-translate / import-translate, không cần API key)
+  provider: manual
+  gemini:
+    # gemini-flash-latest và gemini-2.5-flash trả 404 với key mới (12/2026); 3.5-flash-lite chạy được ở gói miễn phí.
+    model: gemini-3.5-flash-lite
+    api_key_env: GEMINI_API_KEY
+    temperature: 0.3
+    requests_per_minute: 8   # gói miễn phí cho khoảng 5–15 request/phút
+  ollama:
+    host: http://localhost:11434
+    model: qwen2.5:7b
+    temperature: 0.3
+    num_ctx: 8192
+  block_size: 50          # số câu mỗi request dịch
+  context_sentences: 5    # số câu cuối khối trước gửi kèm làm ngữ cảnh
+  lookahead_sentences: 2  # số câu đầu khối sau gửi kèm để giữ mạch nối câu
+  edit_pass: true         # lượt biên tập
+  profile_max_chars: 60000  # cắt transcript gửi cho bước hồ sơ (Ollama nên để ~15000)
+  max_retries: 6
+
+tts:
+  engine: vieneu          # VieNeu-TTS (48 kHz, đọc song ngữ Việt–Anh tự nhiên); F5-TTS và Edge-TTS đã gỡ
+  ref_audio: voices/ref_vi.wav
+  ref_text: voices/ref_vi.txt
+  vieneu:
+    # VieNeu-TTS v3 Turbo (Apache 2.0, 48 kHz, ~0.33s/câu trên RTX 3050, <500 MB VRAM, đọc song ngữ Việt–Anh tự nhiên)
+    mode: v3turbo           # v3turbo (48 kHz, đọc tiếng Anh rất tốt) | v3nano (nhẹ cho CPU yếu)
+    voice: "Hải Đăng"       # xem 25 giọng nam/nữ Bắc–Trung–Nam bằng: python -m dub voices (vd: "Trúc Ly", "Ngọc Huyền", "Hải Đăng", "Thiện Minh")
+    use_ref_audio: false    # đặt true để nhân bản giọng từ tts.ref_audio thay vì giọng preset
+    device: auto            # auto (ưu tiên GPU CUDA) | cuda | cpu
+    backend: auto           # auto (PyTorch trên GPU, ONNX trên CPU) | pytorch | onnx
+    precision: fp32         # chỉ áp cho ONNX/CPU: fp32 | int8
+    batch_size: 8           # số câu gộp mỗi lô trên GPU (tự chia đôi nếu hết VRAM)
+    temperature: 0.68       # 0.65–0.70 giúp ngữ điệu đằm và ổn định hơn giữa các câu
+    repetition_penalty: 1.2
+    babble_retries: 2
+    use_ipa_dict: true             # dùng bảng IPA phonemes_en.csv sửa các từ sea-g2p hay Việt hóa sai (xAI, Next.js, CLI, PyTorch...)
+    use_pronunciation_dict: false  # tắt để v3turbo tự đọc tiếng Anh chuẩn gốc; bật true nếu muốn ép đọc phiên âm tiếng Việt
+  spell_acronyms: true    # GPU -> "gi pi diu" (không áp cho VieNeu v3turbo song ngữ)
+  qc:
+    duration_check: true  # đọc lại nếu độ dài bất thường so với số âm tiết
+    max_internal_silence: 1.2  # đọc lại nếu bị ngập ngừng/im lặng giữa câu quá số giây này
+    whisper: true         # cho Whisper nghe lại câu vừa đọc để tự lọc và đọc lại câu vấp/ngọng
+    whisper_model: large-v3-turbo  # dùng lại model của khâu nhận dạng, không tải thêm
+    max_cer: 0.35         # tỉ lệ sai ký tự tối đa trước khi đọc lại
+    retries: 3
+
+align:
+  # Tốc độ đọc (âm tiết/giây) của giọng TTS. Để trống thì đo ngay trên video đang làm;
+  # hoặc chạy "python -m dub measure-rate" rồi điền vào đây.
+  syllables_per_second: null
+  pre_shorten: true       # rút gọn ước lượng bằng LLM trước khâu TTS để tránh đọc lại câu dài ở align
+  expand_ratio: 0.75      # R < 0.75: câu quá ngắn so với khung gốc -> ưu tiên dịch đầy đủ hơn
+  slow_ratio: 0.90        # 0.75 <= R < 0.90: giảm nhẹ tốc độ nói + giữ khoảng nghỉ tự nhiên
+  min_expand_slot: 2.0    # chỉ kích hoạt expand/slow với câu có khung gốc tối thiểu 2.0 giây
+  min_atempo: 0.90        # giới hạn dưới tốc độ hậu xử lý (khuyến nghị 0.90x–1.15x; 1.0 = tắt)
+  max_speed: 1.15         # giới hạn trên tốc độ hậu xử lý; vượt mức này ưu tiên dịch lại ngắn hơn
+  shorten_target_speed: 1.05  # rút gọn sao cho đọc ở tốc độ này là vừa (chừa khoảng nghỉ tự nhiên)
+  max_drift: 1.0          # độ lệch tích lũy tối đa (giây) khi đẩy lùi câu sau
+  max_spill: 0.30         # cho phép lấn tối đa (giây) sau mốc kết thúc gốc trước khi ưu tiên tăng tốc/rút gọn
+  hard_max_speed: 1.45    # trần khẩn cấp khi bắt buộc tránh lệch quá max_drift (sẽ bị QC gắn cờ)
+  min_gap: 0.18           # khoảng nghỉ tối thiểu cơ bản giữa hai câu (giây)
+  smart_pause: true       # tự động giữ khoảng nghỉ theo dấu câu & nhịp video gốc (cụm từ/phẩy/chấm/chuyển ý)
+  pause:
+    clause_min: 0.08
+    clause_max: 0.15
+    comma_min: 0.15
+    comma_max: 0.30
+    sentence_min: 0.30
+    sentence_max: 0.60
+    topic_min: 0.50
+  qc_retries: 3           # số vòng tự động điều chỉnh bản dịch (rút gọn / viết đầy đủ hơn) tối đa mỗi câu
+  # Giai đoạn 6 — Đồng bộ dòng thời gian linh hoạt (Dynamic Timeline Alignment)
+  dynamic_timeline: true  # cho phép mượn thời gian giữa các câu trong cùng khối nhưng giữ cố định mốc chuyển cảnh/slide
+  scene_detect: true      # tự nhận diện chuyển slide / hình ảnh bằng FFmpeg để ghim mốc anchor
+  scene_threshold: 0.18   # độ nhạy chuyển cảnh (0.12–0.30; nhỏ hơn = bắt nhiều chuyển cảnh hơn)
+  scene_fps: 2.0          # tần suất lấy mẫu khung hình (fps) khi quét chuyển cảnh
+  scene_min_interval: 1.5 # gộp các khung chuyển tiếp liên tiếp trong khoảng này (giây)
+  anchor_pause: 1.2       # khoảng nghỉ gốc >= giá trị này (giây) cũng được ghim làm mốc chuyển ý
+  max_borrow_sec: 1.2     # mức mượn thời gian tối đa (giây) cho các câu nằm giữa hai mốc cố định
+  qc:
+    max_start_offset_ms: 200    # sai lệch thời điểm bắt đầu tối đa tại mốc quan trọng (ms)
+    max_end_offset_ms: 300      # sai lệch thời điểm kết thúc tối đa tại mốc quan trọng (ms)
+    max_borrow_offset_ms: 1200  # giới hạn dịch chuyển tối đa cho câu nội khối khi mượn thời gian (ms)
+    max_excess_silence_ms: 500  # khoảng im lặng dư thừa tối đa so với khoảng nghỉ mục tiêu (ms)
+    min_speed: 0.90             # dải tốc độ hậu xử lý đạt chuẩn
+    max_speed: 1.15
+
+# Giai đoạn 7 — Chuyển giao ngữ điệu gốc (Prosody Transfer)
+prosody:
+  enabled: true                 # trích xuất năng lượng, cao độ F0 và sắc thái câu gốc để truyền sang giọng Việt
+  adaptive_temperature: true    # điều chỉnh độ biểu cảm VieNeu-TTS theo sắc thái câu (trầm / thường / hỏi / nhấn mạnh)
+  temp_delta_excited: 0.10      # tăng temperature ở câu nhấn mạnh / hào hứng để ngữ điệu sống động hơn
+  temp_delta_calm: -0.06        # giảm nhẹ temperature ở câu trầm / giảng chậm
+  transfer_pitch: true          # dịch thanh ghi cao độ mức câu (bảo toàn formant bằng rubberband, không méo 6 thanh tiếng Việt)
+  pitch_strength: 0.35          # hệ số chuyển giao độ lệch cao độ gốc (0.2–0.5)
+  max_pitch_semitones: 1.5      # giới hạn dịch cao độ tối đa (±bán cung) để giọng luôn tự nhiên
+  min_pitch_semitones: 0.25     # bỏ qua nếu độ lệch nhỏ hơn ngưỡng này
+  transfer_energy: true         # truyền dải động âm lượng từng câu từ diễn giả gốc thay vì nén phẳng -20 dBFS
+  energy_strength: 0.60         # hệ số chuyển giao chênh lệch năng lượng gốc
+  max_energy_db: 3.5            # biên độ tăng/giảm âm lượng tối đa mỗi câu (±dB)
+  transfer_energy_arc: true     # truyền đường bao năng lượng mượt 3 vùng (đầu/giữa/cuối câu)
+  arc_strength: 0.35
+  arc_max_db: 1.5
+
+separate:
+  model: htdemucs
+  device: cuda
+  segment: 7              # giây; htdemucs tối đa 7.8. Giảm nếu hết VRAM
+  shifts: 0
+
+mix:
+  original_volume: 0.65   # chế độ thuyết minh: giữ âm gốc ở mức 65%
+  background_volume: 1.0  # chế độ lồng tiếng: âm lượng nhạc nền (khi không có thoại)
+  normalize_background: true   # tự cân độ lớn nhạc nền (hạ nhạc quá to, không khuếch đại nhiễu khi im lặng)
+  background_target_db: -24.0  # mức RMS mục tiêu cho nhạc nền trước khi ducking
+  weak_background_volume: 0.45 # khi video không có nhạc nền rõ (hội thảo/talk), hạ nhẹ nền phòng tránh lạo xạo lúc nghỉ
+  duck_background: true   # tự động hạ nhẹ nhạc nền khi giọng Việt đang nói, nâng lại 100% khi ngắt câu
+  duck_threshold: 0.02    # ngưỡng phát hiện giọng Việt (0.01–0.05)
+  duck_ratio: 4.0         # mức dìm nhạc khi đang nói (3–6)
+  duck_attack: 40         # ms hạ nhạc
+  duck_release: 350       # ms nâng nhạc trở lại
+  export_background: true # xuất thêm out/nhac_nen.m4a (bản nhạc nền đã tách giọng gốc)
+  voice_lufs: -16
+  sample_rate: 48000
+  audio_bitrate: 192k
+  embed_subtitles: true

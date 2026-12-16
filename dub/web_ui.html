@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>VietDub Studio — AI Dubbing Cục Bộ</title>
+<style>
+  :root{--bg:#0b1020;--panel:#131b2e;--card:#1a243d;--border:#273556;--text:#e8eefc;--muted:#8ea0c7;
+        --accent:#3b82f6;--gold:#f59e0b;--green:#10b981;--red:#ef4444;--purple:#8b5cf6;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 'Segoe UI',system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  header{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--border)}
+  .brand{font-weight:700;font-size:16px;display:flex;align-items:center;gap:8px}
+  .badge{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600;display:inline-block}
+  .b-blue{background:#1e3a8a;color:#93c5fd}.b-green{background:#064e3b;color:#6ee7b7}.b-red{background:#7f1d1d;color:#fca5a5}.b-gold{background:#78350f;color:#fcd34d}
+  .layout{flex:1;display:flex;min-height:0}
+  aside{width:300px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
+  .side-box{padding:12px;border-bottom:1px solid var(--border)}
+  .side-list{flex:1;overflow-y:auto;padding:8px}
+  .proj-item{padding:10px;border-radius:8px;cursor:pointer;border:1px solid transparent;margin-bottom:6px;background:rgba(255,255,255,.02)}
+  .proj-item:hover{background:var(--card)}.proj-item.active{background:var(--card);border-color:var(--accent)}
+  .proj-title{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .proj-meta{font-size:11px;color:var(--muted);margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  main{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+  .tabs{display:flex;gap:6px;padding:10px 16px 0;background:var(--panel);border-bottom:1px solid var(--border)}
+  .tab{padding:8px 14px;cursor:pointer;border-radius:8px 8px 0 0;color:var(--muted);font-weight:600;border:1px solid transparent;border-bottom:none}
+  .tab.active{background:var(--bg);color:var(--text);border-color:var(--border)}
+  .content{flex:1;overflow-y:auto;padding:16px}
+  .grid2{display:grid;grid-template-columns:1.1fr 1fr;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px}
+  .card h3{margin:0 0 10px;font-size:14px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center}
+  input,select,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:7px 9px;font:inherit}
+  textarea{resize:vertical}
+  label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .btn{border:none;border-radius:6px;padding:7px 12px;font:600 13px/1.2 inherit;cursor:pointer;background:var(--accent);color:#fff}
+  .btn:hover{filter:brightness(1.1)}.btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn-sec{background:var(--card);border:1px solid var(--border);color:var(--text)}
+  .btn-green{background:var(--green)}.btn-gold{background:var(--gold);color:#111}.btn-red{background:var(--red)}
+  .btn-sm{padding:4px 8px;font-size:12px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+  .stat{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px}
+  .stat .k{font-size:11px;color:var(--muted)}.stat .v{font-size:18px;font-weight:700;margin-top:2px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{color:var(--muted);font-size:12px;position:sticky;top:0;background:var(--panel)}
+  tr.flagged{background:rgba(239,68,68,.07)}
+  .logbar{background:#070b14;border-top:1px solid var(--border);padding:8px 14px;max-height:175px;display:flex;flex-direction:column}
+  .logbar pre{margin:6px 0 0;overflow-y:auto;font:12px/1.4 Consolas,monospace;color:#a7f3d0;white-space:pre-wrap;flex:1}
+  .shorts-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+  .short-card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px}
+  .short-card video{width:100%;border-radius:6px;background:#000;max-height:360px}
+  .toast{position:fixed;bottom:20px;right:20px;background:#10b981;color:#fff;padding:10px 14px;border-radius:8px;font-weight:600;display:none;z-index:99}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">🎬 VietDub Studio <span class="badge b-blue">GĐ 1–7 + Shorts</span></div>
+  <div class="row" id="jobHeader">
+    <span id="jobState" class="badge b-green">Sẵn sàng</span>
+    <button class="btn btn-red btn-sm" id="btnStopJob" style="display:none" onclick="stopJob()">Dừng tác vụ</button>
+    <button class="btn btn-sec btn-sm" onclick="refreshAll()">↻ Làm mới</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside>
+    <div class="side-box">
+      <div style="font-weight:700;margin-bottom:6px">➕ Dự án YouTube mới</div>
+      <input id="newUrl" placeholder="Dán link YouTube (https://youtu.be/...)" />
+      <div class="row" style="margin-top:8px">
+        <button class="btn btn-sm" style="flex:1" onclick="startNew('export-translate')" title="Tải video, tách nhạc, nhận dạng, gom câu và tự tạo prompt.txt ở Tab 3">Tải & Xuất Prompt</button>
+        <button class="btn btn-sec btn-sm" onclick="startNew('run')" title="Chạy tự động từ đầu đến cuối (dùng khi đã có bản dịch hoặc bật provider gemini/ollama)">Chạy Full</button>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-top:6px">Mặc định (<code>manual</code>): bấm <b>Tải &amp; Xuất Prompt</b> → sang <b>Tab 3</b> copy prompt &amp; dán JSON → bấm <b>Chạy TTS &amp; Xuất MP4</b>.</div>
+    </div>
+    <div class="side-list" id="projectList"></div>
+  </aside>
+
+  <main>
+    <div class="tabs">
+      <div class="tab active" data-tab="overview" onclick="switchTab('overview')">1. Tổng quan & Trộn âm</div>
+      <div class="tab" data-tab="sentences" onclick="switchTab('sentences')">2. Sửa lời dịch & QC</div>
+      <div class="tab" data-tab="manual" onclick="switchTab('manual')">3. Dịch thủ công & IPA</div>
+      <div class="tab" data-tab="publish" onclick="switchTab('publish')">4. Xuất bản YouTube & Shorts</div>
+    </div>
+
+    <div class="content" id="tab-overview">
+      <div id="emptyNotice" class="card" style="display:none">Chọn một dự án bên trái hoặc dán link YouTube mới để bắt đầu.</div>
+      <div id="overviewBody" style="display:none">
+        <div class="stats" id="metricCards"></div>
+        <div class="grid2">
+          <div class="card">
+            <h3><span>Video thành phẩm</span><span id="projIdTag" class="badge b-blue"></span></h3>
+            <video id="mainVideo" controls style="width:100%;border-radius:8px;background:#000;max-height:320px"></video>
+            <div class="row" style="margin-top:8px;justify-content:space-between">
+              <span id="vidTitle" style="font-weight:600;font-size:13px"></span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>🎛️ Giọng đọc & Trộn âm (Nghe thử tức thì)</h3>
+            <div class="row">
+              <div style="flex:1"><label>Giọng VieNeu</label><select id="cfgVoice"></select></div>
+              <div style="flex:1"><label>Chế độ trộn</label>
+                <select id="cfgMode">
+                  <option value="long_tieng">Lồng tiếng (tách giọng Demucs)</option>
+                  <option value="thuyet_minh">Thuyết minh (giữ âm gốc)</option>
+                </select>
+              </div>
+            </div>
+            <label>Âm lượng gốc ở chế độ Thuyết minh: <b id="lblOrigVol">25%</b></label>
+            <input type="range" id="cfgOrigVol" min="0" max="100" step="5" value="25" oninput="lblOrigVol.textContent=this.value+'%'" />
+            <div class="row">
+              <div style="flex:1">
+                <label>Nhạc nền (Lồng tiếng): <b id="lblBgVol">100%</b></label>
+                <input type="range" id="cfgBgVol" min="0" max="150" step="5" value="100" oninput="lblBgVol.textContent=this.value+'%'" />
+              </div>
+              <div style="flex:1">
+                <label>Nền phòng hội thảo: <b id="lblWeakVol">45%</b></label>
+                <input type="range" id="cfgWeakVol" min="0" max="100" step="5" value="45" oninput="lblWeakVol.textContent=this.value+'%'" />
+              </div>
+            </div>
+            <div class="row" style="margin-top:8px">
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="cfgDyn" style="width:auto" /> GĐ 6: Mượn thời gian (Dynamic Timeline)</label>
+              <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="cfgProsody" style="width:auto" /> GĐ 7: Giữ ngữ điệu gốc</label>
+            </div>
+            <div class="row" style="margin-top:12px">
+              <input id="prevStart" type="number" min="0" step="5" value="15" style="width:82px" title="Giây bắt đầu nghe thử" />
+              <button class="btn btn-gold" onclick="previewMix()">▶ Nghe thử 15 giây</button>
+              <button class="btn btn-sec" onclick="saveConfig()">Lưu cấu hình</button>
+              <button class="btn btn-green" onclick="saveAndRemix()">Xuất lại MP4</button>
+            </div>
+            <audio id="previewAudio" controls style="width:100%;margin-top:10px;display:none"></audio>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="content" id="tab-sentences" style="display:none">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <div class="row">
+            <button class="btn btn-sm btn-sec" onclick="setFilter('all')">Tất cả</button>
+            <button class="btn btn-sm btn-red" onclick="setFilter('flagged')">Chỉ câu gắn cờ QC</button>
+            <button class="btn btn-sm btn-sec" onclick="setFilter('borrowed')">Câu mượn thời gian (GĐ 6)</button>
+            <span id="sentCountLbl" style="color:var(--muted);font-size:12px"></span>
+          </div>
+          <div class="row">
+            <button class="btn btn-sec" onclick="saveSentences(false)">Lưu sửa đổi</button>
+            <button class="btn btn-green" onclick="saveSentences(true)">Lưu, đọc lại câu đã sửa & Xuất MP4</button>
+          </div>
+        </div>
+        <div style="max-height:60vh;overflow-y:auto">
+          <table>
+            <thead><tr><th style="width:54px">ID</th><th style="width:110px">Mốc / Audio</th><th style="width:155px">QC & GĐ 6–7</th><th style="width:32%">Câu gốc (EN)</th><th>Lời lồng tiếng (VI — sửa trực tiếp)</th></tr></thead>
+            <tbody id="sentTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="content" id="tab-manual" style="display:none">
+      <div class="grid2">
+        <div class="card">
+          <h3><span>1. Prompt dịch thủ công</span><button class="btn btn-sm" onclick="copyText('promptBox')">📋 Copy Prompt</button></h3>
+          <textarea id="promptBox" rows="12" readonly></textarea>
+          <h3 style="margin-top:12px"><span>2. Dán JSON trả về từ ChatGPT / Claude</span>
+            <span class="row">
+              <button class="btn btn-sm btn-sec" onclick="importReply(false)">Nhập bản dịch</button>
+              <button class="btn btn-sm btn-green" onclick="importReply(true)">🚀 Nhập &amp; Xuất MP4</button>
+            </span>
+          </h3>
+          <textarea id="replyBox" rows="10" placeholder='Dán JSON {"phonemes": {...}, "sentences": [...]} vào đây...'></textarea>
+        </div>
+        <div class="card">
+          <h3><span>3. Kiểm toán & Chỉnh sửa IPA tiếng Anh</span><button class="btn btn-sm btn-green" onclick="savePhonemes()">Lưu & Kiểm tra IPA</button></h3>
+          <div id="termsSummary" style="margin-bottom:8px;font-size:12px;color:var(--muted)"></div>
+          <div style="max-height:240px;overflow-y:auto;margin-bottom:10px">
+            <table><thead><tr><th>TT</th><th>Thuật ngữ</th><th>IPA thực tế</th><th>Ghi chú</th></tr></thead><tbody id="termsBody"></tbody></table>
+          </div>
+          <label>Bảng phonemes.json riêng của video (JSON):</label>
+          <textarea id="phonemesBox" rows="9" style="font-family:Consolas,monospace;font-size:12px"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="content" id="tab-publish" style="display:none">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div class="row">
+            <b>Gói xuất bản YouTube & Shorts 9:16</b>
+            <label style="margin:0 4px 0 12px">Số clip Shorts:</label>
+            <select id="shortsCount" style="width:70px"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select>
+            <label style="margin:0 4px 0 8px">Số Chapters:</label>
+            <select id="chapsCount" style="width:70px"><option value="5">5</option><option value="6" selected>6</option><option value="8">8</option></select>
+          </div>
+          <div class="row">
+            <button class="btn btn-sec" onclick="buildPublish(false)">Chỉ tạo Metadata & Chapters</button>
+            <button class="btn btn-gold" onclick="buildPublish(true)">🚀 Tạo Metadata + Cắt Shorts 9:16</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h3><span>Tiêu đề & Mô tả + Chapters</span><button class="btn btn-sm" onclick="copyText('ytDesc')">📋 Copy Mô tả</button></h3>
+          <div id="ytTitles" style="margin-bottom:8px;font-size:13px"></div>
+          <textarea id="ytDesc" rows="12"></textarea>
+          <h3 style="margin-top:10px"><span>Tags & Bình luận ghim</span><button class="btn btn-sm btn-sec" onclick="copyText('ytTags')">📋 Copy Tags</button></h3>
+          <input id="ytTags" />
+          <textarea id="ytPin" rows="3" style="margin-top:6px"></textarea>
+        </div>
+        <div class="card">
+          <h3>📱 YouTube Shorts 9:16 (1080×1920 + phụ đề burn-in)</h3>
+          <div id="shortsGrid" class="shorts-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="logbar">
+      <div class="row" style="justify-content:space-between">
+        <span style="font-size:12px;color:var(--muted)">📟 Nhật ký chạy nền: <b id="jobLabel" style="color:var(--text)">Chưa có tác vụ</b></span>
+        <span id="jobElapsed" style="font-size:11px;color:var(--muted)"></span>
+      </div>
+      <pre id="jobLog"></pre>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+<audio id="lineAudio" style="display:none"></audio>
+
+<script>
+let state = { projects: [], voices: [], config: {}, curId: null, proj: null, filter: 'all', edits: {} };
+
+function toast(msg, ok=true){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.background = ok ? '#10b981' : '#ef4444'; t.style.display = 'block';
+  clearTimeout(window._tt); window._tt = setTimeout(()=> t.style.display='none', 3200);
+}
+async function api(url, opts={}){
+  const res = await fetch(url, {headers:{'Content-Type':'application/json'}, ...opts});
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+function switchTab(name){
+  document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.tab===name));
+  ['overview','sentences','manual','publish'].forEach(t => document.getElementById('tab-'+t).style.display = t===name?'block':'none');
+}
+function fmtT(s){ s = Math.max(0, Math.floor(s||0)); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); }
+
+async function refreshAll(){
+  const b = await api('/api/bootstrap');
+  state.projects = b.projects; state.voices = b.voices; state.config = b.config;
+  renderConfig(); renderProjects(); updateJobUI(b.job);
+  if(!state.curId && state.projects.length) await selectProject(state.projects[0].id);
+  else if(state.curId) await selectProject(state.curId);
+}
+function renderConfig(){
+  const c = state.config;
+  const sel = document.getElementById('cfgVoice');
+  sel.innerHTML = state.voices.map(v => `<option value="${v.name}">${v.name} — ${v.desc}</option>`).join('');
+  sel.value = c.voice || 'Hải Đăng';
+  document.getElementById('cfgMode').value = c.mode || 'long_tieng';
+  const ov = Math.round((c.original_volume ?? 0.25)*100);
+  const bv = Math.round((c.background_volume ?? 1.0)*100);
+  const wv = Math.round((c.weak_background_volume ?? 0.45)*100);
+  document.getElementById('cfgOrigVol').value = ov; lblOrigVol.textContent = ov+'%';
+  document.getElementById('cfgBgVol').value = bv; lblBgVol.textContent = bv+'%';
+  document.getElementById('cfgWeakVol').value = wv; lblWeakVol.textContent = wv+'%';
+  document.getElementById('cfgDyn').checked = !!c.dynamic_timeline;
+  document.getElementById('cfgProsody').checked = !!c.prosody_enabled;
+}
+function renderProjects(){
+  const box = document.getElementById('projectList');
+  box.innerHTML = state.projects.map(p => `
+    <div class="proj-item ${p.id===state.curId?'active':''}" onclick="selectProject('${p.id}')">
+      <div class="proj-title" title="${p.title}">${p.title}</div>
+      <div class="proj-meta">
+        <span>${p.id}</span><span>${fmtT(p.duration)}</span>
+        ${p.qc_pass_rate!=null?`<span class="badge ${p.qc_pass_rate>=90?'b-green':'b-gold'}">QC ${p.qc_pass_rate}%</span>`:''}
+        ${p.shorts_count?`<span class="badge b-blue">${p.shorts_count} Shorts</span>`:''}
+      </div>
+    </div>`).join('') || '<div style="padding:12px;color:var(--muted)">Chưa có video nào trong work/.</div>';
+}
+async function selectProject(vid){
+  state.curId = vid; state.edits = {};
+  renderProjects();
+  const p = await api('/api/project/'+vid);
+  state.proj = p;
+  document.getElementById('emptyNotice').style.display = 'none';
+  document.getElementById('overviewBody').style.display = 'block';
+  document.getElementById('projIdTag').textContent = vid;
+  document.getElementById('vidTitle').textContent = p.meta.title || vid;
+  const mv = document.getElementById('mainVideo');
+  mv.src = p.flags.has_dubbed ? `/api/media/${vid}/out/dubbed.mp4?t=${Date.now()}` : '';
+  const qc = p.qc || {};
+  const anc = p.anchors || {};
+  const pr = p.prosody || {};
+  document.getElementById('metricCards').innerHTML = `
+    <div class="stat"><div class="k">QC tự động (GĐ 5)</div><div class="v" style="color:${(qc.pass_rate||0)>=90?'#34d399':'#fbbf24'}">${qc.pass_rate!=null?qc.pass_rate+'%':'—'}</div><div class="k">${qc.passed??0}/${qc.total??0} câu · ${qc.overlap_count??0} chồng lấn</div></div>
+    <div class="stat"><div class="k">Dynamic Timeline (GĐ 6)</div><div class="v">${qc.max_anchor_start_offset_ms??qc.max_start_offset_ms??'—'} ms</div><div class="k">${anc.anchors??0} mốc anchor · ${qc.borrowed_count??0} mượn</div></div>
+    <div class="stat"><div class="k">Ngữ điệu gốc (GĐ 7)</div><div class="v">${pr.baseline?pr.baseline.median_f0_hz+' Hz':'—'}</div><div class="k">${pr.styles?`${pr.styles.excited} nhấn · ${pr.styles.question} hỏi`:'chưa chạy'}</div></div>
+    <div class="stat"><div class="k">Thuật ngữ IPA</div><div class="v">${p.terms_audit?p.terms_audit.total_terms:'—'}</div><div class="k">${p.terms_audit?p.terms_audit.flagged+' cần chú ý':'chưa kiểm toán'}</div></div>
+  `;
+  renderSentences(); renderManual(); renderPublish();
+}
+function setFilter(f){ state.filter = f; renderSentences(); }
+function renderSentences(){
+  const p = state.proj; if(!p) return;
+  const rows = p.rows.filter(r => state.filter==='all' ? true : state.filter==='flagged' ? r.manual_review : Math.abs(r.borrowed_sec||0)>=0.08);
+  document.getElementById('sentCountLbl').textContent = `Hiển thị ${rows.length}/${p.rows.length} câu`;
+  document.getElementById('sentTableBody').innerHTML = rows.map(r => {
+    const val = state.edits[r.id] !== undefined ? state.edits[r.id] : r.vi;
+    const iss = (r.issues||[]).join('; ');
+    return `<tr class="${r.manual_review?'flagged':''}">
+      <td><b>#${r.id}</b>${r.is_anchor?'<br><span class="badge b-blue">Anchor</span>':''}</td>
+      <td><div style="font-size:12px">${fmtT(r.start)}–${fmtT(r.end)}</div>
+          ${r.has_wav?`<button class="btn btn-sec btn-sm" style="margin-top:4px" onclick="playLine(${r.id})">▶ Nghe</button>`:''}</td>
+      <td><span class="badge ${r.manual_review?'b-red':'b-green'}">${r.manual_review?'Xem lại':'Đạt'}</span>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">R=${r.ratio??'—'} · x${r.speed}<br>${r.style}${r.borrowed_sec?` · mượn ${r.borrowed_sec>0?'+':''}${r.borrowed_sec}s`:''}</div>
+          ${iss?`<div style="font-size:11px;color:#fca5a5;margin-top:3px">${iss}</div>`:''}</td>
+      <td style="color:#cbd5e1;font-size:12px">${r.en}</td>
+      <td><textarea rows="2" onchange="state.edits[${r.id}]=this.value">${val.replace(/</g,'&lt;')}</textarea></td>
+    </tr>`;
+  }).join('');
+}
+function playLine(id){
+  const a = document.getElementById('lineAudio');
+  a.src = `/api/media/${state.curId}/tts/${String(id).padStart(4,'0')}.wav?t=${Date.now()}`; a.play();
+}
+function renderManual(){
+  const p = state.proj; if(!p) return;
+  document.getElementById('promptBox').value = p.prompt_text || '';
+  document.getElementById('replyBox').value = p.reply_text || '';
+  document.getElementById('phonemesBox').value = JSON.stringify(p.phonemes || {}, null, 2);
+  const ta = p.terms_audit;
+  document.getElementById('termsSummary').textContent = ta ? `Tổng ${ta.total_terms} thuật ngữ, ${ta.flagged} mục cần chú ý.` : 'Chưa có dữ liệu kiểm toán.';
+  document.getElementById('termsBody').innerHTML = (ta?.items || []).map(it => `
+    <tr class="${it.flags?.length?'flagged':''}">
+      <td><span class="badge ${it.flags?.length?'b-red':it.in_dict?'b-green':'b-blue'}">${it.flags?.length?'!!':it.in_dict?'OK':'--'}</span></td>
+      <td><b>${it.term}</b> (x${it.count})</td>
+      <td style="font-family:Consolas,monospace;font-size:12px">${(it.ipas||[]).join(' | ')}</td>
+      <td style="color:#fca5a5;font-size:12px">${(it.flags||[]).join(', ')}</td>
+    </tr>`).join('');
+}
+function renderPublish(){
+  const p = state.proj; if(!p) return;
+  const m = p.youtube_meta;
+  document.getElementById('ytTitles').innerHTML = m ? m.titles.map((t,i)=>`<div>${i+1}. <b>${t}</b></div>`).join('') : '<span style="color:var(--muted)">Bấm "Tạo Metadata" để sinh gợi ý tiêu đề, mô tả và Chapters.</span>';
+  document.getElementById('ytDesc').value = m ? m.description : '';
+  document.getElementById('ytTags').value = m ? (m.tags||[]).join(', ') : '';
+  document.getElementById('ytPin').value = m ? m.pinned_comment : '';
+  document.getElementById('shortsGrid').innerHTML = (p.shorts||[]).map(s => `
+    <div class="short-card">
+      <div style="font-weight:600;font-size:12px;margin-bottom:6px">Short #${s.index} (${fmtT(s.start)}–${fmtT(s.end)})</div>
+      ${s.file?`<video controls src="/api/media/${state.curId}/${s.file}?t=${Date.now()}"></video>`:''}
+      <div style="font-size:12px;color:var(--muted);margin-top:6px">${s.hook||''}</div>
+    </div>`).join('') || '<div style="color:var(--muted);font-size:12px">Chưa cắt clip Shorts nào.</div>';
+}
+
+function readAudioCfg(){
+  return {
+    voice: document.getElementById('cfgVoice').value,
+    mode: document.getElementById('cfgMode').value,
+    original_volume: Number(document.getElementById('cfgOrigVol').value)/100,
+    background_volume: Number(document.getElementById('cfgBgVol').value)/100,
+    weak_background_volume: Number(document.getElementById('cfgWeakVol').value)/100,
+    dynamic_timeline: document.getElementById('cfgDyn').checked,
+    prosody_enabled: document.getElementById('cfgProsody').checked,
+  };
+}
+async function saveConfig(){
+  try{ await api('/api/config', {method:'POST', body:JSON.stringify(readAudioCfg())}); toast('Đã lưu config.yaml'); }
+  catch(e){ toast(e.message, false); }
+}
+async function previewMix(){
+  if(!state.curId) return;
+  try{
+    const c = readAudioCfg();
+    const res = await api(`/api/project/${state.curId}/preview-mix`, {method:'POST', body:JSON.stringify({
+      start: Number(document.getElementById('prevStart').value)||0, duration: 15,
+      mode: c.mode, original_volume: c.original_volume, background_volume: c.background_volume, weak_background_volume: c.weak_background_volume,
+    })});
+    const a = document.getElementById('previewAudio'); a.src = res.url; a.style.display='block'; a.play();
+    toast('Đã tạo đoạn nghe thử 15 giây!');
+  }catch(e){ toast(e.message, false); }
+}
+async function saveAndRemix(){
+  if(!state.curId) return;
+  await saveConfig();
+  const c = readAudioCfg();
+  try{ await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'mix', source:state.curId, voice:c.voice, mode:c.mode})}); toast('Đang trộn lại MP4...'); }
+  catch(e){ toast(e.message, false); }
+}
+async function saveSentences(andRun){
+  if(!state.curId) return;
+  try{
+    const res = await api(`/api/project/${state.curId}/sentences`, {method:'POST', body:JSON.stringify({updates:state.edits})});
+    state.edits = {};
+    toast(`Đã lưu ${res.changed} câu sửa đổi.`);
+    if(andRun){
+      const c = readAudioCfg();
+      await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'redo-tts-mix', source:state.curId, voice:c.voice, mode:c.mode})});
+    } else await selectProject(state.curId);
+  }catch(e){ toast(e.message, false); }
+}
+async function importReply(andRun=false){
+  if(!state.curId) return;
+  try{
+    const res = await api(`/api/project/${state.curId}/import-reply`, {method:'POST', body:JSON.stringify({reply_text:document.getElementById('replyBox').value})});
+    if(res.ok){
+      toast(`Đã nhập đủ ${res.total} câu & ${res.phonemes_count} IPA!`);
+      await selectProject(state.curId);
+      if(andRun){
+        const c = readAudioCfg();
+        await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'run', source:state.curId, voice:c.voice, mode:c.mode})});
+        toast('Đang chạy TTS, căn thời gian & xuất MP4...');
+      }
+    }
+    else toast(`Còn thiếu ${res.missing.length} câu: ${res.missing.slice(0,8).join(', ')}`, false);
+  }catch(e){ toast(e.message, false); }
+}
+async function savePhonemes(){
+  if(!state.curId) return;
+  try{
+    const obj = JSON.parse(document.getElementById('phonemesBox').value);
+    const res = await api(`/api/project/${state.curId}/phonemes`, {method:'POST', body:JSON.stringify({phonemes:obj})});
+    toast(`Đã lưu ${res.count} mục IPA!`); await selectProject(state.curId);
+  }catch(e){ toast('Lỗi JSON/IPA: '+e.message, false); }
+}
+async function buildPublish(renderShorts){
+  if(!state.curId) return;
+  try{
+    const res = await api(`/api/project/${state.curId}/publish-pack`, {method:'POST', body:JSON.stringify({
+      shorts: Number(document.getElementById('shortsCount').value),
+      max_chapters: Number(document.getElementById('chapsCount').value),
+      render_shorts: renderShorts,
+    })});
+    toast(res.async ? 'Đang cắt Shorts 9:16 ở nền...' : 'Đã tạo Metadata & Chapters!');
+    if(!res.async) await selectProject(state.curId);
+  }catch(e){ toast(e.message, false); }
+}
+async function startNew(action){
+  const url = document.getElementById('newUrl').value.trim();
+  if(!url) return toast('Hãy dán link YouTube trước!', false);
+  const c = readAudioCfg();
+  try{ await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action, source:url, voice:c.voice, mode:c.mode})}); toast('Đã khởi chạy tác vụ!'); }
+  catch(e){ toast(e.message, false); }
+}
+async function stopJob(){ await api('/api/jobs/stop', {method:'POST'}); }
+function copyText(id){ navigator.clipboard.writeText(document.getElementById(id).value); toast('Đã copy vào clipboard!'); }
+
+let wasRunning = false;
+function updateJobUI(j){
+  document.getElementById('jobLabel').textContent = j.label || 'Chưa có tác vụ';
+  document.getElementById('jobElapsed').textContent = j.running ? `${j.elapsed}s` : '';
+  const st = document.getElementById('jobState');
+  st.textContent = j.running ? 'Đang chạy...' : (j.returncode===0 ? 'Hoàn tất' : j.returncode!=null ? 'Có lỗi' : 'Sẵn sàng');
+  st.className = 'badge ' + (j.running ? 'b-gold' : j.returncode && j.returncode!==0 ? 'b-red' : 'b-green');
+  document.getElementById('btnStopJob').style.display = j.running ? 'inline-block' : 'none';
+  const pre = document.getElementById('jobLog');
+  pre.textContent = (j.logs||[]).join('\n');
+  pre.scrollTop = pre.scrollHeight;
+  if(wasRunning && !j.running) refreshAll();
+  wasRunning = j.running;
+}
+setInterval(async ()=>{ try{ updateJobUI(await api('/api/jobs/current')); }catch(_){} }, 1800);
+refreshAll();
+</script>
+</body>
+</html>

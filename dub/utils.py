@@ -1,0 +1,346 @@
+"""Tiện ích dùng chung: JSON, ffmpeg, âm thanh, GPU."""
+
+from __future__ import annotations
+
+import contextlib
+import gc
+import glob
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+
+log = logging.getLogger("dub")
+
+
+# ---------------------------------------------------------------- JSON
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def write_json(path, data) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# ---------------------------------------------------------------- ffmpeg
+
+_FFMPEG: str | None = None
+
+
+def set_ffmpeg(path: str | None) -> None:
+    global _FFMPEG
+    _FFMPEG = path
+
+
+def ffmpeg_exe() -> str:
+    """Đường dẫn ffmpeg: theo config, rồi PATH, rồi bản đi kèm imageio-ffmpeg."""
+    global _FFMPEG
+    if _FFMPEG and (Path(_FFMPEG).exists() or shutil.which(_FFMPEG)):
+        return _FFMPEG
+    found = shutil.which("ffmpeg")
+    if not found:
+        try:
+            import imageio_ffmpeg
+
+            found = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:  # noqa: BLE001
+            found = None
+    if not found:
+        raise RuntimeError(
+            "Không tìm thấy ffmpeg. Cài bằng 'winget install Gyan.FFmpeg' "
+            "hoặc 'pip install imageio-ffmpeg', hoặc điền đường dẫn vào config.yaml."
+        )
+    _FFMPEG = found
+    return found
+
+
+def run_ffmpeg(args: list, desc: str = "") -> None:
+    cmd = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *map(str, args)]
+    log.debug("ffmpeg %s", " ".join(cmd[1:]))
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if res.returncode != 0:
+        raise RuntimeError(f"ffmpeg lỗi{(' khi ' + desc) if desc else ''}:\n{res.stderr.strip()[-2000:]}")
+
+
+def media_duration(path) -> float:
+    """Thời lượng file media (giây), đọc từ thông tin ffmpeg in ra."""
+    path = Path(path)
+    if path.suffix.lower() in (".wav", ".flac"):
+        import soundfile as sf
+
+        return float(sf.info(str(path)).duration)
+    res = subprocess.run(
+        [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr)
+    if not m:
+        raise RuntimeError(f"Không đọc được thời lượng của {path}")
+    h, mi, s = m.groups()
+    return int(h) * 3600 + int(mi) * 60 + float(s)
+
+
+# ---------------------------------------------------------------- âm thanh
+
+def decode_audio(path, sr: int, mono: bool = True) -> np.ndarray:
+    """Giải mã mọi định dạng qua ffmpeg thành float32 với tần số lấy mẫu sr.
+
+    Trả về mảng 1 chiều (mono) hoặc (samples, channels)."""
+    ch = 1 if mono else 2
+    cmd = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(path),
+           "-vn", "-ac", str(ch), "-ar", str(sr), "-f", "f32le", "-"]
+    res = subprocess.run(cmd, capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"Không giải mã được {path}: {res.stderr.decode('utf-8', 'replace')[-1000:]}")
+    data = np.frombuffer(res.stdout, dtype=np.float32).copy()
+    return data if mono else data.reshape(-1, ch)
+
+
+def write_wav(path, data: np.ndarray, sr: int) -> None:
+    import soundfile as sf
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(str(path), np.clip(data, -1.0, 1.0), sr, subtype="PCM_16")
+
+
+def read_wav(path) -> tuple[np.ndarray, int]:
+    import soundfile as sf
+
+    data, sr = sf.read(str(path), dtype="float32", always_2d=False)
+    if data.ndim > 1:
+        data = data.mean(axis=1)
+    return data, sr
+
+
+def trim_silence(audio: np.ndarray, sr: int, threshold_db: float = -42.0, pad: float = 0.06) -> np.ndarray:
+    """Cắt khoảng lặng ở đầu và cuối (không đụng khoảng lặng giữa câu), bo nhẹ mép tránh tiếng tách."""
+    if audio.size == 0:
+        return audio
+    frame = max(1, int(sr * 0.01))
+    n = audio.size // frame
+    if n == 0:
+        return audio
+    rms = np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1) + 1e-12)
+    peak = rms.max()
+    if peak <= 0:
+        return audio[:0]
+    loud = np.where(20 * np.log10(rms / peak + 1e-12) > threshold_db)[0]
+    if loud.size == 0:
+        return audio[:0]
+    p = int(pad * sr)
+    start = max(0, loud[0] * frame - p)
+    end = min(audio.size, (loud[-1] + 1) * frame + p)
+    out = audio[start:end].copy()
+    fade = min(int(sr * 0.008), out.size // 4)
+    if pad > 0 and fade > 1:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=out.dtype)
+        out[:fade] *= ramp
+        out[-fade:] *= ramp[::-1]
+    return out
+
+
+def rms_db(audio: np.ndarray) -> float:
+    if audio.size == 0:
+        return -120.0
+    return float(20 * np.log10(np.sqrt(np.mean(audio**2)) + 1e-12))
+
+
+def max_internal_silence(audio: np.ndarray, sr: int, threshold_db: float = -40.0) -> float:
+    """Khoảng lặng dài nhất (giây) nằm ở GIỮA câu (phát hiện lỗi TTS bị ngập ngừng/đứng giữa câu)."""
+    if audio.size == 0 or sr <= 0:
+        return 0.0
+    frame = max(1, int(sr * 0.01))
+    n = audio.size // frame
+    if n < 3:
+        return 0.0
+    rms = np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1) + 1e-12)
+    peak = rms.max()
+    if peak <= 0:
+        return 0.0
+    loud = 20 * np.log10(rms / peak + 1e-12) > threshold_db
+    idx = np.where(loud)[0]
+    if idx.size < 2:
+        return 0.0
+    inner_quiet = ~loud[idx[0]: idx[-1] + 1]
+    if not np.any(inner_quiet):
+        return 0.0
+    padded = np.concatenate(([False], inner_quiet, [False]))
+    diff = np.diff(padded.astype(np.int8))
+    starts = np.where(diff == 1)[0]
+    ends = np.where(diff == -1)[0]
+    return float((ends - starts).max() * frame / sr)
+
+
+def time_stretch(in_path, out_path, factor: float) -> None:
+    """Đọc nhanh lên `factor` lần, giữ nguyên cao độ (atempo của ffmpeg)."""
+    filters = []
+    f = factor
+    while f > 2.0:  # atempo nhận 0.5–2.0 mỗi lần
+        filters.append("atempo=2.0")
+        f /= 2.0
+    while f < 0.5:
+        filters.append("atempo=0.5")
+        f /= 0.5
+    filters.append(f"atempo={f:.5f}")
+    run_ffmpeg(["-i", in_path, "-filter:a", ",".join(filters), out_path], "đổi tốc độ")
+
+
+# ---------------------------------------------------------------- GPU
+
+_DLL_DONE = False
+
+
+def setup_cuda_dlls() -> None:
+    """Trên Windows, cho CTranslate2 (faster-whisper) thấy cuBLAS/cuDNN.
+
+    Nạp torch trước sẽ đưa thư mục torch/lib (có sẵn cuBLAS 12, cuDNN 9) vào đường tìm DLL;
+    thêm cả các gói pip nvidia-* nếu có."""
+    global _DLL_DONE
+    if _DLL_DONE or sys.platform != "win32":
+        return
+    _DLL_DONE = True
+    dirs = []
+    try:
+        import torch
+
+        dirs.append(str(Path(torch.__file__).parent / "lib"))
+    except Exception:  # noqa: BLE001
+        pass
+    for base in sys.path:
+        dirs.extend(glob.glob(os.path.join(base, "nvidia", "*", "bin")))
+    for d in dirs:
+        if os.path.isdir(d):
+            try:
+                os.add_dll_directory(d)
+            except OSError:
+                pass
+            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+
+
+def cuda_available() -> bool:
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def free_gpu() -> None:
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def is_oom(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return "out of memory" in msg or "cuda_error_out_of_memory" in msg or "cublas_status_alloc_failed" in msg
+
+
+def fmt_time(sec: float) -> str:
+    sec = max(0.0, sec)
+    m, s = divmod(int(round(sec)), 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+# ---------------------------------------------------------------- khóa thư mục làm việc
+
+class WorkLockError(RuntimeError):
+    """Không lấy được khóa độc quyền vì có tiến trình khác đang xử lý cùng thư mục work/<id>."""
+
+
+_WIN_LOCK_OFFSET = 4096
+
+
+@contextlib.contextmanager
+def work_lock(work: Path):
+    """Khóa độc quyền thư mục work/<id> ở mức hệ điều hành (tự nhả kể cả khi tiến trình bị tắt đột ngột).
+
+    Trên Windows dùng msvcrt.locking ở offset 4096 để phần đầu file (chứa PID) vẫn đọc được khi tiến trình
+    thứ hai kiểm tra; trên POSIX dùng fcntl.flock.
+    """
+    work.mkdir(parents=True, exist_ok=True)
+    lock_path = work / ".lock"
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+    locked = False
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                holder = _read_lock_holder(fd)
+                raise WorkLockError(
+                    f"Thư mục {work} đang được một tiến trình khác xử lý"
+                    + (f" ({holder})" if holder else "")
+                    + ". Hãy đợi chạy xong hoặc dừng tiến trình kia trước khi chạy lại."
+                ) from exc
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                holder = _read_lock_holder(fd)
+                raise WorkLockError(
+                    f"Thư mục {work} đang được một tiến trình khác xử lý"
+                    + (f" ({holder})" if holder else "")
+                    + ". Hãy đợi chạy xong hoặc dừng tiến trình kia trước khi chạy lại."
+                ) from exc
+        locked = True
+        info = f"pid={os.getpid()}\n".encode("utf-8")
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, info.ljust(64, b" "))
+        yield lock_path
+    finally:
+        if locked:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        if locked:
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _read_lock_holder(fd: int) -> str:
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        raw = os.read(fd, 128).decode("utf-8", "replace").strip()
+        return raw.splitlines()[0].strip() if raw else ""
+    except OSError:
+        return ""

@@ -1,0 +1,54 @@
+term,ipa
+# Bảng ghi đè IPA tiếng Anh riêng cho VieNeu-TTS v3 Turbo (sea-g2p).
+# Khóa khớp theo cụm từ sau bộ chuẩn hóa sea-g2p (không phân biệt hoa/thường).
+giây ét,dʒˈeɪ ˈɛs
+py torch,pˈaɪ tˈɔːɹtʃ
+vite,vˈiːt
+xê lờ i,sˌiːˈɛlˈaɪ
+mờ phê bốn,ˌɛm pˈiː fˈɔːɹ
+chấm mờ đê,dˈɑːt ˈɛm dˈiː
+space ích,spˈeɪs ˈɛks
+use effect,jˈuːz ɪfˈɛkt
+grok bot,ɡɹˈɑːk bˈɑːt
+cu đa,kˈuːdə
+cursor,kˈɜːrsər
+dune,dˈuːn
+lint,lˈɪnt
+linter,lˈɪntɚ
+eslint,ˌiːˌɛs lˈɪnt
+next,nˈɛkst
+nuxt,nˈʌkst
+svelte,svˈɛlt
+supabase,sˈuːpɚ bˈeɪs
+vercel,vˈɜːrsəl
+ollama,oʊlˈɑːmə
+anthropic,ænθɹˈɑːpɪk
+claude,klˈɔːd
+gemini,dʒˈɛmɪnaɪ
+pytorch,pˈaɪ tˈɔːɹtʃ
+graphql,ɡɹˈæf kjˈuː ˈɛl
+kubernetes,kˌuːbɚnˈɛtiːz
+nginx,ˌɛndʒɪnˈɛks
+kubectl,kˈuːb kˈʌtəl
+oauth,ˈoʊ ˈɔːθ
+regex,ɹˈɛdʒɛks
+gui,ɡˈuːi
+saas,sˈæs
+paas,pˈæs
+iaas,ˈaɪæs
+wasm,wˈæzəm
+uv,jˌuːvˈiː
+pnpm,pˌiːˌɛnpˌiːˈɛm
+bun,bˈʌn
+deno,dˈiːnoʊ
+ruff,ɹˈʌf
+fastapi,fˈæst ˌeɪpˌiːˈaɪ
+langchain,lˈæŋ tʃˈeɪn
+langgraph,lˈæŋ ɡɹˈæf
+rag,ɹˈæɡ
+lora,lˈɔːɹə
+gguf,dʒˌiːdʒˌiːjˌuːˈɛf
+onnx,ˈɑːnɪks
+mcp,ˌɛmsˌiːpˈiː
+pip,pˈɪp
+url,jˌuːˌɑːɹˈɛl

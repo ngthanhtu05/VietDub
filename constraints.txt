@@ -1,0 +1,6 @@
+# Giữ nguyên PyTorch bản CUDA đã cài, không để pip thay bằng bản CPU
+torch==2.5.1
+torchaudio==2.5.1
+# transformers bản 5 tắt PyTorch khi PyTorch < 2.6; giữ dòng 4.x đã kiểm chứng với 2.5.1
+# (dòng 4.x kéo theo huggingface_hub < 1.0, nên không cài gradio đi kèm vieneu)
+transformers<5

@@ -1,0 +1,32 @@
+# Cài PyTorch bản CUDA TRƯỚC (xem README), rồi:
+#   pip install -c constraints.txt -r requirements.txt
+#   pip install demucs==4.0.1 vieneu --no-deps
+# demucs và vieneu cài --no-deps: vieneu kéo gradio (đòi huggingface_hub >= 1.0, xung đột transformers 4.x),
+# demucs 4.0.1 đòi torchaudio < 2.1. Phụ thuộc thật sự của các gói được liệt kê bên dưới.
+yt-dlp[default]
+deno                 # yt-dlp cần một JS runtime để tải YouTube
+faster-whisper
+google-genai
+soundfile
+numpy
+pyyaml
+tqdm
+imageio-ffmpeg       # ffmpeg dự phòng nếu máy chưa cài
+huggingface_hub
+safetensors
+pytest
+# thư viện VieNeu / sea-g2p / Demucs import thêm khi chạy
+hydra-core>=1.3.0
+librosa
+transformers<5       # transformers 5 tắt PyTorch khi PyTorch < 2.6
+# phụ thuộc của demucs
+dora-search
+einops
+julius
+lameenc
+openunmix
+# phụ thuộc của vieneu (trừ gradio)
+sea-g2p>=0.9.1
+kaldi-native-fbank>=1.20
+onnxruntime>=1.20.0
+soxr

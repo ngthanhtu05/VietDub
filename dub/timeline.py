@@ -1,0 +1,364 @@
+"""Giai đoạn 6 — Đồng bộ dòng thời gian linh hoạt (Dynamic Timeline Alignment).
+
+Cho phép các câu trong cùng một khối (giữa hai mốc quan trọng) tự mượn thời gian của nhau
+(cả mượn xuôi lẫn mượn ngược vào khoảng trống dư) thay vì ép câu dài đọc quá nhanh và câu ngắn
+đọc quá chậm, đồng thời GIỮ CỐ ĐỊNH tuyệt đối các mốc quan trọng:
+  - Chuyển cảnh / chuyển slide / đổi màn hình code (nhận diện trực tiếp từ video.mp4 bằng FFmpeg)
+  - Chuyển ý / khoảng nghỉ dài có chủ đích (topic_shift hoặc khoảng nghỉ gốc >= anchor_pause)
+  - Đổi người nói (nếu có trường `speaker`) và mốc đầu/cuối video
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+from dub.utils import ffmpeg_exe, log, read_json, write_json
+from dub.vad import smart_min_gap
+
+
+# ---------------------------------------------------------------- nhận diện mốc quan trọng (anchors)
+
+def detect_scene_changes(video_path: Path, cfg: dict | None = None) -> list[float]:
+    """Phát hiện các mốc chuyển cảnh / chuyển slide trong video bằng bộ lọc scene của FFmpeg."""
+    c = cfg or {}
+    if not c.get("scene_detect", True) or not video_path.exists():
+        return []
+    threshold = float(c.get("scene_threshold", 0.18))
+    fps = float(c.get("scene_fps", 2.0))
+    min_interval = float(c.get("scene_min_interval", 1.5))
+    vf = f"fps={fps:g},scale=240:-1,select='gt(scene,{threshold:.3f})',showinfo"
+    try:
+        res = subprocess.run(
+            [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(video_path), "-vf", vf, "-f", "null", "-"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Không phát hiện chuyển cảnh được (%s); dùng mốc khoảng nghỉ.", exc)
+        return []
+    if res.returncode != 0:
+        return []
+    raw = [float(x) for x in re.findall(r"pts_time:([\d.]+)", res.stderr)]
+    # Gộp các khung chuyển tiếp liên tiếp trong cùng một cú chuyển cảnh (vd 206.5, 207.0, 207.5 -> 206.5)
+    merged: list[float] = []
+    for t in sorted(raw):
+        if not merged or t - merged[-1] >= min_interval:
+            merged.append(round(t, 3))
+    return merged
+
+
+def find_anchors(sentences: list[dict], scene_times: list[float] | None = None,
+                 cfg: dict | None = None) -> set[int]:
+    """Trả về tập `id` của các câu là mốc cố định (anchor) không được dịch chuyển tự do."""
+    if not sentences:
+        return set()
+    c = cfg or {}
+    anchor_pause = float(c.get("anchor_pause", 1.2))
+    scene_pre = float(c.get("scene_pre_window", 0.35))
+    scene_post = float(c.get("scene_post_window", 0.65))
+    scenes = sorted(scene_times or [])
+
+    anchors: set[int] = {sentences[0]["id"]}
+    for i in range(1, len(sentences)):
+        prev, cur = sentences[i - 1], sentences[i]
+        if cur.get("anchor"):
+            anchors.add(cur["id"])
+            continue
+        if cur.get("speaker") is not None and prev.get("speaker") is not None and cur["speaker"] != prev["speaker"]:
+            anchors.add(cur["id"])
+            continue
+        orig_gap = max(0.0, float(cur["start"]) - float(prev["end"]))
+        if orig_gap >= anchor_pause or prev.get("pause_type") == "topic_shift":
+            anchors.add(cur["id"])
+            continue
+        # Chuyển cảnh / slide rơi sát giữa câu trước và đầu câu hiện tại -> ghim mốc câu hiện tại
+        lo = float(prev["end"]) - scene_pre
+        hi = float(cur["start"]) + scene_post
+        if any(lo <= st <= hi for st in scenes):
+            anchors.add(cur["id"])
+    return anchors
+
+
+def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None) -> dict:
+    """Phát hiện và lưu bộ nhớ đệm các mốc chuyển cảnh + câu anchor vào work/anchors.json."""
+    c = cfg or {}
+    video_path = work / "video.mp4"
+    cache_path = work / "anchors.json"
+    vid_sig = None
+    if video_path.exists():
+        st = video_path.stat()
+        vid_sig = [st.st_size, st.st_mtime_ns]
+    scene_cfg_sig = {
+        "scene_detect": bool(c.get("scene_detect", True)),
+        "scene_threshold": float(c.get("scene_threshold", 0.18)),
+        "scene_fps": float(c.get("scene_fps", 2.0)),
+        "scene_min_interval": float(c.get("scene_min_interval", 1.5)),
+    }
+    scene_times: list[float] | None = None
+    if cache_path.exists():
+        try:
+            old = read_json(cache_path)
+            if old.get("video_sig") == vid_sig and old.get("scene_cfg") == scene_cfg_sig:
+                scene_times = list(old.get("scene_times") or [])
+        except Exception:  # noqa: BLE001
+            scene_times = None
+    if scene_times is None:
+        scene_times = detect_scene_changes(video_path, c)
+    anchors = sorted(find_anchors(sentences, scene_times, c))
+    data = {
+        "video_sig": vid_sig,
+        "scene_cfg": scene_cfg_sig,
+        "scene_times": scene_times,
+        "anchor_ids": anchors,
+    }
+    write_json(cache_path, data)
+    log.info("Mốc cố định (GĐ 6): %d chuyển cảnh từ video -> ghim %d/%d mốc anchor.",
+             len(scene_times), len(anchors), len(sentences))
+    return data
+
+
+# ---------------------------------------------------------------- giải tối ưu phân bổ trong từng khối (PAVA)
+
+def _pava_isotonic(targets: list[float], lo: list[float], hi: list[float]) -> list[float]:
+    """Giải bài toán hồi quy đơn điệu có cận (Bounded Pool Adjacent Violators):
+    tìm x[0] <= x[1] <= ... <= x[n-1] với lo[k] <= x[k] <= hi[k] tối thiểu hóa sum((x[k] - targets[k])^2).
+    """
+    n = len(targets)
+    if n == 0:
+        return []
+    # Bước 1: làm chặt cận để đảm bảo tập khả thi đơn điệu (lo tăng dần, hi giảm ngược)
+    eff_lo = list(lo)
+    eff_hi = list(hi)
+    for k in range(1, n):
+        if eff_lo[k] < eff_lo[k - 1]:
+            eff_lo[k] = eff_lo[k - 1]
+    for k in range(n - 2, -1, -1):
+        if eff_hi[k] > eff_hi[k + 1]:
+            eff_hi[k] = eff_hi[k + 1]
+    for k in range(n):
+        if eff_lo[k] > eff_hi[k]:
+            eff_lo[k] = eff_hi[k]
+
+    # Bước 2: PAVA cổ điển trên các khối [l..r] với giá trị bị kẹp vào [max(eff_lo[l..r]), min(eff_hi[l..r])]
+    blocks: list[list[float | int]] = []  # [start_idx, end_idx, sum_y, count, block_lo, block_hi, val]
+    for k in range(n):
+        blo, bhi = eff_lo[k], eff_hi[k]
+        val = min(bhi, max(blo, targets[k]))
+        blocks.append([k, k, targets[k], 1, blo, bhi, val])
+        while len(blocks) >= 2 and float(blocks[-2][6]) > float(blocks[-1][6]) + 1e-9:
+            b2 = blocks.pop()
+            b1 = blocks[-1]
+            b1[1] = b2[1]
+            b1[2] = float(b1[2]) + float(b2[2])
+            b1[3] = int(b1[3]) + int(b2[3])
+            b1[4] = max(float(b1[4]), float(b2[4]))
+            b1[5] = min(float(b1[5]), float(b2[5]))
+            mean_v = float(b1[2]) / int(b1[3])
+            blo_m, bhi_m = float(b1[4]), float(b1[5])
+            b1[6] = min(bhi_m, max(blo_m, mean_v)) if blo_m <= bhi_m else bhi_m
+
+    out = [0.0] * n
+    for b in blocks:
+        s_i, e_i, val = int(b[0]), int(b[1]), float(b[6])
+        for k in range(s_i, e_i + 1):
+            out[k] = val
+    return out
+
+
+def _solve_block_speeds(durs: list[float], slots: list[float], avail_speech: float,
+                        max_speed: float, hard_max: float) -> list[float]:
+    """Phân bổ tốc độ tăng nhẹ đồng đều khi tổng thời lượng khối vượt khung khối.
+
+    Ưu tiên tăng tốc các câu tự thân đã vượt khung (d_k > slot_k) trước để tránh tua nhanh oan
+    câu ngắn; nếu vẫn chưa đủ mới chia đều phần tốc độ nhỏ cho cả khối.
+    """
+    n = len(durs)
+    speeds = [1.0] * n
+    total_d = sum(durs)
+    if total_d <= avail_speech + 1e-6 or total_d <= 1e-6:
+        return speeds
+
+    # Pha 1: chỉ tăng tốc các câu dài hơn khung gốc của chính nó (tối đa max_speed)
+    over_idx = [k for k in range(n) if durs[k] > slots[k] + 0.02 and durs[k] > 0]
+    if over_idx:
+        fixed_d = sum(durs[k] for k in range(n) if k not in over_idx)
+        over_d = sum(durs[k] for k in over_idx)
+        budget_over = avail_speech - fixed_d
+        if budget_over > 0.05:
+            need_v = over_d / budget_over
+            if need_v <= max_speed:
+                for k in over_idx:
+                    speeds[k] = max(1.0, need_v)
+                return speeds
+            for k in over_idx:
+                speeds[k] = max_speed
+
+    # Pha 2: vẫn dư thời lượng -> phân bổ đều phần tăng tốc còn thiếu trên cả khối trong [1.0, max_speed]
+    cur_dur = sum(durs[k] / speeds[k] for k in range(n))
+    if cur_dur <= avail_speech + 1e-6:
+        return speeds
+    need_all = total_d / max(avail_speech, 1e-3)
+    if need_all <= max_speed:
+        return [max(1.0, need_all) if d > 0 else 1.0 for d in durs]
+
+    # Pha 3: vượt cả max_speed -> nâng dần tối đa tới hard_max
+    cap = min(hard_max, need_all)
+    return [max(1.0, cap) if d > 0 else 1.0 for d in durs]
+
+
+def dynamic_place(sentences: list[dict], durations: dict[int, float], total: float, cfg: dict,
+                  anchors: set[int] | None = None) -> list[dict]:
+    """Đặt các câu theo Giai đoạn 6 (Dynamic Timeline Alignment):
+      - Giữ cố định mốc anchor (chuyển slide/cảnh, chuyển ý, đầu/cuối video).
+      - Trong mỗi khối giữa hai anchor, phân bổ linh hoạt thời gian (mượn xuôi & mượn ngược)
+        bằng hồi quy đơn điệu PAVA để giữ tối đa số câu ở tốc độ tự nhiên 1.00x, 0 chồng lấn.
+    """
+    if not sentences:
+        return []
+    max_speed = float(cfg.get("max_speed", 1.15))
+    hard_max = float(cfg.get("hard_max_speed", 1.45))
+    min_atempo = float(cfg.get("min_atempo", 0.90))
+    slow_ratio = float(cfg.get("slow_ratio", 0.90))
+    max_drift = float(cfg.get("max_drift", 1.0))
+    max_borrow = float(cfg.get("max_borrow_sec", 1.2))
+    max_spill = cfg.get("max_spill")
+    anchor_set = set(anchors) if anchors is not None else find_anchors(sentences, [], cfg)
+    anchor_set.add(sentences[0]["id"])
+
+    # Chia thành các khối liên tiếp bắt đầu tại mỗi anchor
+    blocks: list[list[int]] = []
+    for idx, s in enumerate(sentences):
+        if idx == 0 or s["id"] in anchor_set:
+            blocks.append([idx])
+        else:
+            blocks[-1].append(idx)
+
+    # Tính trước khoảng nghỉ thông minh sau từng câu
+    n_all = len(sentences)
+    gaps_after: list[float] = []
+    for i, s in enumerate(sentences):
+        nxt = total if i + 1 >= n_all else float(sentences[i + 1]["start"])
+        orig_gap = max(0.0, nxt - float(s["end"]))
+        gaps_after.append(smart_min_gap(str(s.get("vi") or s.get("text") or ""), orig_gap, cfg))
+
+    cursor = 0.0
+    out: list[dict] = []
+
+    for b_idx, idxs in enumerate(blocks):
+        m = len(idxs)
+        is_last_block = (b_idx + 1 >= len(blocks))
+        first_s = sentences[idxs[0]]
+        last_s = sentences[idxs[-1]]
+        block_start = max(float(first_s["start"]), cursor)
+        next_anchor_start = total if is_last_block else float(sentences[blocks[b_idx + 1][0]]["start"])
+        end_gap = 0.0 if is_last_block else gaps_after[idxs[-1]]
+        block_end = max(block_start + 0.05, next_anchor_start - end_gap)
+        if max_spill is not None:
+            # Câu cuối khối không lấn quá xa sau mốc kết thúc gốc trước chuyển cảnh/slide kế tiếp
+            spill_ceil = float(last_s["end"]) + float(max_spill)
+            if spill_ceil > block_start + 0.05:
+                block_end = min(block_end, spill_ceil)
+
+        durs = [float(durations.get(sentences[i]["id"], 0.0)) for i in idxs]
+        slots = [max(0.0, float(sentences[i]["end"]) - float(sentences[i]["start"])) for i in idxs]
+        orig_starts = [float(sentences[i]["start"]) for i in idxs]
+        inner_gaps = [gaps_after[idxs[k]] for k in range(m - 1)]
+        gaps_sum = sum(inner_gaps)
+        avail_speech = max(0.05, (block_end - block_start) - gaps_sum)
+
+        # Bước 1: tính tốc độ khối (1.0x nếu tổng thời lượng khối vừa vặn)
+        speeds = _solve_block_speeds(durs, slots, avail_speech, max_speed, hard_max)
+        eff_durs = [durs[k] / speeds[k] if durs[k] > 0 else 0.0 for k in range(m)]
+
+        # Kiểm tra trần khối nếu vẫn vượt block_end: cho phép trượt tối đa max_drift (nếu không phải khối cuối)
+        total_eff = sum(eff_durs) + gaps_sum
+        hard_block_end = total if is_last_block else (next_anchor_start + max_drift - end_gap)
+        if block_start + total_eff > block_end + 1e-4:
+            if block_start + total_eff <= hard_block_end + 1e-4:
+                block_end = block_start + total_eff
+            else:
+                avail_hard = max(0.05, (hard_block_end - block_start) - gaps_sum)
+                need_hard = sum(durs) / avail_hard
+                cap = min(hard_max, max(1.0, need_hard))
+                speeds = [max(speeds[k], cap) if durs[k] > 0 else 1.0 for k in range(m)]
+                eff_durs = [durs[k] / speeds[k] if durs[k] > 0 else 0.0 for k in range(m)]
+                block_end = max(hard_block_end, block_start + sum(eff_durs) + gaps_sum)
+
+        # Bước 2: giải PAVA để tối ưu mốc bắt đầu từng câu trong khối (mượn xuôi & mượn ngược)
+        cum = [0.0] * m
+        for k in range(1, m):
+            cum[k] = cum[k - 1] + eff_durs[k - 1] + inner_gaps[k - 1]
+        targets = [orig_starts[k] - cum[k] for k in range(m)]
+        lo = [0.0] * m
+        hi = [0.0] * m
+        max_x_end = block_end - eff_durs[-1] - cum[-1]
+        for k in range(m):
+            if k == 0:
+                # Câu đầu khối (anchor) ghim sát block_start
+                lo[k] = block_start
+                hi[k] = block_start
+            else:
+                lo[k] = max(block_start, orig_starts[k] - max_borrow - cum[k])
+                hi[k] = min(max_x_end, orig_starts[k] + max_borrow - cum[k])
+                if lo[k] > hi[k]:
+                    # Nếu cận mượn quá hẹp so với ràng buộc không chồng lấn/cuối khối, mở về khoảng khả thi
+                    lo[k] = block_start
+                    hi[k] = max(block_start, max_x_end)
+
+        xs = _pava_isotonic(targets, lo, hi)
+        starts = [xs[k] + cum[k] for k in range(m)]
+
+        # Bước 3: giãn chậm nhẹ (0.90x) CHỈ khi sau khi mượn thời gian vẫn còn khoảng trống lớn trước câu kế
+        if 0.5 < min_atempo < 0.99:
+            for k in range(m):
+                d = durs[k]
+                if d <= 0 or speeds[k] > 1.001 or slots[k] < 2.0:
+                    continue
+                nxt_bound = (starts[k + 1] - inner_gaps[k]) if k + 1 < m else block_end
+                avail_k = nxt_bound - starts[k]
+                if d < slots[k] * slow_ratio:
+                    target_dur = min(avail_k, slots[k] * 0.92)
+                    if target_dur > d * 1.03:
+                        speeds[k] = max(min_atempo, d / target_dur)
+                        eff_durs[k] = d / speeds[k]
+
+        # Bước 4: xuất timeline entries bảo đảm đơn điệu tuyệt đối (0 chồng lấn)
+        for k in range(m):
+            s = sentences[idxs[k]]
+            d = durs[k]
+            st = max(starts[k], cursor)
+            spd = speeds[k]
+            notes: list[str] = []
+            if d <= 0:
+                out.append({
+                    "id": s["id"], "start": round(st, 3), "end": round(st, 3), "speed": 1.0,
+                    "drift": round(st - float(s["start"]), 3), "notes": ["trống"],
+                    "is_anchor": k == 0, "block_end_anchor": k == m - 1, "borrowed_sec": 0.0,
+                })
+                continue
+            en = st + d / spd
+            borrowed = st - float(s["start"])
+            if k > 0 and abs(borrowed) >= 0.08:
+                notes.append(f"mượn {'trễ +' if borrowed > 0 else 'sớm '}{borrowed:.2f}s")
+            elif k == 0 and borrowed > 0.05:
+                notes.append(f"trễ {borrowed:.2f}s")
+            if spd > max_speed + 1e-4:
+                notes.append(f"phải đọc nhanh x{spd:.2f} (quá trần)")
+            if k == m - 1 and en > hard_block_end + 1e-3:
+                notes.append(f"vượt {en - hard_block_end:.2f}s dù đã đọc nhanh x{spd:.2f}")
+            out.append({
+                "id": s["id"],
+                "start": round(st, 3),
+                "end": round(en, 3),
+                "speed": round(spd, 4),
+                "drift": round(max(0.0, borrowed), 3),
+                "borrowed_sec": round(borrowed, 3),
+                "is_anchor": k == 0,
+                "block_end_anchor": k == m - 1,
+                "notes": notes,
+            })
+            gap_k = inner_gaps[k] if k + 1 < m else end_gap
+            cursor = en + gap_k
+
+    return out

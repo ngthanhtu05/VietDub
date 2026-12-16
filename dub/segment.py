@@ -1,0 +1,207 @@
+"""Khâu 3 — gom các từ Whisper thành câu trọn vẹn.
+
+Nối từ cho đến khi gặp dấu kết câu (. ? !) hoặc một khoảng lặng dài. Câu quá dài thì cắt ở
+dấu phẩy gần giữa nhất, để TTS không phải đọc một mạch quá dài.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from dub.utils import log, read_json, write_json
+
+ABBREVIATIONS = {
+    "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.", "st.", "vs.", "etc.", "e.g.", "i.e.",
+    "inc.", "ltd.", "co.", "corp.", "no.", "approx.", "fig.", "vol.", "dept.", "est.", "mt.",
+}
+CLAUSE_END = (",", ";", ":", "—", "–")
+CONJUNCTIONS = {"and", "but", "so", "because", "which", "that", "or", "when", "where", "while",
+                "if", "then", "although", "since", "until", "unless", "however", "whereas"}
+# Không cắt ngay sau mạo từ, giới từ, từ sở hữu hay trợ động từ treo lơ lửng (tránh cắt giữa cụm danh/động từ)
+NO_BREAK_AFTER = {
+    "a", "an", "the", "of", "to", "for", "in", "on", "at", "by", "with", "from", "into", "about", "as",
+    "my", "your", "his", "her", "its", "our", "their", "this", "that", "these", "those",
+    "is", "are", "was", "were", "be", "been", "has", "have", "had", "will", "would", "can", "could",
+    "should", "may", "might", "not", "very", "more", "most", "each", "every", "some", "any", "no",
+}
+CLOSERS = "\"')]”’»"
+
+
+def _clean(word: str) -> str:
+    return word.strip().lower().rstrip(CLOSERS)
+
+
+def _bare(word: str) -> str:
+    return _clean(word).strip(",.;:!?—–\"'()[]")
+
+
+def is_sentence_end(word: str) -> bool:
+    w = _clean(word)
+    if not w:
+        return False
+    if w.endswith(("?", "!")):
+        return True
+    if w.endswith("...") or w.endswith("…"):
+        return False  # Whisper hay dùng "..." cho chỗ ngập ngừng giữa câu
+    if w.endswith("."):
+        if w in ABBREVIATIONS:
+            return False
+        if re.fullmatch(r"(?:[a-z]\.){2,}", w):  # u.s., a.m.
+            return False
+        return True
+    return False
+
+
+def join_words(words: list[dict]) -> str:
+    return re.sub(r"\s+", " ", "".join(w["word"] for w in words)).strip()
+
+
+def _duration(words: list[dict]) -> float:
+    return words[-1]["end"] - words[0]["start"]
+
+
+def _pick_split(words: list[dict], min_side: int, vad_segments: list[dict] | None = None) -> int:
+    """Trả về chỉ số i: tách thành words[:i+1] và words[i+1:] theo dấu câu, khoảng nghỉ VAD, liên từ và ranh giới cụm từ."""
+    from dub.vad import vad_silence_between
+
+    n = len(words)
+    lo, hi = min_side - 1, n - min_side - 1
+    if lo > hi:
+        lo, hi = 0, n - 2
+    all_cands = list(range(lo, hi + 1))
+    # Ưu tiên tránh cắt ngay sau từ treo lơ lửng (mạo từ, giới từ, trợ động từ)
+    safe = [i for i in all_cands if _bare(words[i]["word"]) not in NO_BREAK_AFTER]
+    candidates = safe or all_cands
+    mid = (words[0]["start"] + words[-1]["end"]) / 2
+
+    def dist(i: int) -> float:
+        return abs(words[i]["end"] - mid)
+
+    commas = [i for i in candidates if _clean(words[i]["word"]).endswith(CLAUSE_END)]
+    if commas:
+        return min(commas, key=dist)
+    if vad_segments:
+        vad_gaps = [
+            (vad_silence_between(words[i]["end"], words[i + 1]["start"], vad_segments), i)
+            for i in candidates
+        ]
+        real_sil = [g for g in vad_gaps if g[0] >= 0.22]
+        if real_sil:
+            return max(real_sil)[1]
+    gaps = [(words[i + 1]["start"] - words[i]["end"], i) for i in candidates]
+    big = [g for g in gaps if g[0] >= 0.3]
+    if big:
+        return max(big)[1]
+    conj = [i for i in candidates if _bare(words[i + 1]["word"]) in CONJUNCTIONS]
+    if conj:
+        return min(conj, key=dist)
+    small = [g for g in gaps if g[0] >= 0.15]
+    if small:
+        return max(small)[1]
+    return min(candidates, key=dist)
+
+
+def split_long(words: list[dict], max_duration: float, max_words: int,
+               vad_segments: list[dict] | None = None) -> list[list[dict]]:
+    if len(words) < 4 or (_duration(words) <= max_duration and len(words) <= max_words):
+        return [words]
+    i = _pick_split(words, min_side=3, vad_segments=vad_segments)
+    return (split_long(words[: i + 1], max_duration, max_words, vad_segments)
+            + split_long(words[i + 1:], max_duration, max_words, vad_segments))
+
+
+def merge_short_fragments(pieces: list[list[dict]], max_duration: float, max_words: int,
+                          min_words: int = 3, max_merge_gap: float = 1.5) -> list[list[dict]]:
+    """Gộp các mảnh cụt dở câu (<= min_words từ, chưa có dấu kết câu . ? !) vào câu kề nó
+    để TTS không đọc rời từng 1–2 chữ như 'Đây,' hoặc 'Vì vậy,' làm gãy ngữ điệu."""
+    if min_words <= 0 or len(pieces) <= 1:
+        return pieces
+    out: list[list[dict]] = []
+    i = 0
+    n = len(pieces)
+    while i < n:
+        p = pieces[i]
+        is_short_frag = (len(p) <= min_words or _duration(p) < 1.0) and not is_sentence_end(p[-1]["word"])
+        if is_short_frag:
+            # Ưu tiên gộp về phía sau (vd "Vì vậy," + "khi xây dựng...")
+            if i + 1 < n:
+                nxt = pieces[i + 1]
+                gap_fwd = nxt[0]["start"] - p[-1]["end"]
+                if (gap_fwd <= max_merge_gap and len(p) + len(nxt) <= max_words
+                        and nxt[-1]["end"] - p[0]["start"] <= max_duration * 1.15):
+                    pieces[i + 1] = p + nxt
+                    i += 1
+                    continue
+            # Nếu không gộp được về sau thì gộp vào mảnh dở phía trước
+            if out and not is_sentence_end(out[-1][-1]["word"]):
+                prev = out[-1]
+                gap_bwd = p[0]["start"] - prev[-1]["end"]
+                if (gap_bwd <= max_merge_gap and len(prev) + len(p) <= max_words
+                        and p[-1]["end"] - prev[0]["start"] <= max_duration * 1.15):
+                    out[-1] = prev + p
+                    i += 1
+                    continue
+        out.append(p)
+        i += 1
+    return out
+
+
+def build_sentences(words: list[dict], max_pause: float = 0.7, max_duration: float = 12.0,
+                    max_words: int = 40, min_words: int = 3, max_merge_gap: float = 1.5,
+                    vad_segments: list[dict] | None = None) -> list[dict]:
+    from dub.vad import classify_pause, vad_silence_between
+
+    words = [w for w in words if w.get("word", "").strip()]
+    groups: list[list[dict]] = []
+    cur: list[dict] = []
+    for i, w in enumerate(words):
+        cur.append(w)
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        if nxt is None:
+            groups.append(cur)
+            cur = []
+            continue
+        gap = nxt["start"] - w["end"]
+        sil = vad_silence_between(w["end"], nxt["start"], vad_segments) if vad_segments else gap
+        if is_sentence_end(w["word"]) or gap >= max_pause or sil >= max_pause:
+            groups.append(cur)
+            cur = []
+    pieces: list[list[dict]] = []
+    for g in groups:
+        pieces.extend(split_long(g, max_duration, max_words, vad_segments=vad_segments))
+    pieces = merge_short_fragments(pieces, max_duration, max_words, min_words=min_words, max_merge_gap=max_merge_gap)
+
+    out = []
+    for k, p in enumerate(pieces):
+        st = round(p[0]["start"], 3)
+        en = round(p[-1]["end"], 3)
+        text = join_words(p)
+        nxt_st = round(pieces[k + 1][0]["start"], 3) if k + 1 < len(pieces) else en
+        raw_gap = max(0.0, nxt_st - en)
+        eff_gap = vad_silence_between(en, nxt_st, vad_segments) if (vad_segments and raw_gap > 0) else raw_gap
+        ptype, _ = classify_pause(eff_gap, text)
+        out.append({
+            "id": k + 1, "start": st, "end": en, "text": text,
+            "pause_after": round(eff_gap, 3), "pause_type": ptype,
+        })
+    return out
+
+
+def run(work: Path, cfg: dict) -> None:
+    asr = read_json(work / "asr.json")
+    words = [w for seg in asr["segments"] for w in seg["words"]]
+    vad_path = work / "vad.json"
+    vad_segments = read_json(vad_path).get("speech_segments") if vad_path.exists() else None
+    sentences = build_sentences(
+        words,
+        max_pause=float(cfg.get("max_pause", 0.85)),
+        max_duration=float(cfg.get("max_duration", 13.5)),
+        max_words=int(cfg.get("max_words", 45)),
+        min_words=int(cfg.get("merge_short_words", 3)),
+        max_merge_gap=float(cfg.get("merge_max_gap", 1.5)),
+        vad_segments=vad_segments,
+    )
+    write_json(work / "sentences.json", sentences)
+    log.info("Gom được %d câu từ %d từ%s.", len(sentences), len(words),
+             " (có kết hợp Silero VAD)" if vad_segments else "")

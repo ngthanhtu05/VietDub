@@ -1,0 +1,149 @@
+# VietDub — lồng tiếng Việt cho video YouTube, chạy trên máy
+
+Dán một link YouTube tiếng Anh, sau vài phút có file mp4 tiếng Việt kèm phụ đề `.srt` tiếng Việt và song ngữ.
+Mọi khâu chạy trên máy, trừ khâu dịch gọi Gemini API miễn phí (hoặc Ollama nếu muốn dịch offline).
+
+## Cài đặt (làm một lần)
+
+Đã làm sẵn trên máy này: môi trường ảo `.venv` (Python 3.11), PyTorch 2.5.1 bản CUDA 12.1 và các thư viện.
+Cài lại trên máy khác:
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\python -m pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu121
+.venv\Scripts\python -m pip install -c constraints.txt -r requirements.txt
+.venv\Scripts\python -m pip install demucs==4.0.1 vieneu --no-deps
+```
+
+Ba việc bạn cần tự làm:
+
+1. **API key Gemini miễn phí** (khâu dịch): tạo ở <https://aistudio.google.com/apikey>, rồi lưu vào biến môi
+   trường (mở cửa sổ PowerShell mới sau lệnh này):
+   ```powershell
+   setx GEMINI_API_KEY "dán-key-vào-đây"
+   ```
+   Model mặc định là `gemini-3.5-flash-lite`; nếu Google đổi tên model (lỗi 404), lấy ID mới trong AI Studio và sửa
+   `translate.gemini.model` trong `config.yaml`.
+2. **Chọn giọng đọc VieNeu-TTS**: nghe danh sách giọng có sẵn bằng `.venv\Scripts\python -m dub voices`, rồi
+   đặt `tts.vieneu.voice` trong `config.yaml` (hoặc thêm `--voice "Tên"` khi chạy). Muốn dùng giọng của chính bạn:
+   thu 5–10 giây ở phòng yên tĩnh, chạy lệnh dưới, rồi đặt `tts.vieneu.use_ref_audio: true`:
+   ```powershell
+   .venv\Scripts\python -m dub prepare-voice "đường\dẫn\file-ghi-âm.m4a"
+   ```
+   Lệnh này tạo `voices/ref_vi.wav` (và nhờ Whisper chép lời vào `voices/ref_vi.txt` để bạn kiểm tra).
+   Dùng `--start 1.2 --end 9.5` để cắt đoạn đẹp.
+3. Kiểm tra:
+   ```powershell
+   .venv\Scripts\python -m dub check
+   ```
+
+ffmpeg: nếu máy chưa có trong PATH, chương trình tự dùng bản đi kèm gói `imageio-ffmpeg`.
+Muốn cài hẳn vào máy thì `winget install Gyan.FFmpeg`.
+
+## Dùng
+
+```powershell
+.venv\Scripts\python -m dub "https://www.youtube.com/watch?v=..."
+```
+
+Kết quả nằm ở `work/<video_id>/out/`:
+
+- `dubbed.mp4`: hai track âm thanh (tiếng Việt mặc định, tiếng gốc phụ) và hai phụ đề mềm (Việt, song ngữ);
+  chuyển qua lại trong VLC hoặc mpv.
+- `vi.srt`, `song_ngu.srt`, `en.srt`, và `nhac_nen.m4a` (nhạc nền đã tách giọng gốc ở chế độ `long_tieng`).
+
+Tùy chọn hay dùng:
+
+| Tùy chọn | Tác dụng |
+| --- | --- |
+| `--no-keep-music` / `--mode thuyet_minh` | Không tách nhạc nền (bỏ qua Demucs), hạ âm gốc còn 12%. Mặc định `long_tieng`: tách giọng gốc bằng Demucs, giữ nhạc nền stereo và tự hạ nhẹ nhạc khi giọng Việt đang nói |
+| `--topic tech` | Nạp thêm glossary theo chủ đề trong `glossaries/` (`tech`, `finance`, `science`; có thể ghép nhiều chủ đề như `tech,science`) |
+| `--voice "Trúc Ly"` | Chọn giọng VieNeu có sẵn cho lần chạy này (xem danh sách: `python -m dub voices`) |
+| `--provider ollama` | Dịch offline bằng Ollama thay cho Gemini (cài Ollama, `ollama pull qwen2.5:7b`) |
+| `--provider manual` | Dịch thủ công bằng ChatGPT/Claude web (không cần API key), dùng kèm `export-translate` và `import-translate` |
+| `--until profile` | Dừng sau bước hồ sơ video để bạn sửa `profile.json` trước khi dịch |
+| `--redo translate` | Buộc làm lại một khâu (các khâu sau tự chạy lại) |
+| `--redo-from tts` | Buộc làm lại từ một khâu trở đi |
+| `path\to\video.mp4` | Dùng file video trên máy thay cho link |
+
+## Các khâu và file trung gian
+
+Mỗi video có thư mục `work/<video_id>/`. Khâu nào đã có đầu ra và đầu vào không đổi thì được bỏ qua; khi một
+khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần chạy lại đúng lệnh cũ.
+
+| Khâu | Module | Đầu ra |
+| --- | --- | --- |
+| 1. Tải | `dub/download.py` | `video.mp4`, `audio.wav`, `meta.json`, `subs_en.vtt` (nếu có phụ đề người làm) |
+| 2. Nhận dạng | `dub/asr.py` | `asr.json` (mốc thời gian từng từ; tự dùng `subs_en.vtt` bỏ qua Whisper nếu có phụ đề người làm) |
+| 3. Gom câu | `dub/segment.py` | `sentences.json` |
+| 4a. Hồ sơ video | `dub/translate.py` | `profile.json`: tóm tắt, giọng điệu, xưng hô, thuật ngữ |
+| 4b. Dịch + biên tập | `dub/translate.py`, `dub/llm.py` | `translated.json`, `out/vi_nhap.srt` để đọc nhanh |
+| 5. Đọc tiếng Việt | `dub/tts.py`, `dub/textnorm.py` | `tts/0001.wav`… và `tts/index.json` |
+| Căn thời gian | `dub/align.py` | `timeline.json`, `align_log.txt`, `shortened.json`, `tts_fit/` |
+| 6. Tách nhạc nền | `dub/separate.py` | `stems/vocals.wav`, `stems/no_vocals.wav` (chỉ ở chế độ lồng tiếng) |
+| 7. Trộn, xuất | `dub/mix.py` | `out/dubbed.mp4`, `out/*.srt` |
+
+### Sửa tay rồi chạy lại
+
+- **Sửa bản dịch**: mở `translated.json`, sửa trường `vi` của câu nào đó, chạy lại lệnh cũ. Chỉ những câu đã sửa
+  được đọc lại; khâu căn thời gian và trộn chạy lại. Bản cũ được giữ ở `translated.prev.json` khi dịch lại.
+- **Sửa hồ sơ** (xưng hô, thuật ngữ): sửa `profile.json` rồi chạy lại; khâu dịch sẽ làm lại theo hồ sơ mới.
+- **Thuật ngữ dùng cho mọi video**: thêm vào `glossary.csv` (cột `en`, `vi`, `doc_la`). Cột `doc_la` là cách
+  TTS đọc, ví dụ `Nvidia,Nvidia,en vi đi a`. Có sẵn bộ glossary theo chủ đề trong `glossaries/` (dùng qua `--topic`)
+  và từ điển phát âm chung `pronunciation.csv` (tự áp cho TTS; `glossary.csv` luôn có độ ưu tiên cao nhất).
+- **Câu đọc sai, vấp**: xem `tts/index.json`: `heard` là lời Whisper nghe lại, `cer` là tỉ lệ sai, `qc_warning`
+  đánh dấu câu vẫn nghi lỗi sau khi đọc lại. Sửa chữ trong `translated.json` hoặc thêm cách đọc vào glossary.
+- **Câu bị đọc quá nhanh hoặc lệch giờ**: xem `align_log.txt`.
+
+### Dịch thủ công bằng ChatGPT / Claude web (không cần API key)
+
+1. Xuất 1 file `prompt.txt` chứa sẵn toàn bộ yêu cầu và câu cần dịch:
+   ```powershell
+   .venv\Scripts\python -m dub export-translate "https://www.youtube.com/watch?v=..." --clip
+   ```
+2. Dán (hoặc đính kèm) `work\<video_id>\manual\prompt.txt` vào ChatGPT, rồi copy JSON trả về dán vào `work\<video_id>\manual\reply.txt`.
+3. Nhập bản dịch và chạy thẳng ra `dubbed.mp4`:
+   ```powershell
+   .venv\Scripts\python -m dub import-translate "https://www.youtube.com/watch?v=..." --run
+   ```
+   *(Nếu ChatGPT lỡ sót câu nào, chương trình tự tạo `missing.txt` để bạn hỏi bổ sung rồi dán nối xuống cuối `reply.txt`.)*
+
+## Căn thời gian
+
+Mỗi câu tiếng Việt bắt đầu đúng lúc câu gốc bắt đầu. Nếu dài hơn khung: lấn vào khoảng lặng sau câu → đọc
+nhanh lên tới `align.max_speed` (1,25 lần, bằng `atempo` của ffmpeg, giữ nguyên cao độ) → nhờ
+LLM rút gọn câu theo số âm tiết tối đa → cuối cùng đẩy lùi câu sau, độ lệch tích lũy không quá `align.max_drift`
+(1 giây) và ghi vào `align_log.txt`.
+
+Số âm tiết tối đa = khung thời gian × tốc độ đọc của giọng TTS. Tốc độ này mặc định đo ngay trên video đang làm;
+muốn cố định thì chạy `python -m dub measure-rate` (đọc 20 câu mẫu) rồi điền `align.syllables_per_second`.
+
+## Ghi chú cho GPU 4 GB (RTX 3050 Laptop)
+
+Kế hoạch gốc giả định 8 GB VRAM; cấu hình mặc định đã chỉnh cho 4 GB:
+
+- Whisper `large-v3-turbo` int8 (~1,5 GB) thay cho `large-v3`.
+- VieNeu-TTS v3 Turbo dùng dưới 500 MB VRAM.
+- Demucs chia đoạn 7 giây; hết VRAM thì tự chạy trên CPU.
+- Các model chạy lần lượt và giải phóng VRAM trước khi sang khâu sau. Đóng bớt ứng dụng dùng GPU nếu vẫn thiếu.
+
+## Model giọng đọc
+
+Chỉ dùng VieNeu-TTS (`tts.engine: vieneu`, giấy phép Apache 2.0): v3 Turbo 48 kHz đọc song ngữ Việt–Anh, có 25 giọng
+Bắc–Trung–Nam (`python -m dub voices`), hoặc nhân bản giọng từ `voices/ref_vi.wav` khi bật `tts.vieneu.use_ref_audio`.
+Từ tiếng Anh bị đọc sai âm thì thêm IPA vào `phonemes_en.csv` (mọi video) hoặc `work/<id>/phonemes.json` (một video).
+F5-TTS và Edge-TTS đã được gỡ khỏi dự án.
+
+Chỉ dùng giọng của chính bạn làm mẫu và không đăng lại video đã lồng tiếng.
+
+## Kiểm thử
+
+```powershell
+.venv\Scripts\python -m pytest -q
+```
+
+## Chưa làm (giai đoạn 4 và v2)
+
+- Xử lý theo đoạn để xem phần đầu khi phần sau còn chạy.
+- Server FastAPI + extension Chrome phát tiếng Việt đồng bộ với player YouTube.
+- Nhiều giọng cho nhiều người nói (WhisperX), khớp khẩu hình.

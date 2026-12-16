@@ -1,0 +1,196 @@
+"""Phát hiện giọng nói thực tế (Silero VAD) và quản lý khoảng nghỉ thông minh (Smart Pause).
+
+Dùng trực tiếp model Silero VAD ONNX tích hợp sẵn trong `faster_whisper.vad` (nhẹ, chạy ~0.6s/2 phút
+trên CPU, không chiếm VRAM GPU) để lấy timestamp lời nói thực tế thay vì chỉ tin vào mốc phụ đề.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from dub.utils import decode_audio, log
+
+VAD_SR = 16000
+CLAUSE_PUNCT = (",", ";", ":", "—", "–")
+SENTENCE_PUNCT = (".", "?", "!")
+CLOSERS = "\"')]”’»"
+
+
+def detect_speech(audio_path: Path, cfg: dict | None = None) -> list[dict]:
+    """Chạy Silero VAD trên file audio, trả về danh sách vùng có tiếng nói [{"start", "end"}] (giây)."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    c = cfg or {}
+    audio = decode_audio(audio_path, VAD_SR, mono=True)
+    if audio.size == 0:
+        return []
+    opts = VadOptions(
+        threshold=float(c.get("threshold", 0.5)),
+        min_speech_duration_ms=int(c.get("min_speech_duration_ms", 120)),
+        min_silence_duration_ms=int(c.get("min_silence_duration_ms", 180)),
+        speech_pad_ms=int(c.get("speech_pad_ms", 40)),
+        max_speech_duration_s=float("inf"),
+    )
+    raw = get_speech_timestamps(audio, opts, sampling_rate=VAD_SR)
+    spans = [
+        {"start": round(s["start"] / VAD_SR, 3), "end": round(s["end"] / VAD_SR, 3)}
+        for s in raw
+        if s["end"] > s["start"]
+    ]
+    return spans
+
+
+def snap_segments_to_vad(segments: list[dict], speech_spans: list[dict], max_shift: float = 0.25) -> list[dict]:
+    """Tinh chỉnh nhẹ mốc start/end của các đoạn ASR bám sát mép thoại thực tế từ Silero VAD.
+
+    Chỉ dịch khi mép VAD gần nằm trong `max_shift` giây và không làm đảo ngược hoặc chồng lấn từ.
+    """
+    if not segments or not speech_spans or max_shift <= 0:
+        return segments
+    starts = [s["start"] for s in speech_spans]
+    ends = [s["end"] for s in speech_spans]
+
+    def _nearest(val: float, cands: list[float]) -> float | None:
+        best, best_d = None, max_shift + 1e-9
+        for c in cands:
+            d = abs(c - val)
+            if d <= best_d:
+                best, best_d = c, d
+        return best
+
+    out = []
+    n_segs = len(segments)
+    for idx_s, seg in enumerate(segments):
+        seg = dict(seg)
+        prev_end = out[-1]["end"] if out else 0.0
+        next_start = segments[idx_s + 1]["start"] if idx_s + 1 < n_segs else float("inf")
+        words = [dict(w) for w in (seg.get("words") or [])]
+        if words:
+            ns = _nearest(words[0]["start"], starts)
+            if ns is not None and prev_end <= ns < words[0]["end"] - 0.02:
+                words[0]["start"] = round(ns, 3)
+                seg["start"] = words[0]["start"]
+            ne = _nearest(words[-1]["end"], ends)
+            if ne is not None and words[-1]["start"] + 0.02 < ne <= next_start:
+                words[-1]["end"] = round(ne, 3)
+                seg["end"] = words[-1]["end"]
+            seg["words"] = words
+        else:
+            ns = _nearest(seg["start"], starts)
+            ne = _nearest(seg["end"], ends)
+            s_new = round(ns, 3) if (ns is not None and ns >= prev_end) else seg["start"]
+            e_new = round(ne, 3) if (ne is not None and ne <= next_start) else seg["end"]
+            if e_new > s_new + 0.05:
+                seg["start"], seg["end"] = s_new, e_new
+        out.append(seg)
+    return out
+
+
+def vad_silence_between(t1: float, t2: float, speech_spans: list[dict] | None) -> float:
+    """Tính tổng thời lượng im lặng thực tế (giây) theo Silero VAD tại ranh giới [t1, t2].
+
+    Nếu có một khoảng lặng VAD đầy đủ (giữa hai vùng thoại liên tiếp) có tâm nằm sát ranh giới
+    [t1 - 0.15, t2 + 0.15] (trường hợp timestamp từ hơi lấn nhẹ vào khoảng lặng), trả về độ dài
+    khoảng lặng VAD thực tế đó.
+    """
+    if not speech_spans:
+        return round(max(0.0, t2 - t1), 3)
+    lo, hi = min(t1, t2) - 0.15, max(t1, t2) + 0.15
+    for a, b in zip(speech_spans, speech_spans[1:]):
+        g_start, g_end = a["end"], b["start"]
+        if g_end <= g_start:
+            continue
+        mid = (g_start + g_end) / 2.0
+        if lo <= mid <= hi:
+            return round(g_end - g_start, 3)
+    if t2 <= t1:
+        return 0.0
+    speech = 0.0
+    for sp in speech_spans:
+        if sp["end"] <= t1:
+            continue
+        if sp["start"] >= t2:
+            break
+        speech += max(0.0, min(t2, sp["end"]) - max(t1, sp["start"]))
+    return round(max(0.0, (t2 - t1) - speech), 3)
+
+
+def classify_pause(gap: float, prev_text: str = "", cfg_pause: dict | None = None) -> tuple[str, float]:
+    """Phân loại khoảng nghỉ và trả về (loại, thời lượng mục tiêu tính bằng giây).
+
+    Ngưỡng tham khảo:
+      - clause (ngắt nhẹ cụm từ):     80 – 150 ms
+      - comma (sau dấu phẩy):        150 – 300 ms
+      - sentence (sau dấu chấm):     300 – 600 ms
+      - topic_shift (chuyển ý/nhấn): 500 – 1000 ms (hoặc theo video gốc)
+    """
+    c = cfg_pause or {}
+    g = max(0.0, float(gap))
+    clean = (prev_text or "").strip().rstrip(CLOSERS)
+    clause_min, clause_max = float(c.get("clause_min", 0.08)), float(c.get("clause_max", 0.15))
+    comma_min, comma_max = float(c.get("comma_min", 0.15)), float(c.get("comma_max", 0.30))
+    sent_min, sent_max = float(c.get("sentence_min", 0.30)), float(c.get("sentence_max", 0.60))
+    topic_min = float(c.get("topic_min", 0.50))
+
+    if clean.endswith(SENTENCE_PUNCT):
+        if g >= max(topic_min, 0.55):
+            return "topic_shift", round(g, 3)
+        return "sentence", round(min(max(g, sent_min), sent_max), 3)
+    if clean.endswith(CLAUSE_PUNCT):
+        if g >= 0.85:
+            return "topic_shift", round(g, 3)
+        return "comma", round(min(max(g, comma_min), comma_max), 3)
+    if g >= 0.85:
+        return "topic_shift", round(g, 3)
+    return "clause", round(min(max(g, clause_min), clause_max), 3)
+
+
+def smart_min_gap(prev_text: str, orig_gap: float, cfg_align: dict | None = None) -> float:
+    """Khoảng nghỉ tối thiểu thông minh sau một câu dựa trên dấu câu và khoảng lặng gốc.
+
+    Khi `smart_pause` chưa bật (hoặc không có trong cfg) sẽ trả về `min_gap` cố định như cũ.
+    """
+    c = cfg_align or {}
+    base = float(c.get("min_gap", 0.08))
+    if not c.get("smart_pause", False):
+        return base
+    pause_cfg = c.get("pause", {}) if isinstance(c.get("pause"), dict) else {}
+    ptype, target = classify_pause(orig_gap, prev_text, pause_cfg)
+    g = max(0.0, float(orig_gap))
+    if ptype == "clause":
+        want = float(pause_cfg.get("clause_min", 0.10))
+    elif ptype == "comma":
+        want = float(pause_cfg.get("comma_min", 0.15))
+    elif ptype == "sentence":
+        want = float(pause_cfg.get("sentence_min", 0.28))
+    else:  # topic_shift / nhấn mạnh
+        want = min(float(pause_cfg.get("topic_min", 0.50)), max(base, g * 0.65))
+    # Không đòi khoảng nghỉ lớn hơn nhiều so với khoảng nghỉ gốc thực tế (tránh đẩy trễ ở video nói nhanh)
+    if g > 0:
+        want = min(want, max(base, g * 0.85))
+    else:
+        want = min(want, base)
+    return round(max(0.08, want), 3)
+
+
+def run_vad(work: Path, cfg_vad: dict | None = None) -> dict:
+    """Chạy Silero VAD trên audio.wav (hoặc stems/vocals.wav nếu có) và lưu work/vad.json."""
+    from dub.utils import write_json
+
+    c = cfg_vad or {}
+    if not c.get("enabled", True):
+        return {"enabled": False, "speech_segments": []}
+    vocals = work / "stems" / "vocals.wav"
+    audio = vocals if vocals.exists() else (work / "audio.wav")
+    if not audio.exists():
+        return {"enabled": False, "speech_segments": []}
+    try:
+        spans = detect_speech(audio, c)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Silero VAD không chạy được (%s); tiếp tục không dùng VAD.", exc)
+        return {"enabled": False, "speech_segments": [], "error": str(exc)}
+    speech_sec = round(sum(s["end"] - s["start"] for s in spans), 2)
+    data = {"enabled": True, "source": audio.name, "speech_seconds": speech_sec, "speech_segments": spans}
+    write_json(work / "vad.json", data)
+    log.info("Silero VAD: phát hiện %d vùng thoại (tổng %.1fs giọng nói) từ %s.", len(spans), speech_sec, audio.name)
+    return data
