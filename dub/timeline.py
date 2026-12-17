@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from dub.utils import ffmpeg_exe, log, media_duration, read_json, write_json
-from dub.vad import source_gap
+from dub.vad import source_gap, speech_slot
 
 
 # ---------------------------------------------------------------- nhận diện mốc quan trọng (anchors)
@@ -383,8 +383,9 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
                     continue
                 nxt_bound = (starts[k + 1] - inner_gaps[k]) if k + 1 < m else block_end
                 avail_k = nxt_bound - starts[k]
-                if d < slots[k] * slow_ratio:
-                    target_dur = min(avail_k, slots[k] * 0.92)
+                spoken = speech_slot(sentences[idxs[k]])
+                if d < spoken * slow_ratio:
+                    target_dur = min(avail_k, spoken * 0.92)
                     if target_dur > d * 1.03:
                         speeds[k] = max(min_atempo, d / target_dur)
                         eff_durs[k] = d / speeds[k]

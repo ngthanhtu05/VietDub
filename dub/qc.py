@@ -12,6 +12,7 @@ gắn cờ `manual_review: true` và tổng hợp vào `work/<id>/qc_report.json
 
 from __future__ import annotations
 
+from dub import fidelity
 from dub.vad import classify_pause
 
 
@@ -64,6 +65,8 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
 
         overlap_ms = 0
         excess_silence_ms = 0
+        raw_excess_ms = 0
+        tail_ms = int(s.get("source_tail_ms", 0))
         actual_gap = None
         if i + 1 < len(ordered):
             nxt = ordered[i + 1]
@@ -80,7 +83,14 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
                 # Chỉ tính phần im lặng DƯ THỪA phát sinh do TTS đọc xong sớm hơn câu gốc
                 allowed_gap = max(orig_gap, target_pause)
                 if orig_slot >= 1.5 and actual_gap > allowed_gap:
-                    excess_silence_ms = round((actual_gap - allowed_gap) * 1000)
+                    raw_excess_ms = round((actual_gap - allowed_gap) * 1000)
+                    # Chỉ trừ phần im lặng có thật TRÙNG với đuôi câu. Nhịp giữa câu
+                    # và độ trễ do câu sau bị dời không được miễn kiểm tra.
+                    tail_start = max(end, orig_end - tail_ms / 1000)
+                    tail_end = min(orig_end, float(nxt["start"]))
+                    overlap_tail = max(0.0, tail_end - tail_start)
+                    adjusted_gap = max(target_pause, orig_gap + overlap_tail)
+                    excess_silence_ms = max(0, round((actual_gap - adjusted_gap) * 1000))
 
         is_anchor = bool(t.get("is_anchor", True)) if has_dynamic else True
         is_end_anchor = bool(t.get("block_end_anchor", True)) if has_dynamic else True
@@ -135,6 +145,9 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
             "end_offset_ms": end_offset_ms,
             "overlap_ms": overlap_ms,
             "excess_silence_ms": excess_silence_ms,
+            "raw_excess_silence_ms": raw_excess_ms,
+            "source_tail_ms": tail_ms,
+            "source_break_ms": s.get("source_break_ms", 0),
             "is_anchor": is_anchor,
             "borrowed_sec": round(borrowed_sec, 3),
             "cer": seg_cer,
@@ -172,6 +185,7 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
             "max_speed": max_spd,
         },
         "segments": segments,
+        "fidelity_issues": fidelity.review(sentences),
     }
 
 
@@ -186,6 +200,10 @@ def format_qc_summary(report: dict, by_id: dict | None = None, limit: int = 12) 
         f"chồng lấn: {report['overlap_count']} | ngoài tốc độ chuẩn: {report['speed_out_of_range']} | "
         f"{start_lbl} | im lặng dư max: {report['max_excess_silence_ms']}ms."
     ]
+    checks = report.get("fidelity_issues") or []
+    if checks:
+        lines.append(f"Đối chiếu nội dung · {len(checks)} cảnh báo, tính riêng với QC âm thanh")
+        lines.extend(f"  - câu {i['id']} · {i['reason']}" for i in checks[:limit])
     failed = [s for s in report.get("segments", []) if s.get("manual_review")]
     if failed:
         lines.append(f"Các câu gắn cờ kiểm tra thủ công ({len(failed)} câu):")

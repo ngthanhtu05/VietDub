@@ -12,7 +12,6 @@ và chuyển giao có kiểm soát sang giọng TTS tiếng Việt (an toàn tha
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
 import subprocess
@@ -21,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from dub.sync import digest
 from dub.utils import ffmpeg_exe, log, read_json, read_wav, run_ffmpeg, soft_limit, time_stretch, write_json, write_wav
 
 
@@ -166,6 +166,49 @@ def classify_style(rel_energy_db: float, rel_pitch_st: float, f0_std_st: float,
     return "neutral"
 
 
+# Hiệu chỉnh nhẹ trên tín hiệu đo được (temperature, bán cung, dB).
+DELIVERY_BIAS = {
+    "neutral": (0, 0, 0), "explain": (-.015, 0, 0), "continuation": (0, .12, 0),
+    "emphatic": (.065, .35, .85), "question": (.04, .3, .1), "rhetorical": (.02, .16, -.15),
+    "transition": (.025, .25, .3), "excited": (.075, .4, .65), "calm": (-.045, -.3, -.45),
+    "humorous": (.05, .25, .15), "sarcastic": (.015, -.28, -.1),
+}
+
+
+def delivery_for(row: dict) -> str:
+    label = row.get("delivery")
+    if isinstance(label, str) and label in DELIVERY_BIAS:
+        return label
+    text = (row.get("vi") or row.get("text") or row.get("en") or "").strip().rstrip("\"')]”’»")
+    if text.endswith("?"):
+        return "question"
+    if text.endswith((",", ";", ":", "—", "–")):
+        return "continuation"
+    if re.match(r"(?:tiếp theo|chuyển sang|sang phần|cuối cùng|bây giờ hãy)\b", text, re.I):
+        return "transition"
+    if re.match(r"(?:điểm quan trọng|điều cốt lõi|hãy nhớ|lưu ý)\b", text, re.I):
+        return "emphatic"
+    if re.match(r"(?:nghĩa là|tức là|nói cách khác|ví dụ)\b", text, re.I):
+        return "explain"
+    return "neutral"
+
+
+def _smooth_continuations(sentences: list[dict], segments: dict, min_pitch: float) -> None:
+    """Lấy một phần nhỏ mức âm và cao độ của câu kề, không truyền hiệu ứng qua nhiều câu."""
+    original = {k: dict(v) for k, v in segments.items()}
+    for left, right in zip(sentences, sentences[1:]):
+        a, b = str(left["id"]), str(right["id"])
+        if (original[a]["delivery"] != "continuation" or original[b]["delivery"] == "transition"
+                or right.get("anchor") or left.get("speaker") != right.get("speaker")
+                or right["start"] - left["end"] > .45):
+            continue
+        for current, neighbor in ((a, b), (b, a)):
+            for key in ("target_pitch_st", "target_energy_db"):
+                value = segments[current][key] + .18 * (original[neighbor][key] - original[current][key])
+                segments[current][key] = 0.0 if key == "target_pitch_st" and abs(value) < min_pitch else round(value, 2)
+        segments[a]["linked_to_next"] = True
+
+
 def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict | None = None,
                           base_temperature: float = 0.68) -> dict:
     """Phân tích ngữ điệu toàn video từ vocals.wav (hoặc audio.wav) và lưu work/prosody.json."""
@@ -180,18 +223,16 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
 
     cache_path = work / "prosody.json"
     st = audio_path.stat()
-    sent_digest = hashlib.sha256(
-        "|".join(
-            f"{s['id']}:{s['start']}:{s['end']}:{str(s.get('vi') or s.get('en') or s.get('text') or '').strip()[-2:]}"
-            for s in sentences
-        ).encode("utf-8")
-    ).hexdigest()[:16]
+    contextual = c.get("contextual", True)
+    sent_digest = digest([[s.get(k) for k in ("id", "start", "end", "en", "vi", "text", "delivery",
+                                               "speaker", "anchor")] for s in sentences])
     sig = {
         "audio": audio_path.name,
         "size": st.st_size,
         "mtime": st.st_mtime_ns,
         "n_sents": len(sentences),
         "sent_digest": sent_digest,
+        "contextual": contextual,
         "cfg": {k: c.get(k) for k in (
             "energy_strength", "max_energy_db", "pitch_strength", "max_pitch_semitones",
             "min_pitch_semitones", "adaptive_temperature", "temp_delta_excited", "temp_delta_calm",
@@ -249,13 +290,16 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
         txt = str(s.get("vi") or s.get("en") or s.get("text") or "")
         style = classify_style(rel_e, rel_p, feat["f0_std_st"], feat["end_slope_st"], txt)
         style_counts[style] += 1
-
-        target_e = round(float(np.clip(e_str * rel_e, -max_e, max_e)), 2)
-        raw_tp = float(np.clip(p_str * rel_p, -max_p, max_p))
+        delivery = delivery_for(s) if contextual else "neutral"
+        temp_bias, pitch_bias, energy_bias = DELIVERY_BIAS[delivery]
+        target_e = round(float(np.clip(e_str * rel_e + energy_bias, -max_e, max_e)), 2)
+        raw_tp = float(np.clip(p_str * rel_p + pitch_bias, -max_p, max_p))
         target_p = round(raw_tp, 2) if abs(raw_tp) >= min_p else 0.0
 
         if adapt_temp:
             delta = dt_exc if style == "excited" else (dt_exc * 0.7 if style == "question" else (dt_calm if style == "calm" else 0.0))
+            if temp_bias:
+                delta = .55 * delta + temp_bias
             tts_temp = round(float(np.clip(base_temperature + delta, 0.55, 0.88)), 2)
         else:
             tts_temp = round(float(base_temperature), 2)
@@ -266,11 +310,14 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
             "rel_pitch_st": rel_p,
             "tempo_ratio": tempo_ratio,
             "style": style,
+            "delivery": delivery,
             "target_energy_db": target_e,
             "target_pitch_st": target_p,
             "tts_temperature": tts_temp,
         }
 
+    if contextual:
+        _smooth_continuations(sentences, segments, min_p)
     data = {
         "enabled": True,
         "sig": sig,

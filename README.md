@@ -110,6 +110,18 @@ Dự án cũ giữ cách chia câu hiện tại. Nếu muốn áp dụng bộ l�
 
 Lệnh đầu chia lại câu từ `asr.json` và sao lưu `sentences.json` hiện tại. Để chạy lại cả nhận dạng, dùng `--redo asr segment --until segment`. Đặt `asr.review_retries` bằng `0` để tắt nhận dạng lại từng đoạn hoặc `segment.review_asr` bằng `false` để dùng toàn bộ lời gốc từ ASR.
 
+### Đối chiếu bản dịch và chỉnh ngữ điệu
+
+Trong **Lời thoại & QC**, chọn **Đối chiếu dịch** để xem những câu cần kiểm tra số liệu, đơn vị, điều kiện, phủ định, mức độ chắc chắn, tên phần mềm, phiên bản hoặc câu lệnh. Khi lời đọc đã được rút gọn, bộ kiểm tra đối chiếu chính bản đọc với câu gốc. Cảnh báo xuất hiện dưới lời Việt và trong `qc_report.json` ở mục `fidelity_issues`. Chúng được tính riêng với điểm QC âm thanh.
+
+Các quy tắc này có thể bỏ sót lỗi hoặc cảnh báo nhầm khi dịch thoát ý. VietDub giữ nguyên lời bạn nhập. Khi LLM tự biên tập hoặc điều chỉnh độ dài, hệ thống giữ phương án trước nếu phương án mới phát sinh cảnh báo đối chiếu.
+
+Để chỉnh cách đọc, chọn ngữ điệu ngay dưới chỉ số QC của từng câu rồi bấm **Lưu sửa đổi** hoặc **Lưu và xuất MP4**. Chế độ **Tự động** dựa trên lời thoại, dấu câu, cao độ và năng lượng giọng gốc. Với câu nối ý, VietDub làm mượt cao độ và âm lượng hai bên khi cùng người nói và không có mốc chuyển ý rõ ràng. Các nhãn cảm xúc chỉ điều chỉnh nhẹ thông số tổng hợp giọng.
+
+Prompt dịch thủ công và tự động đều nhận trường `delivery` tùy chọn trong từng câu. Ví dụ `{"id": 1, "vi": "Chỉ thế thôi sao?", "delivery": "rhetorical"}`. JSON cũ vẫn dùng được. Bật `prosody.enabled` để áp dụng ngữ điệu. Đặt `prosody.contextual` bằng `false` nếu muốn dùng cách phân tích cũ.
+
+Với VieNeu v3 Turbo và từ điển IPA, hệ thống phân biệt “Ai” trong câu hỏi với “AI” và “Go” trong ngữ cảnh lập trình với tiếng “go” trong “gay go”. Các cách đọc AWS, VS Code, .NET và K8s chỉ áp dụng khi tổng hợp giọng. Phụ đề giữ nguyên tên gốc.
+
 ### Dịch thủ công bằng ChatGPT / Claude web (không cần API key)
 
 1. Xuất 1 file `prompt.txt` chứa sẵn toàn bộ yêu cầu và câu cần dịch:
@@ -154,6 +166,10 @@ LLM rút gọn câu theo số âm tiết tối đa → cuối cùng đẩy lùi 
 Prompt dịch, bước nhập bản dịch và bước căn thời gian cùng tính giới hạn âm tiết theo khung câu, dấu câu gốc, khoảng nghỉ, `align.max_spill` và `align.shorten_target_speed`. Trước khi đọc, VietDub ước lượng tốc độ từ các dự án cùng giọng và chế độ đọc có đủ mẫu, lưu trong `tts/rate.json`. Khi căn thời gian, hệ thống đo lại trên âm thanh vừa tạo. Để cố định tốc độ, chạy `python -m dub measure-rate` rồi điền `align.syllables_per_second`.
 
 Khi dịch tự động, bước trước TTS có thể yêu cầu LLM rút gọn câu quá dài hoặc diễn đạt đầy đủ hơn cho câu quá ngắn. Đặt `align.pre_expand` bằng `false` nếu chỉ cần rút gọn. Khi dịch thủ công, xem các câu lệch độ dài trong `manual/fix_length.txt` sau khi nhập.
+
+Khi có `vad.json`, những nhịp ngắt thực tế trong câu góp phần xác định độ dài lời dịch mục tiêu. QC lưu riêng phần lặng dư đo ban đầu (`raw_excess_silence_ms`) và phần còn dư sau đối chiếu (`excess_silence_ms`). Hệ thống chỉ trừ phần trùng với khoảng lặng ở cuối câu gốc. Khoảng nghỉ giữa câu không được dùng để bỏ qua lỗi ở cuối câu.
+
+Với dự án đã có bản dịch, chạy `.venv\Scripts\python -m dub "<video_id>" --redo tts align mix` để áp dụng thay đổi vào MP4. Các câu có thông số đọc và nội dung không đổi vẫn có thể dùng WAV đã lưu.
 
 ## Ghi chú cho GPU 4 GB (RTX 3050 Laptop)
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from pathlib import Path
 
-from dub.utils import decode_audio, log
+from dub.utils import decode_audio, log, read_json
 
 VAD_SR = 16000
 CLAUSE_PUNCT = (",", ";", ":", "—", "–")
@@ -120,6 +120,42 @@ def vad_silence_between(t1: float, t2: float, speech_spans: list[dict] | None) -
             break
         speech += max(0.0, min(t2, sp["end"]) - max(t1, sp["start"]))
     return round(max(0.0, (t2 - t1) - speech), 3)
+
+
+def with_pauses(work: Path, rows: list[dict]) -> list[dict]:
+    """Đo khoảng nghỉ trong mốc thoại gốc. Không dùng đoạn thiếu tín hiệu làm bằng chứng nghỉ."""
+    path = work / "vad.json"
+    spans = (read_json(path).get("speech_segments") or []) if path.is_file() else []
+    if not spans:
+        return rows
+    result = []
+    for row in rows:
+        start, end = row["start"], row["end"]
+        parts = []
+        first = bisect_left(spans, start, key=lambda s: s["end"])
+        for i in range(first, len(spans)):
+            if spans[i]["start"] >= end:
+                break
+            a, b = max(start, spans[i]["start"]), min(end, spans[i]["end"])
+            if b > a:
+                parts.append((a, b))
+        slot = end - start
+        if slot < 1.5 or sum(b-a for a, b in parts) < slot * .55:
+            result.append(row)
+            continue
+        tail = end - parts[-1][1]
+        internal = sum(c-b for (a, b), (c, d) in zip(parts, parts[1:])
+                       if c-b >= .30 and min(b-a, d-c) >= .16)
+        result.append({**row, "source_tail_ms": round(min(1.2, tail)*1000) if tail >= .18 else 0,
+                       "source_break_ms": round(internal*1000)})
+    return result
+
+
+def speech_slot(row: dict) -> float:
+    """Thời lượng lời nói mục tiêu. Giới hạn cứng và mốc phát vẫn theo khung gốc."""
+    slot = max(0.0, row["end"] - row["start"])
+    reserve = (row.get("source_tail_ms", 0) + row.get("source_break_ms", 0)) / 1000
+    return max(.65 * slot, slot - reserve)
 
 
 def classify_pause(gap: float, prev_text: str = "", cfg_pause: dict | None = None) -> tuple[str, float]:

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from dub import sync
+from dub import fidelity, sync
 
 from dub.utils import (WorkLockError, delete_project, ffmpeg_exe, log, project_disk_usage, read_json,
                        read_wav, resolve_project_dir, rms_db, work_lock, write_json)
@@ -364,7 +364,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     from fastapi.responses import FileResponse, HTMLResponse
 
     from dub.cli import apply_project_config, load_project_config, save_project_config, translation_timing
-    from dub.prosody import infer_speaker_gender
+    from dub.prosody import DELIVERY_BIAS, delivery_for, infer_speaker_gender
     from dub.publish import apply_publish_llm, export_publish_prompt, run_publish_pack
     from dub.translate import (STYLE_PRESETS, apply_partial_reply, available_topics, export_manual_prompt,
                                export_qc_fix_prompt, import_manual_reply, load_terms, normalize_style_config,
@@ -488,7 +488,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             sid = r["id"]
             t = {} if sid in dirty else tl_by.get(sid, {})
             q = qc_by.get(sid, {})
-            p = pr_by.get(str(sid), {})
+            p = {} if sid in dirty else pr_by.get(str(sid), {})
+            spoken = effective_text(r, shortened)
             tl_file = t.get("file")
             raw_rel = f"tts/{sid:04d}.wav"
             play_file = (
@@ -509,7 +510,12 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "pitch_st": t.get("pitch_st", 0.0),
                 "passed": q.get("passed"),
                 "edited": sid in dirty,
-                "spoken_vi": effective_text(r, shortened),
+                "spoken_vi": spoken,
+                "delivery": r.get("delivery", ""),
+                "inferred_delivery": delivery_for({**r, "delivery": None}),
+                "source_tail_ms": q.get("source_tail_ms", 0),
+                "source_break_ms": q.get("source_break_ms", 0),
+                "fidelity_issues": fidelity.check(r.get("en") or "", spoken),
                 "manual_review": q.get("manual_review", False),
                 "issues": q.get("issues", []),
                 "has_wav": play_file is not None,
@@ -641,15 +647,28 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 if not tr_p.exists():
                     raise FileNotFoundError("Chưa có translated.json")
                 updates = body.get("updates") or {}
+                deliveries = body.get("deliveries") or {}
                 rows = read_json(tr_p)
+                if (set(updates) | set(deliveries)) - {str(r["id"]) for r in rows}:
+                    raise ValueError("ID câu đã thay đổi. Hãy tải lại dự án.")
                 changed = 0
                 for r in rows:
                     sid = str(r["id"])
+                    before = dict(r)
                     if sid in updates:
                         new_vi = str(updates[sid]).strip()
                         if new_vi and new_vi != r.get("vi"):
                             r["vi"] = new_vi
-                            changed += 1
+                    if sid in deliveries:
+                        label = deliveries[sid]
+                        if label == "":
+                            r.pop("delivery", None)
+                        elif isinstance(label, str) and label in DELIVERY_BIAS:
+                            r["delivery"] = label
+                        else:
+                            raise ValueError(f"Nhãn ngữ điệu của câu {sid} không hợp lệ.")
+                    if before != r:
+                        changed += 1
                 if changed:
                     save_rows(work, rows)
                 return {"ok": True, "changed": changed}

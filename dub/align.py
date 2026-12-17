@@ -23,6 +23,9 @@ from pathlib import Path
 
 import numpy as np
 
+from dub.fidelity import introduces_error
+from dub.vad import speech_slot, with_pauses
+
 from dub.utils import fmt_time, log, read_json, read_wav, time_stretch, write_json, write_wav
 
 
@@ -72,6 +75,7 @@ def classify(sentences: list[dict], durations: dict[int, float], total: float, c
     out = []
     for s, (slot, window) in zip(sentences, windows(sentences, total, min_gap, cfg_align=cfg)):
         d = durations.get(s["id"], 0.0)
+        slot = speech_slot(s)
         ratio = duration_ratio(d, slot)
         if d > 0 and slot >= min_expand_slot and expand_ratio > 0 and ratio < expand_ratio - 1e-6:
             action = "expand"
@@ -138,7 +142,7 @@ def place(sentences: list[dict], durations: dict[int, float], total: float, cfg:
         avail = (nxt - gap_after) - start
         if max_spill is not None:
             avail = min(avail, (s["end"] + float(max_spill)) - start)
-        slot = max(0.0, s["end"] - s["start"])
+        slot = speech_slot(s)
         speed = 1.0
         if d > avail:
             speed = min(max_speed, d / avail) if avail > 0 else max_speed
@@ -336,7 +340,7 @@ def pre_shorten(work: Path, rows: list[dict], synth, cfg_align: dict, cfg_transl
     if not cfg_align.get("pre_shorten", True) or not uses_llm(cfg_translate):
         return shortened
     meta_path = work / "meta.json"
-    ordered = sorted(rows, key=lambda r: r["start"])
+    ordered = sorted(with_pauses(work, rows), key=lambda r: r["start"])
     if meta_path.exists():
         total = float(read_json(meta_path).get("duration") or 0.0)
     else:
@@ -391,6 +395,9 @@ def pre_shorten(work: Path, rows: list[dict], synth, cfg_align: dict, cfg_transl
             for item in items:
                 sid = item["id"]
                 text = updated[sid]
+                if introduces_error(item["en"], item["vi"], text):
+                    log.warning("Giữ bản dịch câu %s do bản sửa có thể làm sai nội dung.", sid)
+                    continue
                 n = _count_syl(synth.normalize(text))
                 before = round(est_durations[sid] * rate)
                 if n > item["max_syllables"] or abs(n - item["target_syllables"]) >= abs(before - item["target_syllables"]):
@@ -410,7 +417,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
     from dub.tts import Synth, effective_text, text_hash
     from dub.translate import load_tts_readings
 
-    rows = sorted(read_json(work / "translated.json"), key=lambda r: r["start"])
+    rows = sorted(with_pauses(work, read_json(work / "translated.json")), key=lambda r: r["start"])
     # Bù metadata nhịp nghỉ / người nói từ sentences.json nếu translated.json cũ chưa mang theo
     sents_path = work / "sentences.json"
     if sents_path.exists():
@@ -535,6 +542,9 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
                     res_s = shorten(client, s_items, profile, root / "prompts")
                     for sid, text in res_s.items():
                         attempts[sid] = attempts.get(sid, 0) + 1
+                        if introduces_error(by_id[sid]["en"], vi_map[sid], text):
+                            log.warning("Bỏ bản rút gọn có nguy cơ sai nội dung ở câu %d.", sid)
+                            continue
                         shortened[str(sid)] = {
                             "src": text_hash(by_id[sid]["vi"]), "vi": text, "mode": "shorten",
                             "max_syllables": next(i["max_syllables"] for i in s_items if i["id"] == sid),
@@ -556,6 +566,9 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
                     res_e = expand(client, e_items, profile, root / "prompts")
                     for sid, text in res_e.items():
                         attempts[sid] = attempts.get(sid, 0) + 1
+                        if introduces_error(by_id[sid]["en"], vi_map[sid], text):
+                            log.warning("Bỏ bản viết dài có nguy cơ sai nội dung ở câu %d.", sid)
+                            continue
                         shortened[str(sid)] = {
                             "src": text_hash(by_id[sid]["vi"]), "vi": text, "mode": "expand",
                             "max_syllables": next(i["max_syllables"] for i in e_items if i["id"] == sid),
@@ -680,6 +693,8 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
             entry["borrowed_sec"] = p.get("borrowed_sec", 0.0)
         if p_seg:
             entry["prosody_style"] = p_seg.get("style", "neutral")
+            entry["delivery"] = p_seg.get("delivery", "neutral")
+            entry["linked_to_next"] = p_seg.get("linked_to_next", False)
             entry["pitch_st"] = p_seg.get("target_pitch_st", 0.0)
             entry["target_energy_db"] = p_seg.get("target_energy_db", 0.0)
         timeline.append(entry)
@@ -706,6 +721,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
                 safe_end = min(orig_end, float(nxt_p["start"]) - req_gap)
             else:
                 safe_end = min(orig_end, total)
+            safe_end = min(safe_end, orig_end - by_id[sid].get("source_tail_ms", 0) / 1000)
             pause_spec = {
                 "safe_end": round(safe_end, 4),
                 "start": round(float(p["start"]), 4),
@@ -771,7 +787,8 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
     from dub.qc import evaluate_timeline, format_qc_summary
 
     qc_cfg = cfg_align.get("qc", {}) if isinstance(cfg_align.get("qc"), dict) else {}
-    qc_report = evaluate_timeline(timeline, rows, tts_index=index, cfg_qc=qc_cfg,
+    spoken_rows = [{**r, "vi": effective_text(r, shortened)} for r in rows]
+    qc_report = evaluate_timeline(timeline, spoken_rows, tts_index=index, cfg_qc=qc_cfg,
                                   cfg_tts_qc=cfg_tts.get("qc"), cfg_pause=pause_cfg)
     qc_by_id = {seg["id"]: seg for seg in qc_report["segments"]}
     from dub.sync import digest

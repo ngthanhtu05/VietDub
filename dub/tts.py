@@ -15,6 +15,7 @@ import shutil
 import statistics
 import time
 import unicodedata
+from functools import lru_cache
 from pathlib import Path
 
 from dub.textnorm import (count_syllables, count_syllables_bilingual, expand_numbers, normalize,
@@ -100,6 +101,37 @@ def expand_phoneme_keys(raw: dict[str, str]) -> dict[str, str]:
     return {**derived, **explicit}
 
 
+@lru_cache(maxsize=1)
+def _technical_ipa() -> dict[str, str]:
+    # Các tên dễ bị chuẩn hóa thành chuỗi tên chữ cái tiếng Việt.
+    return expand_phoneme_keys({
+        "AWS": "ˈeɪ dˈʌbəljuː ˈɛs", "VS Code": "vˈiː ˈɛs kˈoʊd",
+        "dot NET": "dˈɑːt nˈɛt", "K8s": "kˈeɪ ˈeɪt ˈɛs",
+        "G O": "ɡˈoʊ", "Vue JS": "vjˈuː dʒˈeɪ ˈɛs",
+    })
+
+
+def voice_ipa(expanded: dict[str, str]) -> dict[str, str]:
+    """Tách AI/Go khỏi các tiếng Việt đồng tự vì VieNeu so khớp IPA sau khi hạ chữ thường."""
+    mapping = {**_technical_ipa(), **expanded}
+    if "ai" in mapping:
+        mapping["a i"] = mapping.pop("ai")
+    if "go" in mapping:
+        mapping.update(expand_phoneme_keys({"G O": mapping.pop("go")}))
+    return mapping
+
+
+def voice_text(text: str, dictionary: dict[str, str]) -> str:
+    """Chỉ thay đầu vào G2P. Giữ nguyên phụ đề, lời tham chiếu của Whisper và cách viết để sửa."""
+    if not dictionary:
+        return text
+    if "a i" in dictionary:
+        text = re.sub(r"\bAI\b", "A I", text)
+    if text == "Go" or re.search(r"\b(?:ngôn ngữ|lập trình|viết bằng|dùng|mã nguồn|compiler|backend|python|rust|java|golang)\b", text, re.I):
+        text = re.sub(r"\bGo\b", "G O", text)
+    return re.sub(r"\b[Gg]o(?= (?:build|run|test|mod|get|fmt|install)\b)", "G O", text)
+
+
 def relevant_ipa(text: str, dictionary: dict[str, str]) -> dict[str, str]:
     """So khớp từ/cụm dài trước trên văn bản đã chuẩn hóa như VieNeu."""
     if not dictionary:
@@ -126,15 +158,15 @@ def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list
     if (not v.get("use_ipa_dict", True) or v.get("use_pronunciation_dict") or
             v.get("mode", "v3turbo") != "v3turbo" or not (work / "translated.json").exists()):
         return []
-    old = expand_phoneme_keys(load_ipa_phonemes(root, work))
-    new = expand_phoneme_keys(load_ipa_phonemes(root, work, overrides=overrides))
+    old = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work)))
+    new = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work, overrides=overrides)))
     if old == new:
         return []
     shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
     changed = []
     for row in read_json(work / "translated.json"):
         text = normalize_bilingual(effective_text(row, shortened))
-        if relevant_ipa(text, old) != relevant_ipa(text, new):
+        if relevant_ipa(voice_text(text, old), old) != relevant_ipa(voice_text(text, new), new):
             changed.append(row["id"])
     return changed
 
@@ -170,7 +202,8 @@ class VieNeuEngine:
         self.use_ipa_dict = bool(v.get("use_ipa_dict", True)) and self.bilingual
         raw_ipa = load_ipa_phonemes(root, work) if self.use_ipa_dict else {}
         self.raw_phonemes = raw_ipa
-        self.phoneme_dict = expand_phoneme_keys(raw_ipa) if raw_ipa else {}
+        self.legacy_dict = expand_phoneme_keys(raw_ipa)
+        self.phoneme_dict = voice_ipa(self.legacy_dict) if self.use_ipa_dict else {}
         self.tts = None
 
     def load(self) -> None:
@@ -254,6 +287,7 @@ class VieNeuEngine:
         assert self.tts is not None
         self._seed_torch(seed)
         kw = self._infer_kwargs(temperature=temperature)
+        texts = [voice_text(text, self.phoneme_dict) for text in texts]
         if hasattr(self.tts, "infer_batch") and len(texts) > 1:
             wavs = self.tts.infer_batch(texts, batch_size=len(texts), **kw)
             return [self._to_sr(w) for w in wavs]
@@ -298,9 +332,9 @@ class VieNeuEngine:
 
     def signature(self, text: str | None = None, dictionary: dict | None = None) -> str:
         voice_tag = f"ref:{_file_hash(self.ref_audio)}" if self.use_ref_audio else f"voice:{self.voice}"
-        ipa = self.phoneme_dict if dictionary is None else dictionary
+        ipa = self.legacy_dict if dictionary is None else dictionary
         if text is not None:
-            ipa = relevant_ipa(text, ipa)
+            ipa = relevant_ipa(voice_text(text, self.phoneme_dict), self.phoneme_dict)
         ipa_hash = hashlib.sha256(
             "|".join(f"{k}={v}" for k, v in sorted(ipa.items())).encode("utf-8")
         ).hexdigest()[:10] if ipa else "-"
@@ -511,8 +545,10 @@ class Synth:
             if entry and (path.is_file() or not job["text"]):
                 if "qc_key" not in entry:
                     old_key = self._key(job["text"], job.get("speed", 1.0), job.get("temperature"), legacy_sig)
-                    if entry.get("key") == old_key and (legacy_ipa is None or
-                            relevant_ipa(job["text"], legacy_ipa) == relevant_ipa(job["text"], self.engine.phoneme_dict)):
+                    old_dict = self.engine.legacy_dict if legacy_ipa is None else legacy_ipa
+                    spoken = voice_text(job["text"], self.engine.phoneme_dict)
+                    if (entry.get("key") == old_key and spoken == job["text"] and
+                            relevant_ipa(spoken, old_dict) == relevant_ipa(spoken, self.engine.phoneme_dict)):
                         entry["key"] = key
                         migrated = True
                         if qc_complete(entry, self.cfg.get("qc", {})):
@@ -893,9 +929,10 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
     if not trans_path.exists():
         raise FileNotFoundError(f"Chưa thấy {trans_path}. Hãy dịch hoặc import-translate trước.")
     rows = read_json(trans_path)
+    shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
     raw_ipa = load_ipa_phonemes(root, work)
     raw_ipa_lower = {k.lower() for k in raw_ipa}
-    expanded_ipa = expand_phoneme_keys(raw_ipa)
+    expanded_ipa = voice_ipa(expand_phoneme_keys(raw_ipa))
     vid_readings = {r.get("term", "").lower() for r in load_video_readings(work) if r.get("term")}
     known_lower = raw_ipa_lower | set(expanded_ipa.keys()) | vid_readings
 
@@ -925,7 +962,7 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
 
     for r in rows:
         sid = r["id"]
-        vi = str(r.get("vi") or "")
+        vi = effective_text(r, shortened)
         masked = vi
         for ph in multi_phrases:
             pat = re.compile(r"(?<!\w)" + re.escape(ph) + r"(?!\w)", re.IGNORECASE)
@@ -934,6 +971,12 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
             masked = pat.sub(" ", masked)
         for m in re.finditer(r"\b(?:[A-Za-z][A-Za-z0-9._'-]*[A-Za-z0-9]|[A-Za-z]{2,})\b", masked):
             tok = m.group(0).strip(".'-")
+            if tok.lower() == "ai" and tok != "AI":
+                continue
+            if tok.lower() == "go":
+                if tok == "Go" and "G O" in voice_text(vi, expanded_ipa):
+                    _record("go", tok, sid)
+                continue
             if _is_english_term(tok, known_lower):
                 _record(tok.lower(), tok, sid)
 
@@ -958,7 +1001,7 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
         g2p_keys: set[str] = set()
         if has_g2p and phonemize_text_with_emotions is not None and norm is not None:
             for form in forms:
-                b = normalize_bilingual(form)
+                b = voice_text(normalize_bilingual(form), expanded_ipa)
                 framed = phonemize_text_with_emotions(f"đây là {b} trong", phoneme_dict=expanded_ipa).strip().rstrip(".")
                 toks = framed.split()
                 p_ctx = " ".join(toks[pre_n: len(toks) - suf_n]).strip() if len(toks) > pre_n + suf_n else ""

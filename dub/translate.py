@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Callable
 
 from dub.llm import LLMError, parse_json
-from dub import sync
+from dub import fidelity, sync
+from dub.prosody import DELIVERY_BIAS
+from dub.vad import speech_slot, with_pauses
 from dub.utils import log, read_json, write_json
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -534,7 +536,19 @@ def profile_text(profile: dict) -> str:
     return "\n".join(out) or "(không có)"
 
 
-def items_to_map(data) -> dict[int, str]:
+DELIVERIES = tuple(DELIVERY_BIAS)
+DELIVERY_GUIDE = """
+Giữ đúng số liệu, đơn vị, phủ định, điều kiện, mức chắc chắn, tên model, phiên bản và lệnh.
+Đọc liền các câu trước và sau, đặt dấu ngắt theo cụm ý. Không thêm từ để kéo dài lời.
+Trong mỗi mục có "id" và "vi", có thể thêm "delivery" nếu ngữ cảnh rõ. Chọn một giá trị
+explain (giải thích), emphatic (nhấn ý), question (hỏi), rhetorical (hỏi tu từ),
+transition (chuyển chủ đề), continuation (ý còn nối sang câu sau), excited (hào hứng),
+calm (trầm), humorous (hài hước), sarcastic (mỉa mai) hoặc neutral. Nếu không chắc thì bỏ qua.
+Không viết nhãn hay chỉ dẫn diễn xuất vào "vi".
+"""
+
+
+def items_to_map(data, delivery: dict | None = None) -> dict[int, str]:
     """Đọc [{"id": .., "vi": ..}] (hoặc bọc trong một object) thành {id: vi}."""
     if isinstance(data, dict):
         lists = [v for v in data.values() if isinstance(v, list)]
@@ -552,10 +566,14 @@ def items_to_map(data) -> dict[int, str]:
         text = " ".join(str(text).split())
         if text:
             out[sid] = text
+            tone = item.get("delivery")
+            if delivery is not None and tone in DELIVERIES:
+                delivery[str(sid)] = tone
     return out
 
 
-def ask_items(client, make_prompt: Callable[[list[dict]], str], items: list[dict], rounds: int = 3) -> dict[int, str]:
+def ask_items(client, make_prompt: Callable[[list[dict]], str], items: list[dict], rounds: int = 3,
+              delivery: dict | None = None) -> dict[int, str]:
     """Gửi một khối câu, nhận lại đúng các id. Câu bị thiếu thì hỏi lại riêng phần thiếu."""
     ids = [it["id"] for it in items]
     got: dict[int, str] = {}
@@ -563,19 +581,24 @@ def ask_items(client, make_prompt: Callable[[list[dict]], str], items: list[dict
     for _ in range(rounds):
         text = client.generate(make_prompt(pending))  # lỗi mạng, hết hạn mức... thì dừng hẳn
         try:
-            answer = items_to_map(parse_json(text))
+            tags = {}
+            answer = items_to_map(parse_json(text), tags)
         except LLMError as exc:
             log.warning("Câu trả lời lỗi (%s), hỏi lại...", exc)
             continue
-        got.update({k: v for k, v in answer.items() if k in ids})
+        for k, v in answer.items():
+            if k in ids and k not in got:
+                got[k] = v
+                if delivery is not None and str(k) in tags:
+                    delivery[str(k)] = tags[str(k)]
         pending = [it for it in items if it["id"] not in got]
         if not pending:
             return got
         log.warning("Thiếu %d/%d câu trong câu trả lời, hỏi lại phần thiếu...", len(pending), len(items))
     if len(pending) > 1:  # chia nhỏ phần còn thiếu
         half = len(pending) // 2
-        got.update(ask_items(client, make_prompt, pending[:half], rounds))
-        got.update(ask_items(client, make_prompt, pending[half:], rounds))
+        got.update(ask_items(client, make_prompt, pending[:half], rounds, delivery))
+        got.update(ask_items(client, make_prompt, pending[half:], rounds, delivery))
         return got
     raise LLMError(f"Mô hình không trả về bản dịch cho câu id {pending[0]['id']}")
 
@@ -639,7 +662,7 @@ def run_profile(work: Path, cfg: dict, root: Path, client=None, topic: str | Non
 
 def _run_pass(client, template: str, sentences: list[dict], line: Callable[[dict], dict], fixed: dict,
               block_size: int, n_ctx: int, results: dict[str, str], context_from: Callable[[dict], str],
-              save: Callable[[], None], label: str, n_lookahead: int = 2) -> None:
+              save: Callable[[], None], label: str, n_lookahead: int = 2, delivery: dict | None = None) -> None:
     blocks = [sentences[i: i + block_size] for i in range(0, len(sentences), block_size)]
     for bi, block in enumerate(blocks):
         if all(str(s["id"]) in results for s in block):
@@ -657,7 +680,7 @@ def _run_pass(client, template: str, sentences: list[dict], line: Callable[[dict
 
         pending = [s for s in block if str(s["id"]) not in results]
         log.info("%s khối %d/%d (%d câu)...", label, bi + 1, len(blocks), len(pending))
-        got = ask_items(client, make_prompt, pending)
+        got = ask_items(client, make_prompt, pending, delivery=delivery)
         results.update({str(k): v for k, v in got.items()})
         save()
 
@@ -689,7 +712,7 @@ def _syllable_ranges(sentences: list[dict], total: float | None = None,
     for s in sentences:
         sid = s["id"]
         mx = budgets[sid]
-        slot = max(0.0, float(s["end"]) - float(s["start"]))
+        slot = speech_slot(s)
         mn, _ = syllable_goal(slot, mx, s.get("text") or s.get("en") or "", rate, ac)
         out[sid] = (mn, mx)
     return out
@@ -705,7 +728,7 @@ def _syllable_targets(sentences: list[dict], ranges: dict[int, tuple[int, int]],
     for s in sentences:
         sid = s["id"]
         mn, mx = ranges[sid]
-        slot = max(0.0, float(s["end"]) - float(s["start"]))
+        slot = speech_slot(s)
         _, ideal = syllable_goal(slot, mx, s.get("text") or s.get("en") or "", rate, ac)
         out[sid] = max(mn, min(mx, ideal))
     return out
@@ -719,8 +742,8 @@ def translate_all(client, sentences: list[dict], profile: dict, user_glossary: l
     n_ctx = int(cfg.get("context_sentences", 5))
     n_look = int(cfg.get("lookahead_sentences", 2))
     fixed = {"profile": profile_text(profile), "glossary": glossary_text(user_glossary, profile)}
-    t_tpl = load_prompt("translate", prompts_dir)
-    e_tpl = load_prompt("edit", prompts_dir)
+    t_tpl = DELIVERY_GUIDE + load_prompt("translate", prompts_dir)
+    e_tpl = DELIVERY_GUIDE + load_prompt("edit", prompts_dir)
     ranges = _syllable_ranges(sentences, total=total, align_cfg=align_cfg)
     targets = _syllable_targets(sentences, ranges, align_cfg=align_cfg)
     budgets = {sid: mx for sid, (_, mx) in ranges.items()}
@@ -733,26 +756,36 @@ def translate_all(client, sentences: list[dict], profile: dict, user_glossary: l
         write_json(cache_path, cache)
 
     draft, edited = cache["draft"], cache["edited"]
+    draft_tags = cache.setdefault("draft_delivery", {})
+    edited_tags = cache.setdefault("edited_delivery", {})
     for sid, row in (kept or {}).items():
         draft[str(sid)] = row.get("vi_draft", row["vi"]) if cfg.get("edit_pass", True) else row["vi"]
         edited[str(sid)] = row["vi"]
+        if row.get("delivery") in DELIVERIES:
+            edited_tags[str(sid)] = draft_tags[str(sid)] = row["delivery"]
     _run_pass(client, t_tpl, sentences,
               lambda s: {"id": s["id"], "sec": round(s["end"] - s["start"], 1),
                          "min_syllables": ranges[s["id"]][0], "target_syllables": targets[s["id"]],
                          "max_syllables": budgets[s["id"]], "en": s["text"]},
-              fixed, block, n_ctx, draft, lambda s: draft.get(str(s["id"]), ""), save, "Dịch", n_look)
+              fixed, block, n_ctx, draft, lambda s: draft.get(str(s["id"]), ""), save, "Dịch", n_look, draft_tags)
     if cfg.get("edit_pass", True):
         _run_pass(client, e_tpl, sentences,
                   lambda s: {"id": s["id"], "min_syllables": ranges[s["id"]][0],
                              "target_syllables": targets[s["id"]], "max_syllables": budgets[s["id"]],
                              "en": s["text"], "vi": draft[str(s["id"])]},
-                  fixed, block, n_ctx, edited, lambda s: edited.get(str(s["id"]), ""), save, "Biên tập", n_look)
-    final = edited if cfg.get("edit_pass", True) else draft
-    return [
-        {"id": s["id"], "start": s["start"], "end": s["end"], "en": s["text"],
-         "vi": final[str(s["id"])], "vi_draft": draft[str(s["id"])], **_carry_meta(s)}
-        for s in sentences
-    ]
+                  fixed, block, n_ctx, edited, lambda s: edited.get(str(s["id"]), ""), save, "Biên tập", n_look, edited_tags)
+    rows = []
+    for s in sentences:
+        sid = str(s["id"])
+        vi, tone = draft[sid], draft_tags.get(sid)
+        if cfg.get("edit_pass", True):
+            if s["id"] in (kept or {}) or not fidelity.introduces_error(s["text"], vi, edited[sid]):
+                vi, tone = edited[sid], edited_tags.get(sid, tone)
+            else:
+                log.warning("Giữ bản dịch đầu của câu %s do bản biên tập có thể làm sai nội dung.", sid)
+        rows.append({"id": s["id"], "start": s["start"], "end": s["end"], "en": s["text"],
+                     "vi": vi, "vi_draft": draft[sid], **_carry_meta(s), **({"delivery": tone} if tone else {})})
+    return rows
 
 
 def run_translate(work: Path, cfg: dict, root: Path, client=None, align_cfg: dict | None = None,
@@ -775,7 +808,7 @@ def run_translate(work: Path, cfg: dict, root: Path, client=None, align_cfg: dic
     glossary = load_glossaries(root, topic)
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
     log.info("Dịch %d câu bằng %s...", len(sentences), client.name)
-    rows = translate_all(client, sentences, profile, glossary, cfg, work / "translate_cache.json", root / "prompts",
+    rows = translate_all(client, with_pauses(work, sentences), profile, glossary, cfg, work / "translate_cache.json", root / "prompts",
                          total=meta.get("duration"), align_cfg=align_cfg, kept=kept)
     save_rows(work, rows)
     log.info("Dịch xong. Xem nhanh bản dịch ở %s; sửa tay %s rồi chạy lại nếu cần.",
@@ -877,7 +910,7 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None) 
     tr_path = work / "translated.json"
     if not tr_path.exists():
         raise FileNotFoundError(f"Chưa thấy {tr_path}. Hãy dịch hoặc import-translate trước.")
-    rows = read_json(tr_path)
+    rows = with_pauses(work, read_json(tr_path))
     sync.validate_translation(work, rows)
     status = sync.render_state(work, mismatch=False)
     dirty = set(status["dirty_ids"])
@@ -933,6 +966,7 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None) 
                 action = "adjust"
 
             mx = max_syllables(win, rate, target_spd)
+            slot = speech_slot(row)
             mn, tgt = syllable_goal(slot, mx, row["en"], rate, ac)
             item: dict = {
                 "id": sid,
@@ -1019,7 +1053,8 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
     tr_path = work / "translated.json"
     if not tr_path.exists():
         raise FileNotFoundError(f"Chưa thấy {tr_path}. Hãy dịch hoặc import-translate trước.")
-    got, readings_map, phonemes_map = parse_manual_full(raw_text)
+    delivery = {}
+    got, readings_map, phonemes_map = parse_manual_full(raw_text, delivery)
     if not got and not phonemes_map and not readings_map:
         raise ValueError("Không đọc được câu dịch hay bảng IPA JSON hợp lệ nào từ nội dung đã dán.")
 
@@ -1036,8 +1071,11 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
             if sid in got:
                 matched_ids.append(sid)
                 new_vi = got[sid].strip()
-                if new_vi and new_vi != r.get("vi"):
+                tone = delivery.get(str(sid), r.get("delivery"))
+                if new_vi and (new_vi != r.get("vi") or tone != r.get("delivery")):
                     r["vi"] = new_vi
+                    if tone:
+                        r["delivery"] = tone
                     updated_ids.append(sid)
         if updated_ids:
             save_rows(work, rows)
@@ -1157,7 +1195,7 @@ def _extract_phonemes(obj) -> dict[str, str]:
     return out
 
 
-def parse_manual_full(raw: str) -> tuple[dict[int, str], dict[str, str], dict[str, str]]:
+def parse_manual_full(raw: str, delivery: dict | None = None) -> tuple[dict[int, str], dict[str, str], dict[str, str]]:
     """Tách tất cả khối JSON hợp lệ từ reply.txt thành ({id: vi}, {term: doc_la}, {term: ipa}).
 
     Hỗ trợ mảng cũ [{"id", "vi"}], object {"readings": ..., "sentences": ...}, object {"phonemes": ..., "sentences": ...},
@@ -1169,7 +1207,7 @@ def parse_manual_full(raw: str) -> tuple[dict[int, str], dict[str, str], dict[st
     for obj in _json_blocks(raw):
         readings.update(_extract_readings(obj))
         phonemes.update(_extract_phonemes(obj))
-        merged.update(items_to_map(obj))
+        merged.update(items_to_map(obj, delivery))
     return merged, readings, phonemes
 
 
@@ -1426,7 +1464,11 @@ def validate_translation(rows: list[dict], terms: list[dict] | None = None, phon
             base_map = load_ipa_phonemes(root, work=None, filter_redundant=False)
             _, ipa_redundant = filter_redundant_phonemes(phonemes, base_map)
 
+    fidelity_issues = fidelity.review(rows)
     summary: list[str] = []
+    if fidelity_issues:
+        samples = ", ".join(f"#{i['id']} {i['reason']}" for i in fidelity_issues[:5])
+        summary.append(f"{len(fidelity_issues)} chi tiết cần đối chiếu với bản gốc · {samples}")
     if duplicate_ids:
         summary.append(f"Trùng ID trong cùng khối JSON: {duplicate_ids[:10]}")
     if unknown_ids:
@@ -1448,7 +1490,7 @@ def validate_translation(rows: list[dict], terms: list[dict] | None = None, phon
 
     warning_count = (
         len(duplicate_ids) + len(unknown_ids) + len(empty_ids) + len(term_issues)
-        + len(format_issues) + len(style_issues) + len(ipa_invalid)
+        + len(format_issues) + len(style_issues) + len(ipa_invalid) + len(fidelity_issues)
     )
     return {
         "ok": warning_count == 0,
@@ -1457,6 +1499,7 @@ def validate_translation(rows: list[dict], terms: list[dict] | None = None, phon
         "unknown_ids": unknown_ids,
         "empty_ids": empty_ids,
         "term_issues": term_issues,
+        "fidelity_issues": fidelity_issues,
         "format_issues": format_issues,
         "style_issues": style_issues,
         "syl_mismatch": syl_mismatch,
@@ -1481,7 +1524,8 @@ def save_rows(work: Path, rows: list[dict]) -> None:
     sh_path = work / "shortened.json"
     if sh_path.exists():
         shortened = read_json(sh_path)
-        unchanged = {str(r["id"]) for r in rows if r == old_by_id.get(r["id"])}
+        unchanged = {str(r["id"]) for r in rows if r["id"] in old_by_id and
+                     all(r.get(k) == old_by_id[r["id"]].get(k) for k in ("start", "end", "en", "vi"))}
         kept = {sid: item for sid, item in shortened.items() if sid in unchanged}
         if kept != shortened:
             write_json(sh_path, kept)
@@ -1489,14 +1533,16 @@ def save_rows(work: Path, rows: list[dict]) -> None:
     write_srt_preview(work, rows)
 
 
-def _translated_rows(sentences: list[dict], kept: dict, got: dict) -> list[dict]:
+def _translated_rows(sentences: list[dict], kept: dict, got: dict, delivery: dict | None = None) -> list[dict]:
     result = []
     for s in sentences:
         sid = s["id"]
         old = kept.get(sid, {})
         vi = old["vi"] if old else got[sid]
+        tone = old.get("delivery") if old else (delivery or {}).get(str(sid))
         result.append({"id": sid, "start": s["start"], "end": s["end"], "en": s["text"],
-                       "vi": vi, "vi_draft": old.get("vi_draft", vi), **_carry_meta(s)})
+                       "vi": vi, "vi_draft": old.get("vi_draft", vi), **_carry_meta(s),
+                       **({"delivery": tone} if tone in DELIVERIES else {})})
     return result
 
 
@@ -1550,6 +1596,7 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
             return work / "manual/missing.txt", work / "manual/reply.txt"
         _remember_source(work, sentences, [])
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
+    sentences = with_pauses(work, sentences)
     ranges = _syllable_ranges(sentences, total=meta.get("duration"), align_cfg=align_cfg)
     targets = _syllable_targets(sentences, ranges, align_cfg=align_cfg)
 
@@ -1587,7 +1634,7 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
         channel=meta.get("channel") or "(không rõ)",
         style_profile=style_profile_text(style),
         glossary=gloss_txt,
-        output_format=fmt_block,
+        output_format=fmt_block + "\n" + DELIVERY_GUIDE,
         sentences=_jsonl(rows),
     )
 
@@ -1619,7 +1666,8 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     state = read_json(manifest) if manifest.exists() else {}
     if state and (state["source"] != sync.digest(sentences) or state.get("stale_reply") == sync.digest(raw)):
         raise ValueError("Lời gốc đã thay đổi. Hãy tạo lại prompt và dán phản hồi mới.")
-    got, readings_map, phonemes_map = parse_manual_full(raw)
+    delivery = {}
+    got, readings_map, phonemes_map = parse_manual_full(raw, delivery)
     dst = work / "translated.json"
     old = read_json(dst) if dst.exists() else []
     kept = {}
@@ -1643,7 +1691,11 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
         return {"ok": False, "missing": missing, "missing_file": miss_path,
                 "found": len(sentences) - len(missing), "total": len(sentences)}
 
-    rows = _translated_rows(sentences, kept, got)
+    if old and sync.matches_source(sentences, old):
+        for row in old:
+            if row.get("delivery") and row["vi"] == got.get(row["id"]):
+                delivery.setdefault(str(row["id"]), row["delivery"])
+    rows = _translated_rows(sentences, kept, got, delivery)
     save_rows(work, rows)
     readings_path = work / "readings.json"
     if readings_map:
@@ -1661,7 +1713,7 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
             # Có thể dán nối các sửa đổi độ dài vào cùng một file đầy đủ.
             (work / "manual/partial_reply.txt").write_text(raw, encoding="utf-8")
             write_json(work / "manual/reply.txt", {"terms": load_terms(work), "phonemes": phonemes_map,
-                       "sentences": [{"id": r["id"], "vi": r["vi"]} for r in rows]})
+                       "sentences": [{k: r[k] for k in ("id", "vi", "delivery") if k in r} for r in rows]})
         export_manual_prompt(work, root, align_cfg, topic, engine=engine, style=style)
     (work / "manual/missing.txt").unlink(missing_ok=True)
 
@@ -1670,9 +1722,9 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     rate = float(ac.get("syllables_per_second") or 4.7)
     total_dur = float(meta.get("duration") or 0.0) or (max((r["end"] for r in rows), default=0.0) + 1.0)
     if engine == "vieneu":
-        from dub.tts import expand_phoneme_keys
+        from dub.tts import expand_phoneme_keys, voice_ipa
 
-        ipa = expand_phoneme_keys(load_ipa_phonemes(root, work))
+        ipa = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work)))
         est_durs = {r["id"]: count_syllables_bilingual(normalize_bilingual(r["vi"]), ipa) / rate for r in rows}
     else:
         readings = load_tts_readings(root, topic, work=work)
@@ -1685,7 +1737,7 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
          "vi": got[d["id"]]}
         for d in decisions if d["action"] == "shorten"
     ]
-    length_fix = _export_length_fix(work, sentences, got, syl_map, total_dur, ac)
+    length_fix = _export_length_fix(work, with_pauses(work, sentences), got, syl_map, total_dur, ac)
     eff_terms = terms or load_terms(work)
     validation = validate_translation(
         rows, terms=eff_terms, phonemes=phonemes_map, root=root, style=style, raw_text=raw, syllables=syl_map,

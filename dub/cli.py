@@ -218,6 +218,8 @@ def _require_manual_translation(work: Path) -> None:
 def _tts_fingerprint(cfg: dict) -> dict:
     pr = cfg.get("prosody") or {}
     keys = ("enabled", "adaptive_temperature", "temp_delta_excited", "temp_delta_calm")
+    if "contextual" in pr:
+        keys += ("contextual",)
     return {"tts": cfg["tts"], "prosody_temp": {k: pr.get(k) for k in keys}}
 
 
@@ -280,9 +282,8 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
         asr_inputs.append(stems[0])
     if cfg["asr"].get("use_human_subtitles", True) and (work / "subs_en.vtt").exists():
         asr_inputs.append(work / "subs_en.vtt")
-    seg_inputs = [work / "asr.json"]
-    if (work / "vad.json").exists():
-        seg_inputs.append(work / "vad.json")
+    vad_inputs = [work / "vad.json"] if (work / "vad.json").is_file() else []
+    seg_inputs = [work / "asr.json", *vad_inputs]
     translate_stage = (
         Stage("translate", [work / "sentences.json", *g_files, *tr_inputs], [work / "translated.json"],
               {**tr_fp, "topic": topic},
@@ -310,10 +311,10 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
               [work / "profile.json"], {**llm_fp, "topic": topic},
               lambda: translate.run_profile(work, tr, ROOT, topic=topic), sticky=True, enabled=llm),
         translate_stage,
-        Stage("tts", [work / "translated.json", *tts_dict_files, *tts_ref_files], [work / "tts" / "index.json"],
+        Stage("tts", [work / "translated.json", *tts_dict_files, *tts_ref_files, *vad_inputs], [work / "tts" / "index.json"],
               _tts_fingerprint(cfg),
               lambda: tts.run(work, t, ROOT, translation_timing(work, cfg), tr, topic=topic, cfg_prosody=pr)),
-        Stage("align", [work / "translated.json", work / "tts" / "index.json", prompts / "shorten.md", prompts / "expand.md"],
+        Stage("align", [work / "translated.json", work / "tts" / "index.json", prompts / "shorten.md", prompts / "expand.md", *vad_inputs],
               [work / "timeline.json", work / "qc_report.json"], {"align": cfg["align"], "tts": t, "prosody": pr},
               lambda: align.run(work, cfg["align"], t, tr, ROOT, topic=topic, cfg_prosody=pr)),
         Stage("mix", [work / "timeline.json", work / "video.mp4", work / "audio.wav", work / "translated.json"]
@@ -395,7 +396,7 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
                 vtt = work / "subs_en.vtt"
                 if vtt.exists() and vtt not in stage.inputs:
                     stage.inputs.append(vtt)
-        if stage.name == "segment":
+        if stage.name in ("segment", "tts", "align"):
             vad_p = work / "vad.json"
             if vad_p.exists() and vad_p not in stage.inputs:
                 stage.inputs.append(vad_p)
@@ -798,7 +799,13 @@ def cmd_qc_report(args) -> int:
         idx = read_json(idx_path) if idx_path.exists() else {}
         qc_cfg = cfg["align"].get("qc", {}) if isinstance(cfg["align"].get("qc"), dict) else {}
         pause_cfg = cfg["align"].get("pause") if isinstance(cfg["align"].get("pause"), dict) else None
-        report = evaluate_timeline(tl, rows, tts_index=idx, cfg_qc=qc_cfg,
+        from dub.tts import effective_text
+        from dub.vad import with_pauses
+
+        short_path = work / "shortened.json"
+        shortened = read_json(short_path) if short_path.is_file() else {}
+        spoken = [{**r, "vi": effective_text(r, shortened)} for r in rows]
+        report = evaluate_timeline(tl, with_pauses(work, spoken), tts_index=idx, cfg_qc=qc_cfg,
                                    cfg_tts_qc=cfg["tts"].get("qc"), cfg_pause=pause_cfg)
         write_json(qc_path, report)
     print(f"Báo cáo QC tự động ({work.name}):")

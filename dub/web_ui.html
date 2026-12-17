@@ -245,6 +245,10 @@
   tr.flagged {background:#fffbf4}
   tr.edited {background:#f5f3ff}
   .issue-tag {color:var(--warn-text);font-size:11px;margin-top:3px}
+  .delivery-select {display:block;width:100%;min-width:0;margin-top:7px;height:29px;
+    padding:3px 6px;border:1px solid var(--border);border-radius:7px;color:var(--text-secondary);
+    background:var(--surface);font-size:12px}
+  .delivery-select.is-dirty {border-color:var(--accent);color:var(--deep)}
   .ratio-bar {height:4px;border-radius:3px;background:var(--border);position:relative;margin:8px 0}
   .ratio-fill {height:100%;border-radius:3px}
   .ratio-sweet {position:absolute;inset:-2px 45% -2px 40%;border-inline:1px solid #71768b}
@@ -589,6 +593,7 @@
               <div class="segmented" role="tablist" aria-label="Bộ lọc câu">
                 <button class="seg-btn active" id="flt-all" onclick="setFilter('all')">Tất cả <span class="seg-count" id="cnt-all">0</span></button>
                 <button class="seg-btn" id="flt-flagged" onclick="setFilter('flagged')">Cần xem lại <span class="seg-count" id="cnt-flagged">0</span></button>
+                <button class="seg-btn" id="flt-meaning" onclick="setFilter('meaning')">Đối chiếu dịch <span class="seg-count" id="cnt-meaning">0</span></button>
                 <button class="seg-btn" id="flt-borrowed" onclick="setFilter('borrowed')">Mượn nhịp <span class="seg-count" id="cnt-borrowed">0</span></button>
               </div>
               <div class="search-wrap" style="flex:1;min-width:150px;max-width:220px">
@@ -946,6 +951,7 @@ let state = {
   filter: 'all',
   ipaFilter: 'all',
   edits: {},
+  deliveryEdits: {},
   sourceEdits: {},
   replyDirty: false,
   phonemesDirty: false,
@@ -1043,7 +1049,7 @@ function setMixMode(mode){
 
 /* ================= BOOTSTRAP & SIDEBAR ================= */
 function hasUnsavedDrafts(){
-  return Object.keys(state.edits).length > 0 || Object.keys(state.sourceEdits).length > 0 ||
+  return editedCount() > 0 || Object.keys(state.sourceEdits).length > 0 ||
     state.replyDirty || state.phonemesDirty || state.qcFixDirty || state.pubReplyDirty;
 }
 
@@ -1465,6 +1471,7 @@ async function selectProject(vid, opts={}){
   state.curId = vid;
   if(!preserveDrafts){
     state.edits = {};
+    state.deliveryEdits = {};
     state.sourceEdits = {};
     byId('sourceReview').open = false;
     state.replyDirty = false;
@@ -1499,6 +1506,9 @@ async function selectProject(vid, opts={}){
   else updateVoiceGenderWarning();
   if(preserveDrafts){
     const savedLines = new Map((p.rows || []).map(r => [r.id, r.vi || '']));
+    for(const r of p.rows || []){
+      if(r.delivery === state.deliveryEdits[r.id]) delete state.deliveryEdits[r.id];
+    }
     for(const k of Object.keys(state.edits)){
       if(savedLines.get(Number(k)) === state.edits[k]) delete state.edits[k];
     }
@@ -1575,8 +1585,33 @@ function setFilter(f){
   renderSentences();
 }
 
+const deliveryLabels = {
+  explain:'Giải thích', emphatic:'Nhấn mạnh', question:'Câu hỏi', rhetorical:'Hỏi tu từ',
+  transition:'Chuyển ý', continuation:'Nối câu', excited:'Hào hứng', calm:'Trầm',
+  humorous:'Hài hước', sarcastic:'Mỉa mai', neutral:'Trung tính'
+};
+function deliveryControl(row){
+  const value = state.deliveryEdits[row.id] ?? row.delivery;
+  const automatic = deliveryLabels[row.inferred_delivery];
+  const labels = {'':'Tự động' + (automatic && row.inferred_delivery !== 'neutral' ? ' · ' + automatic : ''), ...deliveryLabels};
+  const options = Object.entries(labels).map(([k,v]) =>
+    `<option value="${k}" ${value === k ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  return `<select aria-label="Ngữ điệu câu ${row.id}" title="Ngữ điệu kết hợp với giọng gốc khi bật Prosody"
+    class="delivery-select ${value !== row.delivery ? 'is-dirty' : ''}" onchange="editDelivery(${row.id},this)">${options}</select>`;
+}
+function editDelivery(id, el){
+  const changed = el.value !== state.proj.rows.find(r => r.id === id)?.delivery;
+  if(changed) state.deliveryEdits[id] = el.value;
+  else delete state.deliveryEdits[id];
+  el.classList.toggle('is-dirty', changed);
+  el.closest('tr').classList.toggle('edited',changed || id in state.edits);
+  updateUnsavedPill();
+}
+function editedCount(){
+  return new Set([...Object.keys(state.edits),...Object.keys(state.deliveryEdits)]).size;
+}
 function updateUnsavedPill(){
-  const n = Object.keys(state.edits).length;
+  const n = editedCount();
   const pill = document.getElementById('unsavedPill');
   if(n > 0){
     pill.style.display = 'inline-flex';
@@ -1601,7 +1636,7 @@ function onEditSentence(id, el){
   if(newVal === originalVi){
     delete state.edits[id];
     el.classList.remove('is-dirty');
-    if(tr) tr.classList.remove('edited');
+    if(tr) tr.classList.toggle('edited', id in state.deliveryEdits);
   } else {
     state.edits[id] = newVal;
     el.classList.add('is-dirty');
@@ -1628,19 +1663,21 @@ function renderSentences(){
 
   document.getElementById('cnt-all').textContent = allRows.length;
   document.getElementById('cnt-flagged').textContent = flaggedCount;
+  byId('cnt-meaning').textContent = allRows.filter(r => r.fidelity_issues?.length).length;
   document.getElementById('cnt-borrowed').textContent = borrowedCount;
   const qcFixCnt = document.getElementById('qcFixBtnCount');
   if(qcFixCnt){
     qcFixCnt.textContent = flaggedCount;
     qcFixCnt.style.display = flaggedCount > 0 ? 'inline-block' : 'none';
   }
-  ['all','flagged','borrowed'].forEach(k => {
+  ['all','flagged','meaning','borrowed'].forEach(k => {
     document.getElementById('flt-'+k).classList.toggle('active', state.filter === k);
   });
 
   const q = (document.getElementById('sentSearch').value || '').trim().toLowerCase();
   const rows = allRows.filter(r => {
     if(state.filter === 'flagged' && !r.manual_review) return false;
+    if(state.filter === 'meaning' && !r.fidelity_issues?.length) return false;
     if(state.filter === 'borrowed' && Math.abs(r.borrowed_sec || 0) < 0.08) return false;
     if(!q) return true;
     return ('#' + r.id).includes(q)
@@ -1662,7 +1699,8 @@ function renderSentences(){
     const dur = Math.max(0, (r.end || 0) - (r.start || 0)).toFixed(1);
     const rm = ratioMeta(r.ratio);
     const issuesHtml = (r.issues || []).map(i => `<div class="issue-tag">${esc(i)}</div>`).join('');
-    const rowCls = [r.manual_review ? 'flagged' : '', isDirty ? 'edited' : ''].filter(Boolean).join(' ');
+    const rowCls = [r.manual_review ? 'flagged' : '', isDirty || r.id in state.deliveryEdits ? 'edited' : ''].filter(Boolean).join(' ');
+    const meaning = (r.fidelity_issues || []).map(i => '<div class="issue-tag">Đối chiếu · ' + esc(i.reason) + '</div>').join('');
     return `
       <tr class="${rowCls}">
         <td>
@@ -1683,13 +1721,17 @@ function renderSentences(){
             <div class="ratio-sweet"></div>
             <div class="ratio-fill" style="width:${rm.pct}%;background:${rm.color}"></div>
           </div>
-          <div class="dim num" style="font-size:11.5px">x${r.speed} · ${esc(r.style)}${r.borrowed_sec ? ` · ${r.borrowed_sec > 0 ? '+' : ''}${r.borrowed_sec}s` : ''}</div>
+          ${r.has_wav ? `<div class="dim num" style="font-size:11.5px">×${r.speed}${r.borrowed_sec ? ` · ${r.borrowed_sec > 0 ? '+' : ''}${r.borrowed_sec}s` : ''}${r.style && r.style !== 'neutral' ? ' · Giọng gốc ' + esc(deliveryLabels[r.style] || r.style).toLowerCase() : ''}</div>` : ''}
           ${issuesHtml}
+          ${deliveryControl(r)}
+          ${r.source_tail_ms ? '<div class="dim" style="font-size:11px">Nghỉ cuối câu gốc · '+r.source_tail_ms+' ms</div>' : ''}
+          ${r.source_break_ms ? '<div class="dim" style="font-size:11px">Nghỉ giữa câu gốc · '+r.source_break_ms+' ms</div>' : ''}
         </td>
         <td><div class="en-text">${esc(r.en)}</div></td>
         <td>
           <textarea class="vi-edit ${isDirty ? 'is-dirty' : ''}" rows="${Math.max(2, Math.min(6, Math.ceil((val.length || 1) / 44)))}" data-sid="${r.id}" oninput="onEditSentence(${r.id}, this)">${esc(val)}</textarea>
-          ${r.has_wav && r.spoken_vi && r.spoken_vi !== r.vi ? '<div class="dim">Bản đọc · ' + esc(r.spoken_vi) + '</div>' : ''}
+          ${r.spoken_vi && r.spoken_vi !== r.vi ? '<div class="dim">Bản đọc · ' + esc(r.spoken_vi) + '</div>' : ''}
+          ${meaning}
         </td>
       </tr>`;
   }).join('');
@@ -1823,7 +1865,7 @@ function renderSource(p){
 
 async function saveSource(){
   const id = state.curId;
-  if(state.replyDirty || Object.keys(state.edits).length)
+  if(state.replyDirty || editedCount())
     return toast('Hãy lưu hoặc bỏ bản dịch đang sửa trước khi đổi lời gốc.',false);
   try{
     byId('saveSource').disabled = true;
@@ -2039,12 +2081,16 @@ async function runCurrentFull(){
 
 async function saveSentences(andRun){
   if(!state.curId) return;
+  const project = state.curId;
+  const updates = {...state.edits}, deliveries = {...state.deliveryEdits};
   try{
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/sentences`, {
       method:'POST',
-      body:JSON.stringify({updates: state.edits}),
+      body:JSON.stringify({updates, deliveries}),
     });
-    state.edits = {};
+    if(state.curId !== project) return;
+    for(const [k,v] of Object.entries(updates)) if(state.edits[k]===v) delete state.edits[k];
+    for(const [k,v] of Object.entries(deliveries)) if(state.deliveryEdits[k]===v) delete state.deliveryEdits[k];
     updateUnsavedPill();
     toast(`Đã lưu ${res.changed} câu sửa đổi.`);
     if(andRun){
@@ -2123,7 +2169,7 @@ function renderValidation(val){
   const summary = val.summary || [];
   if(!summary.length){
     vb.style.borderColor = 'rgba(34,197,94,0.35)';
-    vb.innerHTML = `<span style="color:var(--ok-text);font-weight:600">✓ Kiểm tra tự động (Python): sạch 100% — không lỗi thuật ngữ, định dạng hay xưng hô.</span>`;
+    vb.innerHTML = `<span style="color:var(--ok-text);font-weight:600">Chưa phát hiện lỗi qua kiểm tra tự động.</span>`;
   } else {
     vb.style.borderColor = 'rgba(245,158,11,0.4)';
     vb.innerHTML = `<div style="color:var(--warn-text);font-weight:600;margin-bottom:4px">Kiểm tra tự động (Python) — ${val.warning_count || 0} cảnh báo:</div>` +
@@ -2386,6 +2432,7 @@ async function confirmDeleteProject(){
     state.projects = (state.projects || []).filter(p => p.id !== vid);
     if(wasCurrent){
       state.edits = {};
+      state.deliveryEdits = {};
       state.replyDirty = false;
       state.phonemesDirty = false;
       state.qcFixDirty = false;

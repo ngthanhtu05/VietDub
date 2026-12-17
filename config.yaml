@@ -160,6 +160,7 @@ align:
 
 # Giai đoạn 7 — Chuyển giao ngữ điệu gốc (Prosody Transfer)
 prosody:
+  # contextual: false          # mặc định bật. Đặt false để bỏ nhãn ngữ điệu và làm mượt giữa các câu
   enabled: true                 # trích xuất năng lượng, cao độ F0 và sắc thái câu gốc để truyền sang giọng Việt
   adaptive_temperature: true    # điều chỉnh độ biểu cảm VieNeu-TTS theo sắc thái câu (trầm / thường / hỏi / nhấn mạnh)
   temp_delta_excited: 0.10      # tăng temperature ở câu nhấn mạnh / hào hứng để ngữ điệu sống động hơn

@@ -306,6 +306,8 @@ def normalize(text: str, glossary: list[dict] | None = None, acronyms: bool = Tr
 
 
 BILINGUAL_PRE_FIXES = [
+    (r"(?<!\w)\.NET\b", "dot NET"),
+    (r"\bVSCode\b", "VS Code"),
     (r"\bNext\.js\b", "Next JS"),
     (r"\bNode\.js\b", "Node JS"),
     (r"\bVue\.js\b", "Vue JS"),
