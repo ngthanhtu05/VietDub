@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import shutil
+import statistics
 import sys
 import sysconfig
 import time
@@ -214,6 +215,47 @@ def _require_manual_translation(work: Path) -> None:
     )
 
 
+def _tts_fingerprint(cfg: dict) -> dict:
+    pr = cfg.get("prosody") or {}
+    keys = ("enabled", "adaptive_temperature", "temp_delta_excited", "temp_delta_calm")
+    return {"tts": cfg["tts"], "prosody_temp": {k: pr.get(k) for k in keys}}
+
+
+def translation_timing(work: Path, cfg: dict) -> dict:
+    """Ước lượng trước khi đọc, chỉ học từ đúng giọng. Align vẫn đo lại trên audio mới."""
+    from dub.align import measured_rate
+
+    ac = cfg.get("align") or {}
+    v = (cfg.get("tts") or {}).get("vieneu") or {}
+    if ac.get("syllables_per_second") or v.get("use_ref_audio") or not v.get("voice"):
+        return ac
+    voice, mode = v["voice"], v.get("mode", "v3turbo")
+    rates = []
+    legacy_config = _stamp(Stage("tts", [], [], _tts_fingerprint(cfg), lambda: None), work.parent)["config"]
+    for directory in work.parent.glob("*/tts"):
+        path = directory / "rate.json"
+        try:
+            if path.is_file():
+                profile = read_json(path)
+                if (profile.get("voice"), profile.get("mode")) != (voice, mode):
+                    continue
+                samples, rate = int(profile["samples"]), float(profile["rate"])
+            else:
+                # Dự án cũ chưa có rate.json. Không đoán giọng dựa theo tên thư mục.
+                stages = read_json(directory.parent / "stages.json")
+                if stages.get("tts", {}).get("config") != legacy_config:
+                    continue
+                idx = read_json(directory / "index.json")
+                samples, rate = len(idx), measured_rate(idx)
+            if samples >= 10 and rate and 2.0 <= rate <= 8.0:
+                rates.append(rate)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue  # Một dự án cũ bị lỗi không được ảnh hưởng dự án đang dịch.
+    if rates:
+        return {**ac, "syllables_per_second": round(statistics.median(rates), 3)}
+    return ac
+
+
 def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     from dub import align, asr, download, mix, segment, separate, translate, tts
 
@@ -232,7 +274,6 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     tts_dict_files = [*g_files, ROOT / "pronunciation.csv", ROOT / "phonemes_en.csv",
                       work / "readings.json", work / "phonemes.json"]
     tts_ref_files = [ROOT / t.get("ref_audio", "voices/ref_vi.wav")] if t.get("vieneu", {}).get("use_ref_audio") else []
-    tts_fp = t
     stems = [work / "stems" / "vocals.wav", work / "stems" / "no_vocals.wav"]
     asr_inputs = [work / "audio.wav"]
     if mode == "long_tieng" and cfg["asr"].get("use_vocals", True) and stems[0].exists():
@@ -245,7 +286,8 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     translate_stage = (
         Stage("translate", [work / "sentences.json", *g_files, *tr_inputs], [work / "translated.json"],
               {**tr_fp, "topic": topic},
-              lambda: translate.run_translate(work, tr, ROOT, align_cfg=cfg["align"], topic=topic),
+              lambda: translate.run_translate(work, tr, ROOT, align_cfg=translation_timing(work, cfg), topic=topic,
+                                              reuse="translate" not in cfg.get("_redo", ())),
               backup=[work / "translated.json"])
         if llm else
         Stage("translate", [work / "sentences.json"], [work / "translated.json"], {"provider": "manual"},
@@ -263,14 +305,14 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
               {k: v for k, v in cfg["asr"].items() if k != "device"},
               lambda: asr.run(work, cfg["asr"], ROOT, topic=topic)),
         Stage("segment", seg_inputs, [work / "sentences.json"], cfg["segment"],
-              lambda: segment.run(work, cfg["segment"])),
+              lambda: segment.run(work, cfg["segment"]), backup=[work / "sentences.json"]),
         Stage("profile", [work / "sentences.json", *g_files, prompts / "profile.md"],
               [work / "profile.json"], {**llm_fp, "topic": topic},
               lambda: translate.run_profile(work, tr, ROOT, topic=topic), sticky=True, enabled=llm),
         translate_stage,
         Stage("tts", [work / "translated.json", *tts_dict_files, *tts_ref_files], [work / "tts" / "index.json"],
-              {"tts": tts_fp, "prosody_temp": {k: pr.get(k) for k in ("enabled", "adaptive_temperature", "temp_delta_excited", "temp_delta_calm")}},
-              lambda: tts.run(work, t, ROOT, cfg["align"], tr, topic=topic, cfg_prosody=pr)),
+              _tts_fingerprint(cfg),
+              lambda: tts.run(work, t, ROOT, translation_timing(work, cfg), tr, topic=topic, cfg_prosody=pr)),
         Stage("align", [work / "translated.json", work / "tts" / "index.json", prompts / "shorten.md", prompts / "expand.md"],
               [work / "timeline.json", work / "qc_report.json"], {"align": cfg["align"], "tts": t, "prosody": pr},
               lambda: align.run(work, cfg["align"], t, tr, ROOT, topic=topic, cfg_prosody=pr)),
@@ -336,10 +378,10 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
 
     stamps_path = work / "stages.json"
     stamps = read_json(stamps_path) if stamps_path.exists() else {}
-    stages = build_stages(args.source, work, cfg)
     redo = set(args.redo or [])
     if args.redo_from:
         redo |= set(STAGE_NAMES[STAGE_NAMES.index(args.redo_from):])
+    stages = build_stages(args.source, work, {**cfg, "_redo": redo})
     t0 = time.time()
     for stage in stages:
         if not stage.enabled:
@@ -369,6 +411,32 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
             fresh = False
         elif have and stage.sticky:
             fresh = True  # không ghi đè file người dùng có thể đã sửa; dùng --redo để làm lại
+        if stage.name == "translate" and have and stage.sticky:
+            from dub.translate import sync_manual
+
+            try:
+                sync_manual(work, ROOT, translation_timing(work, cfg), cfg.get("topic"),
+                            cfg["translate"].get("style"))
+                fresh = True
+            except (ValueError, KeyError, OSError) as exc:
+                log.error("Chưa thể đọc bản dịch thủ công: %s", exc)
+                return 1
+        if stage.name == "tts" and fresh:
+            from dub.tts import qc_complete
+
+            idx = read_json(work / "tts/index.json")
+            rows = read_json(work / "translated.json")
+            fresh = all(str(r["id"]) in idx and qc_complete(idx[str(r["id"])], cfg["tts"].get("qc", {}))
+                        and (work / "tts" / f"{r['id']:04d}.wav").is_file() for r in rows)
+        if stage.name == "align" and fresh:
+            from dub.sync import validate_timeline
+
+            try:
+                validate_timeline(work, read_json(work / "translated.json"), read_json(work / "timeline.json"),
+                                  float(read_json(work / "meta.json")["duration"]))
+            except (ValueError, KeyError, OSError) as exc:
+                log.warning("Cần căn lại thời gian: %s", exc)
+                fresh = False
         if fresh:
             log.info("— %s: đã có, bỏ qua", STAGE_HELP[stage.name])
         else:
@@ -577,17 +645,24 @@ def cmd_export_translate(args) -> int:
     work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
     apply_project_config(cfg, work, prep)
     eng = cfg["tts"].get("engine", "vieneu")
-    prompt_path, reply_path = export_manual_prompt(
-        work, ROOT, align_cfg=cfg["align"], topic=cfg.get("topic"), engine=eng, style=cfg["translate"].get("style"),
-    )
+    try:
+        with work_lock(work):
+            prompt_path, reply_path = export_manual_prompt(
+                work, ROOT, align_cfg=translation_timing(work, cfg), topic=cfg.get("topic"), engine=eng,
+                style=cfg["translate"].get("style"),
+            )
+            pending = read_json(work / "manual/source.json").get("pending", [])
+            n_sents = len(pending) or len(read_json(work / "sentences.json"))
+    except (WorkLockError, OSError, ValueError) as exc:
+        log.error("%s", exc)
+        return 1
     copied = _copy_clipboard(prompt_path.read_text(encoding="utf-8")) if args.clip else False
-    n_sents = len(read_json(work / "sentences.json"))
     fmt_lbl = "IPA cho VieNeu-TTS"
     log.info("Đã xuất prompt thủ công (%d câu, định dạng %s): %s%s", n_sents, fmt_lbl, prompt_path,
              " (đã copy vào clipboard!)" if copied else "")
     log.info("Bước tiếp theo:")
     log.info("  1) Dán (hoặc đính kèm) %s vào ChatGPT.", prompt_path)
-    log.info("  2) Copy JSON trả về dán vào: %s", reply_path)
+    log.info("  2) Thay nội dung %s bằng JSON trả về.", reply_path)
     log.info("  3) Chạy tiếp: python -m dub import-translate \"%s\" --run", args.source)
     return 0
 
@@ -612,7 +687,7 @@ def cmd_import_translate(args) -> int:
             res = import_manual_reply(
                 work, ROOT,
                 reply_path=Path(args.reply) if args.reply else None,
-                align_cfg=cfg["align"], topic=cfg.get("topic"), engine=eng,
+                align_cfg=translation_timing(work, cfg), topic=cfg.get("topic"), engine=eng,
                 style=cfg["translate"].get("style"),
             )
     except (WorkLockError, FileNotFoundError, ValueError) as exc:
@@ -788,7 +863,7 @@ def cmd_fix_qc(args) -> int:
 
     try:
         res = export_qc_fix_prompt(work, ROOT, align_cfg=cfg["align"])
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         log.error("%s", exc)
         return 1
     if res["count"] == 0:

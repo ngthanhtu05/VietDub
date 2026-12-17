@@ -95,6 +95,21 @@ khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần 
   đánh dấu câu vẫn nghi lỗi sau khi đọc lại. Sửa chữ trong `translated.json` hoặc thêm cách đọc vào glossary.
 - **Câu bị đọc quá nhanh hoặc lệch giờ**: xem `align_log.txt`.
 
+### Kiểm tra lời gốc và đồng bộ dự án
+
+- Vào **Dịch & IPA → Kiểm tra lời gốc** để sửa tiếng Anh trước khi dịch. VietDub giữ mốc thời gian và lưu bản trước trong `sentences.prev.json`. Khi chia câu từ Whisper, các đoạn nghi lặp hoặc có mốc từ bất thường được ghi vào `asr_review.json`. Các đoạn bị tạm loại vẫn còn trong `asr.json`. Phụ đề do người làm được giữ nguyên.
+- Khi lời gốc thay đổi, VietDub giữ các bản dịch khớp nguyên văn. Với câu lặp, mốc thời gian cũng phải khớp. Nếu thiếu bản dịch, `manual/missing.txt` chỉ yêu cầu các ID cần bổ sung. **Thay nội dung** `manual/reply.txt` bằng phản hồi cho các ID đó rồi chạy `import-translate`. Nếu phản hồi vẫn thiếu câu, dán nối phần thiếu vào cuối file. Bản dịch hiện có được giữ đến khi nhận đủ câu.
+- Khi sửa IPA trên Web, xem số câu bị ảnh hưởng trước khi lưu. Nếu chỉ thay đổi cấu hình kiểm tra Whisper, hệ thống có thể nghe lại WAV sẵn có. Những câu trượt kiểm tra vẫn có thể được tạo lại. Trạng thái **Cần xuất lại** cho biết bản MP4 cũ còn trên đĩa nhưng chưa phản ánh thay đổi.
+
+Dự án cũ giữ cách chia câu hiện tại. Nếu muốn áp dụng bộ lọc trên kết quả Whisper đã có, chạy hai lệnh sau.
+
+```powershell
+.venv\Scripts\python -m dub "<video_id>" --redo segment --until segment
+.venv\Scripts\python -m dub export-translate "<video_id>" --clip
+```
+
+Lệnh đầu chia lại câu từ `asr.json` và sao lưu `sentences.json` hiện tại. Để chạy lại cả nhận dạng, dùng `--redo asr segment --until segment`. Đặt `asr.review_retries` bằng `0` để tắt nhận dạng lại từng đoạn hoặc `segment.review_asr` bằng `false` để dùng toàn bộ lời gốc từ ASR.
+
 ### Dịch thủ công bằng ChatGPT / Claude web (không cần API key)
 
 1. Xuất 1 file `prompt.txt` chứa sẵn toàn bộ yêu cầu và câu cần dịch:
@@ -136,8 +151,9 @@ nhanh lên tới `align.max_speed` (1,15 lần, bằng `rubberband`/`atempo` c�
 LLM rút gọn câu theo số âm tiết tối đa → cuối cùng đẩy lùi câu sau, độ lệch tích lũy không quá `align.max_drift`
 (1 giây) và ghi vào `align_log.txt`.
 
-Số âm tiết tối đa = khung thời gian × tốc độ đọc của giọng TTS. Tốc độ này mặc định đo ngay trên video đang làm;
-muốn cố định thì chạy `python -m dub measure-rate` (đọc 20 câu mẫu) rồi điền `align.syllables_per_second`.
+Prompt dịch, bước nhập bản dịch và bước căn thời gian cùng tính giới hạn âm tiết theo khung câu, dấu câu gốc, khoảng nghỉ, `align.max_spill` và `align.shorten_target_speed`. Trước khi đọc, VietDub ước lượng tốc độ từ các dự án cùng giọng và chế độ đọc có đủ mẫu, lưu trong `tts/rate.json`. Khi căn thời gian, hệ thống đo lại trên âm thanh vừa tạo. Để cố định tốc độ, chạy `python -m dub measure-rate` rồi điền `align.syllables_per_second`.
+
+Khi dịch tự động, bước trước TTS có thể yêu cầu LLM rút gọn câu quá dài hoặc diễn đạt đầy đủ hơn cho câu quá ngắn. Đặt `align.pre_expand` bằng `false` nếu chỉ cần rút gọn. Khi dịch thủ công, xem các câu lệch độ dài trong `manual/fix_length.txt` sau khi nhập.
 
 ## Ghi chú cho GPU 4 GB (RTX 3050 Laptop)
 

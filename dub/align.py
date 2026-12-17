@@ -38,15 +38,16 @@ def duration_ratio(duration: float, target: float) -> float:
 def windows(sentences: list[dict], total: float, min_gap: float,
             cfg_align: dict | None = None) -> list[tuple[float, float]]:
     """(khung câu gốc, khung tính cả khoảng lặng sau) cho từng câu, đã sắp theo start."""
-    from dub.vad import smart_min_gap
+    from dub.vad import source_gap
 
-    max_spill = cfg_align.get("max_spill") if cfg_align else None
+    cfg = {"min_gap": min_gap, **(cfg_align or {})}
+    max_spill = cfg.get("max_spill")
     out = []
     for i, s in enumerate(sentences):
         nxt = sentences[i + 1]["start"] if i + 1 < len(sentences) else total
         slot = max(0.0, s["end"] - s["start"])
         orig_gap = max(0.0, nxt - s["end"])
-        gap = smart_min_gap(str(s.get("vi") or s.get("text") or ""), orig_gap, cfg_align) if cfg_align else min_gap
+        gap = source_gap(s, orig_gap, cfg)
         win = max(slot, nxt - s["start"] - gap)
         if max_spill is not None:
             win = max(slot, min(win, slot + float(max_spill)))
@@ -64,7 +65,7 @@ def classify(sentences: list[dict], durations: dict[int, float], total: float, c
       - vượt trần              -> shorten (ưu tiên dịch lại ngắn gọn hơn)
     """
     max_speed = float(cfg.get("max_speed", 1.15))
-    min_gap = float(cfg.get("min_gap", 0.08))
+    min_gap = float(cfg.get("min_gap", 0.18))
     expand_ratio = float(cfg.get("expand_ratio", 0.75))
     slow_ratio = float(cfg.get("slow_ratio", 0.90))
     min_expand_slot = float(cfg.get("min_expand_slot", 2.0))
@@ -95,9 +96,24 @@ def max_syllables(window: float, rate: float, target_speed: float) -> int:
     return max(2, math.floor(window * rate * target_speed))
 
 
+def syllable_goal(slot: float, maximum: int, en: str, rate: float, cfg: dict) -> tuple[int, int]:
+    """Sàn và đích dùng chung cho bản dịch, sửa độ dài và hậu kiểm."""
+    words = len(re.findall(r"[A-Za-z0-9']+", en))
+    if slot < float(cfg.get("min_expand_slot", 2.0)) or words <= 3:
+        minimum = max(1, min(maximum, round(words * 0.9)))
+    else:
+        by_time = round(slot * rate * float(cfg.get("min_syllable_ratio", 0.85)))
+        by_words = round(words * float(cfg.get("min_words_factor", 1.45)))
+        minimum = max(2, min(by_time, by_words, maximum - 2))
+    goal = round(slot * rate * float(cfg.get("target_syllable_ratio", 0.92)))
+    if words <= 3:  # Không yêu cầu độn chữ nếu chỉ nói vài từ rồi nghỉ.
+        goal = min(goal, max(2, words * 2))
+    return minimum, max(minimum, min(maximum, goal))
+
+
 def place(sentences: list[dict], durations: dict[int, float], total: float, cfg: dict) -> list[dict]:
     """Đặt các câu lên trục thời gian (có Smart Pause & giới hạn tốc độ 0.90x–1.15x, 0 chồng lấn)."""
-    from dub.vad import smart_min_gap
+    from dub.vad import source_gap
 
     max_speed = float(cfg.get("max_speed", 1.15))
     hard_max = float(cfg.get("hard_max_speed", 1.45))
@@ -105,14 +121,13 @@ def place(sentences: list[dict], durations: dict[int, float], total: float, cfg:
     slow_ratio = float(cfg.get("slow_ratio", 0.90))
     max_drift = float(cfg.get("max_drift", 1.0))
     max_spill = cfg.get("max_spill")
-    base_gap = float(cfg.get("min_gap", 0.08))
     cursor = 0.0
     out = []
     for i, s in enumerate(sentences):
         last = i + 1 >= len(sentences)
         nxt = total if last else sentences[i + 1]["start"]
         orig_gap = max(0.0, nxt - s["end"])
-        gap_after = smart_min_gap(str(s.get("vi") or s.get("text") or ""), orig_gap, cfg)
+        gap_after = source_gap(s, orig_gap, cfg)
         d = durations.get(s["id"], 0.0)
         start = max(s["start"], cursor)
         notes = []
@@ -315,7 +330,7 @@ def pre_shorten(work: Path, rows: list[dict], synth, cfg_align: dict, cfg_transl
     Giúp tránh phải tổng hợp TTS hai lần cho các câu quá dài ở khâu align.
     """
     from dub.textnorm import count_syllables
-    from dub.translate import shorten, uses_llm
+    from dub.translate import expand, shorten, uses_llm
     from dub.tts import effective_text, text_hash
 
     if not cfg_align.get("pre_shorten", True) or not uses_llm(cfg_translate):
@@ -329,7 +344,7 @@ def pre_shorten(work: Path, rows: list[dict], synth, cfg_align: dict, cfg_transl
     if total <= 0:
         total = max((r["end"] for r in ordered), default=0.0) + 1.0
 
-    rate = float(cfg_align.get("syllables_per_second") or 4.8)
+    rate = float(cfg_align.get("syllables_per_second") or 4.7)
 
     def _count_syl(text: str) -> int:
         return synth._syllables(text) if hasattr(synth, "_syllables") else count_syllables(text)
@@ -345,34 +360,46 @@ def pre_shorten(work: Path, rows: list[dict], synth, cfg_align: dict, cfg_transl
         s = shortened.get(str(sid))
         return bool(s) and s.get("src") == text_hash(by_id[sid]["vi"])
 
-    need = [d for d in decisions if d["action"] == "shorten" and not already_short(d["id"])]
-    if not need:
+    target = float(cfg_align.get("shorten_target_speed", 1.05))
+    groups = {"shorten": [], "expand": []}
+    for d in decisions:
+        sid, action = d["id"], d["action"]
+        if action not in groups or already_short(sid):
+            continue
+        row = by_id[sid]
+        mx = max_syllables(d["window"], rate, target)
+        mn, goal = syllable_goal(d["slot"], mx, row["en"], rate, cfg_align)
+        if action == "expand" and (not cfg_align.get("pre_expand", True) or d["duration"] * rate >= mn
+                                   or len(re.findall(r"[A-Za-z0-9']+", row["en"])) < 6):
+            continue
+        groups[action].append({"id": sid, "en": row["en"], "vi": row["vi"],
+                               "actual_sec": round(d["duration"], 2), "target_sec": round(d["slot"], 2),
+                               "min_syllables": mn, "target_syllables": goal, "max_syllables": mx})
+    if not any(groups.values()):
         return shortened
-
-    target = float(cfg_align.get("shorten_target_speed", 1.1))
     profile = read_json(work / "profile.json") if (work / "profile.json").exists() else {}
-    items = [
-        {"id": d["id"], "en": by_id[d["id"]]["en"], "vi": by_id[d["id"]]["vi"],
-         "max_syllables": max_syllables(d["window"], rate, target)}
-        for d in need
-    ]
     try:
         from dub.llm import make_client
 
         llm_client = client or make_client(cfg_translate)
-        log.info("Rút gọn trước TTS cho %d câu dài hơn khung bằng %s (ước lượng %.2f âm tiết/giây)...",
-                 len(items), llm_client.name, rate)
-        short = shorten(llm_client, items, profile, root / "prompts")
-        for sid, text in short.items():
-            shortened[str(sid)] = {
-                "src": text_hash(by_id[sid]["vi"]),
-                "vi": text,
-                "max_syllables": next(i["max_syllables"] for i in items if i["id"] == sid),
-            }
-        write_json(work / "shortened.json", shortened)
-        log.info("Đã rút gọn trước %d câu -> lưu vào shortened.json.", len(short))
-    except Exception as exc:  # noqa: BLE001 — không rút gọn trước được thì vẫn chạy TTS bình thường
-        log.warning("Không rút gọn trước TTS được (%s); vẫn tiếp tục đọc bản dịch hiện tại.", exc)
+        for action, edit in (("shorten", shorten), ("expand", expand)):
+            items = groups[action]
+            if not items:
+                continue
+            log.info("Chỉnh độ dài trước TTS (%s): %d câu, ước lượng %.2f âm tiết/giây.", action, len(items), rate)
+            updated = edit(llm_client, items, profile, root / "prompts")
+            for item in items:
+                sid = item["id"]
+                text = updated[sid]
+                n = _count_syl(synth.normalize(text))
+                before = round(est_durations[sid] * rate)
+                if n > item["max_syllables"] or abs(n - item["target_syllables"]) >= abs(before - item["target_syllables"]):
+                    continue
+                shortened[str(sid)] = {"src": text_hash(item["vi"]), "vi": text, "mode": action,
+                                       "max_syllables": item["max_syllables"]}
+            write_json(work / "shortened.json", shortened)
+    except Exception as exc:
+        log.warning("Không chỉnh độ dài trước TTS được (%s), tiếp tục đọc bản dịch hiện tại.", exc)
     return shortened
 
 
@@ -421,7 +448,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
 
     index = synth.ensure(base_jobs(rows))  # thường không phải đọc gì: khâu TTS đã làm
     durations = {r["id"]: index[str(r["id"])]["duration"] for r in rows}
-    rate = cfg_align.get("syllables_per_second") or measured_rate(index) or 4.5
+    rate = cfg_align.get("syllables_per_second") or measured_rate(index) or 4.7
     log.info("Tốc độ đọc dùng để tính: %.2f âm tiết/giây", rate)
 
     # Bước 4: Adaptive Duration Matching 2 chiều (rút gọn câu R > trần và viết đầy đủ hơn cho câu R < 0.75)
@@ -456,11 +483,11 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
             if d["action"] == "shorten" or _can_expand(d):
                 sid = d["id"]
                 mx = max_syllables(d["window"], rate, target)
-                mn = max(2, min(round(d["slot"] * rate * 0.80), max(2, mx - 2)))
+                mn, goal = syllable_goal(d["slot"], mx, by_id[sid]["en"], rate, cfg_align)
                 manual_items.append(_attach_neighbors({
                     "id": sid, "action": d["action"], "actual_sec": round(d["duration"], 2),
                     "target_sec": round(d["slot"], 2), "ratio": d["ratio"],
-                    "min_syllables": mn, "max_syllables": mx,
+                    "min_syllables": mn, "target_syllables": goal, "max_syllables": mx,
                     "en": by_id[sid]["en"], "vi": vi_map[sid],
                 }, ordered_ids, vi_map, sid))
         if manual_items:
@@ -518,11 +545,11 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
                     for d in need_expand:
                         sid = d["id"]
                         mx = max_syllables(d["window"], rate, target)
-                        mn = max(2, min(round(d["slot"] * rate * 0.82), max(2, mx - 2)))
+                        mn, goal = syllable_goal(d["slot"], mx, by_id[sid]["en"], rate, cfg_align)
                         e_items.append(_attach_neighbors({
                             "id": sid, "en": by_id[sid]["en"], "vi": vi_map[sid],
                             "actual_sec": round(d["duration"], 2), "target_sec": round(d["slot"], 2),
-                            "min_syllables": mn, "max_syllables": mx,
+                            "min_syllables": mn, "target_syllables": goal, "max_syllables": mx,
                         }, ordered_ids, vi_map, sid))
                     log.info("Viết đầy đủ hơn cho %d câu quá ngắn R<0.75 (vòng %d/%d) bằng %s...",
                              len(e_items), rnd, max_rounds, client.name)
@@ -747,13 +774,20 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
     qc_report = evaluate_timeline(timeline, rows, tts_index=index, cfg_qc=qc_cfg,
                                   cfg_tts_qc=cfg_tts.get("qc"), cfg_pause=pause_cfg)
     qc_by_id = {seg["id"]: seg for seg in qc_report["segments"]}
+    from dub.sync import digest
+
+    source_rows = {r["id"]: r for r in read_json(work / "translated.json")}
     for entry in timeline:
+        entry["row_digest"] = digest(source_rows[entry["id"]])
+        entry["spoken_digest"] = digest(effective_text(source_rows[entry["id"]], shortened))
+        entry["tts_key"] = index[str(entry["id"])].get("key")
         q = qc_by_id.get(entry["id"])
         if q and q["manual_review"]:
             entry["manual_review"] = True
             entry["qc_issues"] = q["issues"]
     write_json(work / "qc_report.json", qc_report)
     write_json(work / "timeline.json", timeline)
+    (work / "pending_render.json").unlink(missing_ok=True)
     _report(work, timeline, by_id, shortened)
     log.info("%s", format_qc_summary(qc_report, by_id=by_id, limit=5))
 

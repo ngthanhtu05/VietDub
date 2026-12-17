@@ -8,6 +8,7 @@ Có kiểm tra chất lượng: độ dài bất thường so với số âm ti�
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import shutil
@@ -97,6 +98,45 @@ def expand_phoneme_keys(raw: dict[str, str]) -> dict[str, str]:
 
     # Khóa người dùng ghi tường minh luôn thắng khóa tự suy ra
     return {**derived, **explicit}
+
+
+def relevant_ipa(text: str, dictionary: dict[str, str]) -> dict[str, str]:
+    """So khớp từ/cụm dài trước trên văn bản đã chuẩn hóa như VieNeu."""
+    if not dictionary:
+        return {}
+    variants = {text}
+    try:
+        from vieneu_utils.phonemize_text import _get_normalizer
+
+        norm = _get_normalizer()
+        variants.update(norm.normalize(text, punc_norm=pn) for pn in (False, True))
+    except Exception:
+        # Không xác định được dạng thật mà engine đọc, ưu tiên đọc lại an toàn.
+        return dictionary
+    alts = "|".join(re.escape(k) for k in sorted(dictionary, key=len, reverse=True))
+    pattern = re.compile(r"(?<!\w)(?<!\w['’])(?:" + alts + r")(?!['’]?\w)")
+    return {m[0]: dictionary[m[0]] for sentence in variants
+            for m in pattern.finditer(" ".join(unicodedata.normalize("NFC", sentence).lower().split()))}
+
+
+def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list[int]:
+    from dub.translate import load_ipa_phonemes
+
+    v = cfg.get("vieneu", {})
+    if (not v.get("use_ipa_dict", True) or v.get("use_pronunciation_dict") or
+            v.get("mode", "v3turbo") != "v3turbo" or not (work / "translated.json").exists()):
+        return []
+    old = expand_phoneme_keys(load_ipa_phonemes(root, work))
+    new = expand_phoneme_keys(load_ipa_phonemes(root, work, overrides=overrides))
+    if old == new:
+        return []
+    shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
+    changed = []
+    for row in read_json(work / "translated.json"):
+        text = normalize_bilingual(effective_text(row, shortened))
+        if relevant_ipa(text, old) != relevant_ipa(text, new):
+            changed.append(row["id"])
+    return changed
 
 
 class VieNeuEngine:
@@ -256,11 +296,14 @@ class VieNeuEngine:
                 for job, wav in zip(batch, waves):
                     on_done(job, wav)
 
-    def signature(self) -> str:
+    def signature(self, text: str | None = None, dictionary: dict | None = None) -> str:
         voice_tag = f"ref:{_file_hash(self.ref_audio)}" if self.use_ref_audio else f"voice:{self.voice}"
+        ipa = self.phoneme_dict if dictionary is None else dictionary
+        if text is not None:
+            ipa = relevant_ipa(text, ipa)
         ipa_hash = hashlib.sha256(
-            "|".join(f"{k}={v}" for k, v in sorted(self.phoneme_dict.items())).encode("utf-8")
-        ).hexdigest()[:10] if self.phoneme_dict else "-"
+            "|".join(f"{k}={v}" for k, v in sorted(ipa.items())).encode("utf-8")
+        ).hexdigest()[:10] if ipa else "-"
         return "|".join(map(str, ["vieneu", self.mode, voice_tag, self.temperature, self.repetition_penalty,
                                   self.bilingual, ipa_hash, f"sr={SR}"]))
 
@@ -392,6 +435,12 @@ class Listener:
 
 # ---------------------------------------------------------------- bộ đọc có bộ nhớ đệm
 
+def qc_complete(entry: dict, qc: dict) -> bool:
+    """Index cũ không có qc_key. Chỉ dùng lại khi câu cần nghe đã có kết quả Whisper."""
+    needs_cer = qc.get("whisper", True) and entry.get("syllables", 0) >= int(qc.get("min_whisper_syllables", 3))
+    return entry.get("qc_key", True) is not None and (not needs_cer or entry.get("cer") is not None)
+
+
 class Synth:
     """Đọc các câu vào một thư mục, có index để không đọc lại câu không đổi."""
 
@@ -403,6 +452,7 @@ class Synth:
         self.engine = make_engine(cfg, root, work)
         self.seed = cfg.get(self.engine.name, {}).get("seed")
         qc = cfg.get("qc", {})
+        self.qc_key = hashlib.sha256(json.dumps(qc, sort_keys=True).encode()).hexdigest()[:16]
         self.qc_duration = bool(qc.get("duration_check", True))
         self.qc_whisper = bool(qc.get("whisper", True))
         self.max_cer = float(qc.get("max_cer", 0.35))
@@ -420,14 +470,18 @@ class Synth:
                          lowercase=self.engine.lowercase)
 
     def _syllables(self, text: str) -> int:
-        return count_syllables_bilingual(text) if getattr(self.engine, "bilingual", False) else count_syllables(text)
+        if getattr(self.engine, "bilingual", False):
+            return count_syllables_bilingual(text, self.engine.phoneme_dict)
+        return count_syllables(text)
 
-    def _key(self, text: str, speed: float, temperature: float | None = None) -> str:
+    def _key(self, text: str, speed: float, temperature: float | None = None,
+             legacy_signature: str | None = None) -> str:
         base_t = getattr(self.engine, "temperature", None)
         t_part = (f"|t={float(temperature):.2f}"
                   if (temperature is not None and (base_t is None or abs(float(temperature) - float(base_t)) >= 1e-3))
                   else "")
-        raw = f"{self.engine.signature()}|{text}|{speed:.3f}{t_part}"
+        sig = legacy_signature or self.engine.signature(text)
+        raw = f"{sig}|{text}|{speed:.3f}{t_part}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def _gen(self, text: str, speed: float, seed: int | None, out: Path,
@@ -445,14 +499,33 @@ class Synth:
         index_path = folder / "index.json"
         index = read_json(index_path) if index_path.exists() else {}
         todo = []
+        recheck = []
+        migrated = False
+        legacy_file = folder / "legacy_ipa.json"
+        legacy_ipa = expand_phoneme_keys(read_json(legacy_file)) if legacy_file.exists() else None
+        legacy_sig = self.engine.signature(dictionary=legacy_ipa)
         for job in jobs:
             key = self._key(job["text"], job.get("speed", 1.0), job.get("temperature"))
             entry = index.get(str(job["id"]))
             path = folder / f"{job['id']:04d}.wav"
-            if entry and entry.get("key") == key and (path.exists() or not job["text"]):
-                continue
+            if entry and (path.is_file() or not job["text"]):
+                if "qc_key" not in entry:
+                    old_key = self._key(job["text"], job.get("speed", 1.0), job.get("temperature"), legacy_sig)
+                    if entry.get("key") == old_key and (legacy_ipa is None or
+                            relevant_ipa(job["text"], legacy_ipa) == relevant_ipa(job["text"], self.engine.phoneme_dict)):
+                        entry["key"] = key
+                        migrated = True
+                        if qc_complete(entry, self.cfg.get("qc", {})):
+                            entry["qc_key"] = self.qc_key
+                if entry.get("key") == key:
+                    if job["text"] and (entry.get("qc_key") != self.qc_key or
+                                        not qc_complete(entry, self.cfg.get("qc", {}))):
+                        recheck.append({**job, "key": key, "path": path})
+                    continue
             todo.append({**job, "key": key, "path": path})
-        if not todo:
+        if not todo and not recheck:
+            if migrated:
+                write_json(index_path, index)
             return index
         active = [j for j in todo if j["text"]]
         empty = [j for j in todo if not j["text"]]
@@ -460,11 +533,11 @@ class Synth:
             job["path"].unlink(missing_ok=True)
             index[str(job["id"])] = {
                 "key": job["key"], "text": "", "speed": job.get("speed", 1.0),
-                "syllables": 0, "seed": self.seed, "duration": 0.0,
+                "syllables": 0, "seed": self.seed, "duration": 0.0, "qc_key": self.qc_key,
             }
         if empty:
             write_json(index_path, index)
-        if not active:
+        if not active and not recheck:
             return index
 
         concurrency = getattr(self.engine, "concurrency", 1)
@@ -474,7 +547,7 @@ class Synth:
         if use_batch:
             unit_lbl = "luồng" if concurrency > 1 else "câu/lô"
             log.info("Đọc %d câu (%s, %d %s)...", len(active), self.engine.name, min(parallel, len(active)), unit_lbl)
-        else:
+        elif active:
             log.info("Đọc %d câu (%s)...", len(active), self.engine.name)
         flush_every = max(1, min(8, parallel))
         done_since_flush = 0
@@ -487,7 +560,7 @@ class Synth:
                         write_wav(job["path"], trimmed, SR)
                         gap = round(max_internal_silence(trimmed, SR), 3)
                         entry = {
-                            "key": job["key"], "text": job["text"], "speed": job.get("speed", 1.0),
+                            "key": job["key"], "text": job["text"], "speed": job.get("speed", 1.0), "qc_key": None,
                             "syllables": self._syllables(job["text"]), "seed": self.seed,
                             "duration": round(trimmed.size / SR, 3),
                         }
@@ -507,7 +580,7 @@ class Synth:
                 for job in tqdm(active, desc="Đọc", unit="câu", leave=False):
                     dur, gap = self._gen(job["text"], job.get("speed", 1.0), self.seed, job["path"],
                                          temperature=job.get("temperature"))
-                    entry = {"key": job["key"], "text": job["text"], "speed": job.get("speed", 1.0),
+                    entry = {"key": job["key"], "text": job["text"], "speed": job.get("speed", 1.0), "qc_key": None,
                              "syllables": self._syllables(job["text"]), "seed": self.seed,
                              "duration": round(dur, 3)}
                     if gap >= 0.4:
@@ -519,7 +592,16 @@ class Synth:
                         done_since_flush = 0
                 if done_since_flush:
                     write_json(index_path, index)
-            self._quality_control(todo, index, folder)
+            for job in recheck:
+                entry = index[str(job["id"])]
+                for field in ("heard", "cer", "qc_warning"):
+                    entry.pop(field, None)
+                entry["qc_key"] = None
+            self._quality_control(active + recheck, index, folder)
+            for job in active + recheck:
+                index[str(job["id"])]["qc_key"] = self.qc_key
+            if legacy_file.exists() and all("qc_key" in e for e in index.values()):
+                legacy_file.unlink(missing_ok=True)
         finally:
             self.engine.unload()
             if self.listener:
@@ -717,6 +799,15 @@ def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
             index.pop(k, None)
         write_json(work / "tts" / "index.json", index)
     total = sum(e.get("duration", 0) for e in index.values())
+    sample = {k: e for k, e in index.items() if not e.get("qc_warning") and e.get("syllables", 0) >= 5
+              and e.get("duration", 0) > 0}
+    rate = synth._rate(sample)
+    rate_path = work / "tts" / "rate.json"
+    if rate and not synth.engine.use_ref_audio and len(sample) >= 10:
+        write_json(rate_path, {"voice": synth.engine.voice, "mode": synth.engine.mode,
+                               "rate": round(rate, 3), "samples": len(sample)})
+    else:
+        rate_path.unlink(missing_ok=True)
     warn = sum(1 for e in index.values() if e.get("qc_warning"))
     log.info("TTS xong: %d câu, %.0f giây tiếng Việt%s.", len(jobs), total,
              f", {warn} câu cần nghe lại" if warn else "")

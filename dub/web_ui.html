@@ -217,6 +217,12 @@
   .stat-sub {font-size:12px;color:var(--text-tertiary)}
   /* Transcript, translation and publishing */
   .grid-2 {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+  #sourceReview {margin-bottom:16px;padding:13px 17px;font-size:13px}
+  #sourceReview summary {cursor:pointer;font-weight:600;color:var(--deep)}
+  #sourceList {max-height:320px;overflow:auto;margin:12px 0}
+  #sourceList label {display:grid;grid-template-columns:95px 1fr;align-items:center;gap:8px;padding:5px 0}
+  #sourceList textarea {font-size:13px;padding:7px;min-height:38px}
+  #sourceNotes {color:var(--warn-text);max-height:100px;overflow:auto;margin-top:8px}
   .banner {padding:14px 16px;background:var(--soft);color:var(--deep);border-radius:12px;margin-bottom:16px;font-size:13px}
   .banner-body {flex:1;flex-wrap:nowrap}
   .banner.is-warn {margin:8px 0 0;background:#fff4e3;font-size:12px;color:var(--warn-text)}
@@ -660,6 +666,15 @@
     <!-- ============ TAB 3: MANUAL TRANSLATION & IPA AUDIT ============ -->
     <div class="content" id="tab-manual" style="display:none">
       <div class="container">
+        <details class="card" id="sourceReview" hidden>
+          <summary id="sourceTitle">Kiểm tra lời gốc</summary>
+          <div id="sourceNotes"></div>
+          <div id="sourceList"></div>
+          <div class="row-between">
+            <span id="sourceHint" class="dim"></span>
+            <button class="btn btn-secondary btn-sm" id="saveSource" onclick="saveSource()">Lưu lời gốc và tạo prompt</button>
+          </div>
+        </details>
         <div class="grid-2">
           <!-- Left: 2-Step Guided Translation -->
           <div class="card">
@@ -744,7 +759,7 @@
             </div>
 
             <div class="card-footer">
-              <span class="dim" style="font-size:11.5px">Bấm <b>Sửa</b> ở bảng trên để chèn nhanh thuật ngữ</span>
+              <span class="dim" id="ipaImpact" aria-live="polite" style="font-size:12px"></span>
               <button class="btn btn-accent-soft" onclick="savePhonemes()">
                 <svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
                 Lưu &amp; Kiểm tra IPA
@@ -931,6 +946,7 @@ let state = {
   filter: 'all',
   ipaFilter: 'all',
   edits: {},
+  sourceEdits: {},
   replyDirty: false,
   phonemesDirty: false,
   qcFixDirty: false,
@@ -1027,7 +1043,8 @@ function setMixMode(mode){
 
 /* ================= BOOTSTRAP & SIDEBAR ================= */
 function hasUnsavedDrafts(){
-  return Object.keys(state.edits).length > 0 || state.replyDirty || state.phonemesDirty || state.qcFixDirty || state.pubReplyDirty;
+  return Object.keys(state.edits).length > 0 || Object.keys(state.sourceEdits).length > 0 ||
+    state.replyDirty || state.phonemesDirty || state.qcFixDirty || state.pubReplyDirty;
 }
 
 async function refreshAll(opts={}){
@@ -1239,7 +1256,7 @@ function renderProjects(){
   }
   box.innerHTML = list.map(p => {
     const current = p.id === state.curId;
-    const caption = p.has_dubbed ? (p.qc_pass_rate == null ? 'MP4' : 'QC ' + p.qc_pass_rate + '%') : p.has_translated ? 'Chờ đọc' : 'Chờ dịch';
+    const caption = p.needs_export ? 'Cần xuất lại' : p.has_dubbed ? (p.qc_pass_rate == null ? 'MP4' : 'QC ' + p.qc_pass_rate + '%') : p.has_translated ? 'Chờ đọc' : 'Chờ dịch';
     const key = 'thumb-' + p.id;
     return `
       <div class="proj-item ${current ? 'active' : ''}" data-vid="${esc(p.id)}">
@@ -1370,7 +1387,7 @@ function updateStageVideo(p){
 function updateTabBadges(p){
   const qcFlagged = (p.rows || []).filter(r => r.manual_review).length;
   const bQC = document.getElementById('badgeQC');
-  if((p.rows || []).length){
+  if(p.qc && (p.rows || []).length){
     bQC.style.display = 'inline-block';
     bQC.textContent = qcFlagged > 0 ? String(qcFlagged) : 'OK';
     bQC.className = 'tab-badge ' + (qcFlagged > 0 ? 'is-warn' : 'is-ok');
@@ -1380,7 +1397,7 @@ function updateTabBadges(p){
 
   const ipaFlagged = p.terms_audit?.flagged ?? 0;
   const bIPA = document.getElementById('badgeIPA');
-  if(p.prompt_text && !(p.rows || []).length){
+  if(p.source_mismatch || (p.prompt_text && !(p.rows || []).length)){
     bIPA.style.display = 'inline-block';
     bIPA.textContent = 'Chờ dán';
     bIPA.className = 'tab-badge is-info';
@@ -1395,7 +1412,15 @@ function updateTabBadges(p){
 
 function renderNextStepBanner(p){
   const box = document.getElementById('nextStepBanner');
-  if(p.prompt_text && !(p.rows || []).length){
+  if(p.source_mismatch){
+    box.style.display = 'flex';
+    box.className = 'banner';
+    const n = p.pending_ids?.length;
+    const msg = n ? 'Cần dịch bổ sung ' + n + ' câu. Các câu còn khớp sẽ được giữ lại.'
+      : 'Lời gốc đã đổi. Hãy tạo lại prompt để đồng bộ bản dịch trước khi xuất.';
+    box.innerHTML = '<div class="banner-body">' + msg + '</div>' +
+      '<button class="btn btn-primary btn-sm" onclick="switchTab(\'manual\')">Mở Dịch &amp; IPA</button>';
+  } else if(p.prompt_text && !(p.rows || []).length){
     box.style.display = 'flex';
     box.className = 'banner';
     box.innerHTML = `
@@ -1410,7 +1435,7 @@ function renderNextStepBanner(p){
     box.innerHTML = `
       <div class="banner-body">
         <svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-        <span><b>Đã có ${p.rows.length} câu dịch nhưng chưa dựng video.</b> Bấm để chạy TTS, căn thời gian và xuất <code>dubbed.mp4</code>.</span>
+        <span><b>${p.flags?.needs_export ? 'Cần xuất lại video sau khi chỉnh sửa.' : 'Đã có ' + p.rows.length + ' câu dịch.'}</b> Bấm để chạy TTS, căn thời gian và xuất <code>dubbed.mp4</code>.</span>
       </div>
       <button class="btn btn-primary btn-sm" onclick="runCurrentFull()">Chạy TTS &amp; Xuất MP4</button>`;
   } else {
@@ -1440,6 +1465,8 @@ async function selectProject(vid, opts={}){
   state.curId = vid;
   if(!preserveDrafts){
     state.edits = {};
+    state.sourceEdits = {};
+    byId('sourceReview').open = false;
     state.replyDirty = false;
     state.phonemesDirty = false;
     state.qcFixDirty = false;
@@ -1453,6 +1480,18 @@ async function selectProject(vid, opts={}){
   }
   stopLineAudio();
   updateUnsavedPill();
+  const item = state.projects.find(project => project.id === vid);
+  if(item) Object.assign(item, {
+    has_dubbed: p.flags.has_dubbed, needs_export: p.flags.needs_export,
+    has_translated: !!p.rows?.length, qc_pass_rate: p.qc?.pass_rate, qc_failed: p.qc?.failed
+  });
+  byId('btnPreviewMix').disabled = !p.flags.has_voice_track;
+  if(!sameProject || !p.flags.has_voice_track){
+    const preview = byId('previewAudio');
+    preview.pause();
+    preview.removeAttribute('src');
+    preview.style.display = 'none';
+  }
   renderProjects();
 
   state.proj = p;
@@ -1637,7 +1676,7 @@ function renderSentences(){
         </td>
         <td>
           <div class="row" style="gap:5px">
-            <span class="chip-mini ${r.manual_review ? 'chip-warn' : 'chip-ok'}">${r.manual_review ? 'Xem lại' : 'Đạt'}</span>
+            <span class="chip-mini ${r.passed == null ? 'chip-info' : r.manual_review ? 'chip-warn' : 'chip-ok'}">${r.edited ? 'Cần đọc lại' : r.passed == null ? r.has_wav ? 'Chưa kiểm tra' : 'Chưa đọc' : r.manual_review ? 'Xem lại' : 'Đạt'}</span>
             <span class="mono num muted" style="font-size:11.5px">R=${r.ratio ?? '—'}</span>
           </div>
           <div class="ratio-bar" title="Tỷ lệ thời lượng đọc thực tế / khung mục tiêu (chuẩn 0.90–1.05)">
@@ -1650,6 +1689,7 @@ function renderSentences(){
         <td><div class="en-text">${esc(r.en)}</div></td>
         <td>
           <textarea class="vi-edit ${isDirty ? 'is-dirty' : ''}" rows="${Math.max(2, Math.min(6, Math.ceil((val.length || 1) / 44)))}" data-sid="${r.id}" oninput="onEditSentence(${r.id}, this)">${esc(val)}</textarea>
+          ${r.has_wav && r.spoken_vi && r.spoken_vi !== r.vi ? '<div class="dim">Bản đọc · ' + esc(r.spoken_vi) + '</div>' : ''}
         </td>
       </tr>`;
   }).join('');
@@ -1694,10 +1734,29 @@ function setIpaFilter(f){
   renderTerms();
 }
 
+let ipaTimer, ipaRequest = 0;
 function validatePhonemesJson(){
+  clearTimeout(ipaTimer);
+  const request = ++ipaRequest;
+  const label = byId('ipaImpact');
+  label.textContent = 'Bấm Sửa ở bảng trên để chèn thuật ngữ';
   const badge = document.getElementById('ipaJsonState');
   try{
-    JSON.parse(document.getElementById('phonemesBox').value || '{}');
+    const phonemes = JSON.parse(byId('phonemesBox').value || '{}');
+    if(!phonemes || Array.isArray(phonemes) || typeof phonemes !== 'object') throw new Error();
+    if(state.phonemesDirty){
+      label.textContent = 'Đang kiểm tra các câu bị ảnh hưởng…';
+      const id = state.curId;
+      ipaTimer = setTimeout(async () => {
+        try{
+          const data = await api('/api/project/' + encodeURIComponent(id) + '/phonemes', {
+            method:'POST', body:JSON.stringify({phonemes,preview:true})
+          });
+          if(request === ipaRequest && id === state.curId)
+            label.textContent = 'Thay đổi IPA ảnh hưởng ' + data.affected_ids.length + ' / ' + state.proj.rows.length + ' câu';
+        }catch(e){ if(request === ipaRequest) label.textContent = e.message; }
+      }, 550);
+    }
     badge.className = 'pill pill-ok';
     badge.textContent = 'JSON hợp lệ';
     return true;
@@ -1729,12 +1788,65 @@ function insertIpaTerm(idx){
   }
 }
 
+function renderSource(p){
+  const rows = p.source_rows || [];
+  byId('sourceReview').hidden = !rows.length;
+  const review = p.asr_review || {};
+  const removed = review.quarantined || [];
+  const terms = review.uncertain_terms || [];
+  const notes = [...removed.map(s => fmtT(s.start) + ' · Tạm loại — ' + s.text),
+    ...(review.warnings || []).map(s => fmtT(s.start) + ' · Cần nghe lại — ' + s.text),
+    ...(review.recovered || []).map(s => fmtT(s.start) + ' · Đã nhận dạng lại — ' + s.replacement)];
+  byId('sourceTitle').textContent = 'Kiểm tra lời gốc · ' + rows.length + ' câu' +
+    (notes.length ? ' · ' + notes.length + ' đoạn cần xem' : '') +
+    (terms.length ? ' · ' + terms.length + ' từ chưa chắc chắn' : '');
+  byId('sourceNotes').innerHTML = notes.map(n => '<div>' + esc(n) + '</div>').join('');
+  byId('sourceList').innerHTML = rows.map(s => {
+    const uncertain = terms.filter(t => t.start >= s.start && t.start < s.end).map(t => t.term);
+    const warning = uncertain.length ? '<div class="issue-tag">' + esc(uncertain.join(', ')) + '</div>' : '';
+    return '<label><span>#' + s.id + ' · ' + fmtT(s.start) + warning + '</span>' +
+      '<textarea rows="2" aria-label="Lời gốc câu ' + s.id + '" data-source-id="' + s.id + '">' +
+      esc(state.sourceEdits[s.id] ?? s.text) + '</textarea></label>';
+  }).join('');
+  byId('sourceList').oninput = ({target}) => {
+    const id = Number(target.dataset.sourceId);
+    const row = rows.find(s => s.id === id);
+    if(!row) return;
+    if(row.text === target.value.trim()) delete state.sourceEdits[id];
+    else state.sourceEdits[id] = target.value;
+    byId('saveSource').disabled = !Object.keys(state.sourceEdits).length;
+  };
+  byId('saveSource').disabled = !Object.keys(state.sourceEdits).length;
+  byId('sourceHint').textContent = p.pending_ids?.length
+    ? 'Chỉ dịch các ID ' + p.pending_ids.join(', ') : 'Giữ nguyên các mốc thời gian khi sửa lời.';
+}
+
+async function saveSource(){
+  const id = state.curId;
+  if(state.replyDirty || Object.keys(state.edits).length)
+    return toast('Hãy lưu hoặc bỏ bản dịch đang sửa trước khi đổi lời gốc.',false);
+  try{
+    byId('saveSource').disabled = true;
+    await api('/api/project/' + encodeURIComponent(id) + '/source', {
+      method:'POST', body:JSON.stringify({updates:state.sourceEdits, revision:state.proj.source_revision})
+    });
+    if(state.curId !== id) return;
+    state.sourceEdits = {};
+    byId('sourceReview').open = false;
+    await refreshAll({preserveDrafts:true});
+    toast('Đã lưu lời gốc. Hãy sao chép prompt mới để dịch.');
+  }catch(e){ toast(e.message,false); }
+  finally{ byId('saveSource').disabled = !Object.keys(state.sourceEdits).length; }
+}
+
 function renderManual(preserved={}){
   const p = state.proj;
   if(!p) return;
+  renderSource(p);
   const pt = p.prompt_text || '';
   document.getElementById('promptBox').value = pt;
-  document.getElementById('promptStats').textContent = pt ? `(${(pt.length/1024).toFixed(1)} KB)` : '(chưa tạo)';
+  byId('promptStats').textContent = p.pending_ids?.length ? '· Bổ sung ' + p.pending_ids.length + ' câu' :
+    pt ? '(' + (pt.length/1024).toFixed(1) + ' KB)' : '(chưa tạo)';
 
   const styleSel = document.getElementById('promptStyle');
   if(styleSel && state.stylePresets){
@@ -1888,6 +2000,8 @@ async function previewMix(){
       }),
     });
     if(state.curId !== project) return;
+    if(res.stale || !state.proj?.flags.has_voice_track)
+      return toast('Cần xuất lại giọng Việt trước khi nghe thử.', false);
     const a = document.getElementById('previewAudio');
     a.src = res.url;
     a.style.display = 'block';
@@ -1895,7 +2009,7 @@ async function previewMix(){
     toast('Đã tạo đoạn nghe thử 15 giây');
   }catch(e){ toast(e.message, false); }
   finally{
-    btn.disabled = false;
+    btn.disabled = !state.proj?.flags.has_voice_track;
     btn.innerHTML = prevLabel;
   }
 }
@@ -2034,6 +2148,7 @@ async function regeneratePrompt(){
       state.proj.prompt_text = pt;
       state.proj.project_config = {...(state.proj.project_config || {}), style: res.style, topic: res.topic};
     }
+    if(state.proj?.source_mismatch) await refreshAll({preserveDrafts:true});
     toast(`Đã tạo lại Prompt (${res.style}${res.topic ? ' · glossary ' + res.topic : ''})!`);
   }catch(e){ toast(e.message, false); }
 }
@@ -2091,13 +2206,14 @@ async function importReply(andRun=false){
 async function savePhonemes(){
   if(!state.curId) return;
   if(!validatePhonemesJson()) return toast('JSON bảng phonemes đang sai cú pháp.', false);
+  clearTimeout(ipaTimer);
   try{
     const obj = JSON.parse(document.getElementById('phonemesBox').value || '{}');
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/phonemes`, {
       method:'POST',
       body:JSON.stringify({phonemes: obj}),
     });
-    toast(`Đã lưu ${res.count} mục IPA và chạy kiểm toán lại!`);
+    toast(`Đã lưu ${res.count} mục IPA · ${res.affected_ids.length} câu bị ảnh hưởng.`);
     state.phonemesDirty = false;
     await selectProject(state.curId, {preserveDrafts: true, force: true});
   }catch(e){ toast('Lỗi JSON/IPA: ' + e.message, false); }

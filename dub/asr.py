@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import tempfile
 import time
 from pathlib import Path
 
 from dub.subtitles import cues_to_asr, parse_vtt
-from dub.utils import cuda_available, free_gpu, log, media_duration, read_json, setup_cuda_dlls, write_json
+from dub.utils import cuda_available, free_gpu, log, media_duration, read_json, run_ffmpeg, setup_cuda_dlls, write_json
 
 
 def load_whisper(model: str, device: str = "cuda", compute_type: str = "int8_float16"):
@@ -95,6 +96,63 @@ def _transcribe(model, audio: Path, cfg: dict, initial_prompt: str | None = None
     return {"language": info.language, "duration": info.duration, "segments": out}
 
 
+def suspect_segments(segments: list[dict], spans: list[dict]) -> dict[int, dict]:
+    """Không bỏ câu chỉ vì lặp từ, thiếu VAD hay độ tin cậy thấp."""
+    suspects = {}
+    for i, s in enumerate(segments):
+        words = s.get("words") or []
+        n = len(words)
+        if not n:
+            continue
+        start, end = words[0]["start"], words[-1]["end"]
+        dense = n >= 3 and end - start < n / 9
+        collapsed = sum(w["end"] - w["start"] <= 0.015 for w in words) >= n / 2
+        low = sum(w.get("p", 1) for w in words) / n < 0.45
+        outside = bool(spans) and not any(sp["start"] < end and sp["end"] > start for sp in spans)
+        text = s.get("text", "").strip().casefold()
+        repeat = bool(text) and any(
+            0 <= j < len(segments) and segments[j].get("text", "").strip().casefold() == text
+            and abs(segments[j]["start"] - s["start"]) < 2 for j in (i - 1, i + 1)
+        )
+        if dense or (outside and (repeat or low)):
+            reasons = [name for flag, name in ((dense, "dày từ"), (collapsed, "mốc từ trùng"),
+                       (repeat, "lặp"), (outside, "ngoài vùng thoại"), (low, "độ tin cậy thấp")) if flag]
+            suspects[i] = {"start": start, "end": end, "text": s.get("text", ""), "reasons": reasons,
+                           "quarantine": dense and collapsed and (repeat or low or outside or n >= 6)}
+    return suspects
+
+
+def _retry_suspects(model, audio: Path, cfg: dict, result: dict, spans: list[dict]) -> None:
+    """Nhận dạng lại cục bộ, bỏ ngữ cảnh cũ. Giữ nguyên segments gốc để có thể phục hồi."""
+    segments = result["segments"]
+    suspects = suspect_segments(segments, spans)
+    for i in list(suspects)[:max(0, int(cfg.get("review_retries", 8)))]:
+        s = segments[i]
+        start = max(s["start"] - 0.6, segments[i - 1]["end"] if i else 0)
+        end = min(s["end"] + 0.6, segments[i + 1]["start"] if i + 1 < len(segments) else result["duration"])
+        if not 0.5 <= end - start <= 15:
+            continue
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                clip = Path(tmp) / "retry.wav"
+                run_ffmpeg(["-ss", str(start), "-i", audio, "-t", str(end - start),
+                            "-ar", "16000", "-ac", "1", clip], "cắt đoạn nhận dạng lại")
+                retry = _transcribe(model, clip, {**cfg, "condition_on_previous_text": False})
+            words = [{**w, "start": round(start + w["start"], 3), "end": round(start + w["end"], 3)}
+                     for seg in retry["segments"] for w in seg["words"]]
+            if not words or words[-1]["end"] > end + 0.001 or words[0]["start"] < start - 0.001:
+                continue
+            if words[-1]["end"] - words[0]["start"] < max(0.15, len(words) / 8):
+                continue
+            if sum(w.get("p", 0) for w in words) / len(words) < 0.7:
+                continue
+            if spans and not any(sp["start"] < words[-1]["end"] and sp["end"] > words[0]["start"] for sp in spans):
+                continue
+            result.setdefault("retry_words", {})[str(i)] = words
+        except (RuntimeError, OSError, ValueError) as exc:
+            log.warning("Không nhận dạng lại được đoạn %.2fs (%s), giữ kết quả kiểm tra ban đầu.", start, exc)
+
+
 def run(work: Path, cfg: dict, root: Path | None = None, topic: str | None = None) -> None:
     from dub.vad import run_vad, snap_segments_to_vad
 
@@ -139,11 +197,12 @@ def run(work: Path, cfg: dict, root: Path | None = None, topic: str | None = Non
             free_gpu()
             model = load_whisper(name, "cpu", "int8")
             result = _transcribe(model, asr_audio, cfg, initial_prompt=prompt)
+        if vad_spans and snap_max > 0:
+            result["segments"] = snap_segments_to_vad(result["segments"], vad_spans, max_shift=snap_max)
+        _retry_suspects(model, asr_audio, cfg, result, vad_spans)
     finally:
         model = None
         free_gpu()
-    if vad_spans and snap_max > 0:
-        result["segments"] = snap_segments_to_vad(result["segments"], vad_spans, max_shift=snap_max)
     result["model"] = name
     result["audio_source"] = asr_audio.name
     write_json(work / "asr.json", result)

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from dub import sync
 
 from dub.utils import (WorkLockError, delete_project, ffmpeg_exe, log, project_disk_usage, read_json,
                        read_wav, resolve_project_dir, rms_db, work_lock, write_json)
@@ -243,12 +244,16 @@ def list_projects(work_root: Path) -> list[dict]:
             continue
         meta = read_json(d / "meta.json") if (d / "meta.json").exists() else {}
         qc = read_json(d / "qc_report.json") if (d / "qc_report.json").exists() else None
+        status = sync.render_state(d)
+        if status["stale"]:
+            qc = None
         out.append({
             "id": d.name,
             "title": meta.get("title") or d.name,
             "channel": meta.get("channel") or "",
             "duration": round(float(meta.get("duration") or 0.0), 1),
-            "has_dubbed": (d / "out" / "dubbed.mp4").exists(),
+            "has_dubbed": status["has_dubbed"],
+            "needs_export": status["needs_export"],
             "has_translated": (d / "translated.json").exists(),
             "qc_pass_rate": qc.get("pass_rate") if qc else None,
             "qc_failed": qc.get("failed") if qc else None,
@@ -358,13 +363,13 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     from fastapi import Body, FastAPI, HTTPException
     from fastapi.responses import FileResponse, HTMLResponse
 
-    from dub.cli import load_project_config, save_project_config
+    from dub.cli import apply_project_config, load_project_config, save_project_config, translation_timing
     from dub.prosody import infer_speaker_gender
     from dub.publish import apply_publish_llm, export_publish_prompt, run_publish_pack
     from dub.translate import (STYLE_PRESETS, apply_partial_reply, available_topics, export_manual_prompt,
                                export_qc_fix_prompt, import_manual_reply, load_terms, normalize_style_config,
-                               save_terms_to_glossary)
-    from dub.tts import audit_terms, list_vieneu_voices_meta
+                               save_rows, save_terms_to_glossary)
+    from dub.tts import audit_terms, effective_text, list_vieneu_voices_meta
 
     app_root = (root or ROOT).resolve()
     cfg_path = (config_path or (app_root / "config.yaml")).resolve()
@@ -456,6 +461,24 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         yt_meta = read_json(work / "out" / "youtube_meta.json") if (work / "out" / "youtube_meta.json").exists() else None
         prompt_p = work / "manual" / "prompt.txt"
         reply_p = work / "manual" / "reply.txt"
+        manifest = work / "manual/source.json"
+        src_state = read_json(manifest) if manifest.is_file() else {}
+        sentences = read_json(work / "sentences.json") if (work / "sentences.json").exists() else []
+        review = read_json(work / "asr_review.json") if (work / "asr_review.json").exists() else {}
+        pending = src_state.get("pending", [])
+        mismatch = bool(rows and (work / "sentences.json").exists() and not sync.matches_source(sentences, rows))
+        shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
+        if pending:
+            prompt_p = work / "manual/missing.txt"
+        reply_text = reply_p.read_text(encoding="utf-8-sig") if reply_p.exists() else ""
+        if src_state.get("stale_reply") == sync.digest(reply_text):
+            reply_text = ""
+        status = sync.render_state(work, mismatch=mismatch)
+        dirty = set(status["dirty_ids"])
+        if status["stale"]:
+            qc = None
+        if mismatch or (status["stale"] and not dirty):
+            dirty.update(r["id"] for r in rows)
 
         tl_by = {t["id"]: t for t in tl}
         qc_by = {s["id"]: s for s in (qc.get("segments") or [])} if qc else {}
@@ -463,14 +486,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         merged_rows = []
         for r in rows:
             sid = r["id"]
-            t = tl_by.get(sid, {})
+            t = {} if sid in dirty else tl_by.get(sid, {})
             q = qc_by.get(sid, {})
             p = pr_by.get(str(sid), {})
             tl_file = t.get("file")
             raw_rel = f"tts/{sid:04d}.wav"
             play_file = (
                 tl_file if (tl_file and (work / tl_file).is_file())
-                else (raw_rel if (work / raw_rel).is_file() else None)
+                else (raw_rel if sid not in dirty and (work / raw_rel).is_file() else None)
             )
             merged_rows.append({
                 "id": sid,
@@ -484,7 +507,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "is_anchor": t.get("is_anchor", False),
                 "style": p.get("style", "neutral"),
                 "pitch_st": t.get("pitch_st", 0.0),
-                "passed": q.get("passed", True),
+                "passed": q.get("passed"),
+                "edited": sid in dirty,
+                "spoken_vi": effective_text(r, shortened),
                 "manual_review": q.get("manual_review", False),
                 "issues": q.get("issues", []),
                 "has_wav": play_file is not None,
@@ -512,6 +537,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "meta": meta,
             "disk_bytes": disk_bytes,
             "rows": merged_rows,
+            "source_rows": sentences,
+            "source_revision": sync.digest(sentences),
+            "asr_review": review,
+            "pending_ids": pending,
+            "source_mismatch": mismatch,
             "qc": {k: v for k, v in qc.items() if k != "segments"} if qc else None,
             "anchors": {"scenes": len(anchors.get("scene_times", [])), "anchors": len(anchors.get("anchor_ids", []))} if anchors else None,
             "prosody": {"baseline": prosody.get("baseline"), "styles": prosody.get("style_counts")} if prosody else None,
@@ -522,10 +552,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "phonemes": phonemes,
             "youtube_meta": yt_meta,
             "prompt_text": prompt_p.read_text(encoding="utf-8") if prompt_p.exists() else "",
-            "reply_text": reply_p.read_text(encoding="utf-8") if reply_p.exists() else "",
+            "reply_text": reply_text,
             "flags": {
-                "has_dubbed": (work / "out" / "dubbed.mp4").exists(),
-                "has_voice_track": (work / "vi_voice.wav").exists(),
+                "has_dubbed": status["has_dubbed"],
+                "needs_export": status["needs_export"] or mismatch,
+                "has_voice_track": (work / "vi_voice.wav").exists() and not status["needs_export"] and not status["stale"],
                 "has_stems": (work / "stems" / "no_vocals.wav").exists(),
             },
         }
@@ -595,7 +626,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 background_volume=body.get("background_volume"),
                 weak_background_volume=body.get("weak_background_volume"),
             )
-            return {"ok": True, "url": f"/api/media/{vid}/out/{out_mp3.name}?t={int(time.time() * 1000)}"}
+            status = sync.render_state(work)
+            return {"ok": True, "stale": status["stale"] or status["needs_export"],
+                    "url": f"/api/media/{vid}/out/{out_mp3.name}?t={int(time.time() * 1000)}"}
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -607,7 +640,6 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 tr_p = work / "translated.json"
                 if not tr_p.exists():
                     raise FileNotFoundError("Chưa có translated.json")
-                shutil.copyfile(tr_p, work / "translated.prev.json")
                 updates = body.get("updates") or {}
                 rows = read_json(tr_p)
                 changed = 0
@@ -618,26 +650,59 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                         if new_vi and new_vi != r.get("vi"):
                             r["vi"] = new_vi
                             changed += 1
-                write_json(tr_p, rows)
+                if changed:
+                    save_rows(work, rows)
                 return {"ok": True, "changed": changed}
         except WorkLockError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/project/{vid}/source")
+    def api_edit_source(vid: str, body: dict = Body(...)):
+        try:
+            work = _safe_work(_work_root(), vid)
+            with work_lock(work):
+                path = work / "sentences.json"
+                sentences = read_json(path)
+                if body.get("revision") and body["revision"] != sync.digest(sentences):
+                    raise ValueError("Lời gốc vừa thay đổi. Hãy tải lại dự án.")
+                by_id = {str(s["id"]): s for s in sentences}
+                for sid, value in body["updates"].items():
+                    if sid not in by_id or not isinstance(value, str) or not value.strip():
+                        raise ValueError(f"Câu gốc {sid} không hợp lệ.")
+                    by_id[sid]["text"] = value.strip()
+                if sentences != read_json(path):
+                    shutil.copyfile(path, work / "sentences.prev.json")
+                    write_json(path, sentences)
+                cfg = apply_project_config(_load_cfg(), work)
+                export_manual_prompt(work, app_root, translation_timing(work, cfg), cfg.get("topic"),
+                                     engine="vieneu", style=(cfg.get("translate") or {}).get("style"))
+                return {"ok": True}
+        except WorkLockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/project/{vid}/phonemes")
     def api_save_phonemes(vid: str, body: dict = Body(...)):
         from dub.textnorm import sanitize_ipa
+        from dub.translate import save_phonemes
+        from dub.tts import affected_ipa_ids
 
         try:
             work = _safe_work(_work_root(), vid)
             with work_lock(work):
                 raw_p = body.get("phonemes") or {}
                 clean = {str(k).strip(): sanitize_ipa(str(v)) for k, v in raw_p.items() if str(k).strip() and sanitize_ipa(str(v))}
-                write_json(work / "phonemes.json", clean)
-                cfg = _load_cfg()
+                cfg = apply_project_config(_load_cfg(), work)
+                affected = affected_ipa_ids(work, app_root, cfg.get("tts") or {}, clean)
+                if body.get("preview"):
+                    return {"affected_ids": affected}
+                save_phonemes(work, app_root, clean)
+                sync.mark_edited(work, affected, checked_ipa=True)
                 rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if (work / "translated.json").exists() else None
-                return {"ok": True, "count": len(clean), "terms_audit": rep}
+                return {"ok": True, "count": len(clean), "affected_ids": affected, "terms_audit": rep}
         except WorkLockError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
@@ -662,7 +727,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
                 eff_topic = proj_ov.get("topic") if "topic" in proj_ov else (cfg.get("topic") or None)
                 prompt_p, _ = export_manual_prompt(
-                    work, app_root, align_cfg=cfg.get("align"), topic=eff_topic or None,
+                    work, app_root, align_cfg=translation_timing(work, apply_project_config(cfg, work)), topic=eff_topic or None,
                     engine="vieneu", style=eff_style,
                 )
                 return {
@@ -716,7 +781,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 eff_topic = proj_ov.get("topic") if "topic" in proj_ov else (cfg.get("topic") or None)
                 res = import_manual_reply(
                     work, app_root, reply_path=reply_p,
-                    align_cfg=cfg.get("align"), topic=eff_topic or None, engine="vieneu",
+                    align_cfg=translation_timing(work, apply_project_config(cfg, work)), topic=eff_topic or None, engine="vieneu",
                     style=eff_style,
                 )
                 rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if res.get("ok") else None

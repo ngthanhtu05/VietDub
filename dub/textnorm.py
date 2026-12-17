@@ -464,11 +464,25 @@ def _en_word_syllables(word: str) -> int:
     return max(1, n)
 
 
-def count_syllables_bilingual(text: str) -> int:
+def count_syllables_bilingual(text: str, phonemes: dict[str, str] | None = None) -> int:
     """Đếm âm tiết cho câu song ngữ Việt–Anh (từ tiếng Anh đa âm tiết như Application được tính đúng số âm)."""
     clean = EMOTION_CUES_RE.sub(" ", text)
     expanded = expand_numbers(clean)
     total = 0
+    if phonemes:
+        # Mỗi hạt nhân nguyên âm là một âm tiết. Giữ nguyên nguyên âm đôi của tiếng Anh.
+        alts = "|".join(re.escape(k) for k in sorted(phonemes, key=len, reverse=True))
+
+        def count_ipa(match):
+            nonlocal total
+            ipa = phonemes.get(match[0].lower(), "")
+            nuclei = re.findall(r"eɪ|aɪ|ɔɪ|aʊ|oʊ|əʊ|[aeiouɑæɒɛɪɔʊʌəɚɜɝ]", ipa)
+            if not nuclei:
+                return match[0]
+            total += len(nuclei)
+            return " "
+
+        expanded = re.sub(r"(?<!\w)(?<!\w['’])(?:" + alts + r")(?!['’]?\w)", count_ipa, expanded, flags=re.I)
     for tok in re.findall(r"[^\W\d_]+", expanded):
         if tok.isascii() and (len(tok) >= 5 or (tok.isupper() and 2 <= len(tok) <= 4)):
             total += _en_word_syllables(tok)

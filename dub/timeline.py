@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from dub.utils import ffmpeg_exe, log, media_duration, read_json, write_json
-from dub.vad import smart_min_gap
+from dub.vad import source_gap
 
 
 # ---------------------------------------------------------------- nhận diện mốc quan trọng (anchors)
@@ -306,7 +306,7 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
     for i, s in enumerate(sentences):
         nxt = total if i + 1 >= n_all else float(sentences[i + 1]["start"])
         orig_gap = max(0.0, nxt - float(s["end"]))
-        gaps_after.append(smart_min_gap(str(s.get("vi") or s.get("text") or ""), orig_gap, cfg))
+        gaps_after.append(source_gap(s, orig_gap, cfg))
 
     cursor = 0.0
     out: list[dict] = []

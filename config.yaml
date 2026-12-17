@@ -29,6 +29,7 @@ asr:
   # + dựa vào câu trước giữ được dấu câu (video Docker: 21% -> 88% đoạn có dấu câu, không lặp câu).
   # Nếu thấy Whisper lặp đi lặp lại một câu thì đặt condition_on_previous_text: false.
   condition_on_previous_text: true
+  # review_retries: 8     # số đoạn đáng ngờ tối đa thử lại bằng Whisper. Đặt 0 để tắt
   initial_prompt: "Hello, and welcome back. Today, we're going to talk about it. Let's get started!"
   use_human_subtitles: true  # nếu YouTube có phụ đề tiếng Anh do người làm (subs_en.vtt) thì dùng luôn, bỏ qua Whisper
   use_vocals: true           # khi có stems/vocals.wav (tách Demucs trước ASR ở chế độ long_tieng), ưu tiên nhận dạng trên giọng sạch
@@ -42,6 +43,7 @@ asr:
     snap_max_shift: 0.25       # dịch nhẹ mép start/end tối đa (giây) để bám sát lời nói thực tế
 
 segment:
+  # review_asr: false    # mặc định bật. Tắt để giữ cả mốc từ bất thường ghi trong asr_review.json
   max_pause: 0.85        # khoảng lặng (giây) giữa hai từ được coi là hết câu
   max_duration: 13.5     # câu dài hơn thì cắt ở dấu phẩy gần giữa nhất
   max_words: 45
@@ -108,6 +110,7 @@ align:
   # hoặc chạy "python -m dub measure-rate" rồi điền vào đây.
   syllables_per_second: null
   pre_shorten: true       # rút gọn ước lượng bằng LLM trước khâu TTS để tránh đọc lại câu dài ở align
+  # pre_expand: false    # mặc định bật khi pre_shorten bật và có LLM. Tắt nếu chỉ muốn rút ngắn
   min_syllable_ratio: 0.85     # sàn min_syllables (~85% khung gốc); 0.80 làm câu dịch chạm sàn đọc xong quá sớm -> im lặng dư
   target_syllable_ratio: 0.92  # mục tiêu target_syllables (~92% khung gốc): đo trên 520 câu VieNeu thật, vừa đầy nhịp vẫn còn hơi thở
   length_check_ratio: 0.80     # dịch thủ công: khi import chỉ cảnh báo câu ngắn hơn ~80% khung (xuất manual/fix_length.txt)

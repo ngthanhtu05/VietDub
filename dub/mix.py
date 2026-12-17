@@ -184,11 +184,14 @@ def _commit_mp4(tmp_path: Path, final_path: Path) -> Path:
 
 def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> None:
     from dub.tts import effective_text
+    from dub.sync import validate_timeline
 
     meta = read_json(work / "meta.json")
     total = float(meta["duration"])
     timeline = read_json(work / "timeline.json")
-    rows = {r["id"]: r for r in read_json(work / "translated.json")}
+    translated = read_json(work / "translated.json")
+    validate_timeline(work, translated, timeline, total)
+    rows = {r["id"]: r for r in translated}
     shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
     spoken = {sid: effective_text(r, shortened) for sid, r in rows.items()}
     prosody_path = work / "prosody.json"

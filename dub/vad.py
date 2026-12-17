@@ -152,13 +152,19 @@ def classify_pause(gap: float, prev_text: str = "", cfg_pause: dict | None = Non
     return "clause", round(min(max(g, clause_min), clause_max), 3)
 
 
+def source_gap(sentence: dict, orig_gap: float, cfg: dict) -> float:
+    """Dùng dấu câu gốc để giữ cùng ngân sách thời gian trước và sau khi dịch."""
+    text = sentence.get("en") or sentence.get("text") or sentence.get("vi") or ""
+    return smart_min_gap(text, orig_gap, cfg)
+
+
 def smart_min_gap(prev_text: str, orig_gap: float, cfg_align: dict | None = None) -> float:
     """Khoảng nghỉ tối thiểu thông minh sau một câu dựa trên dấu câu và khoảng lặng gốc.
 
     Khi `smart_pause` chưa bật (hoặc không có trong cfg) sẽ trả về `min_gap` cố định như cũ.
     """
     c = cfg_align or {}
-    base = float(c.get("min_gap", 0.08))
+    base = float(c.get("min_gap", 0.18))
     if not c.get("smart_pause", False):
         return base
     pause_cfg = c.get("pause", {}) if isinstance(c.get("pause"), dict) else {}

@@ -234,10 +234,36 @@ def build_sentences(words: list[dict], max_pause: float = 0.7, max_duration: flo
 
 
 def run(work: Path, cfg: dict) -> None:
+    from dub.asr import suspect_segments
+
     asr = read_json(work / "asr.json")
-    words = [w for seg in asr["segments"] for w in seg["words"]]
     vad_path = work / "vad.json"
     vad_segments = read_json(vad_path).get("speech_segments") if vad_path.exists() else None
+    review = cfg.get("review_asr", True) and asr.get("model") != "human_subtitles"
+    suspects = suspect_segments(asr["segments"], vad_segments or []) if review else {}
+    report = {"quarantined": [], "recovered": [], "warnings": [], "uncertain_terms": []}
+    words = []
+    for i, seg in enumerate(asr["segments"]):
+        item = suspects.get(i)
+        retry = (asr.get("retry_words") or {}).get(str(i)) if item else None
+        if retry:
+            report["recovered"].append({**item, "replacement": join_words(retry)})
+        elif item:
+            if item["quarantine"]:
+                report["quarantined"].append(item)
+                continue
+            report["warnings"].append(item)
+        for word in retry or seg["words"]:
+            words.append(word)
+            token = word["word"].strip(" .,!?")
+            if review and word.get("p", 1) < 0.45 and len(token) >= 3 and any(c.isupper() for c in token):
+                report["uncertain_terms"].append({"term": token, "start": word["start"], "p": word["p"]})
+    write_json(work / "asr_review.json", report)
+    if report["quarantined"]:
+        log.warning("Tạm loại %d đoạn Whisper bất thường. Xem asr_review.json để kiểm tra.",
+                    len(report["quarantined"]))
+    if not words:
+        raise ValueError("Không còn lời thoại hợp lệ, hãy kiểm tra asr.json và asr_review.json.")
     sentences = build_sentences(
         words,
         max_pause=float(cfg.get("max_pause", 0.85)),
