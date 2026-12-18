@@ -18,6 +18,7 @@ Không có lệnh phụ thì chạy cả pipeline. `<nguồn>` là link YouTube,
 | `check` | Kiểm tra môi trường | Không |
 | `voices` | Liệt kê giọng đọc | Không |
 | `web` | Mở giao diện web | Không |
+| `review-source` | Chuẩn bị, xem và duyệt sửa lời gốc | Khi cần nhận dạng |
 | `export-translate` | Tải, nhận dạng, tạo prompt dịch | Có |
 | `import-translate` | Nhập bản dịch từ ChatGPT, Claude | Chỉ khi có `--run` |
 | `audit-terms` | Kiểm tra phát âm từ tiếng Anh | Chỉ khi có `--preview` |
@@ -61,7 +62,17 @@ Tên khâu: `download`, `separate`, `asr`, `segment`, `translate`, `tts`, `align
 
 Mã kết thúc: `0` là thành công, `1` là lỗi, `130` là bạn bấm `Ctrl+C`.
 
-**Khi nguồn là file trên máy:** luôn dùng lại **đường dẫn file** cho mọi lệnh sau đó, không dùng tên thư mục trong `work/`. Hệ thống chỉ nhận dạng mã 11 ký tự của YouTube, tên khác sẽ bị coi là link và báo lỗi. Cũng vì vậy, các nút chạy trên web không dùng được cho loại dự án này. Nếu bạn dời file sang chỗ khác, video sẽ được nhập lại từ đầu.
+**Khi nguồn là file trên máy**, dùng đường dẫn khi nhập lần đầu. Dùng lại mã thư mục trong `work/` để mở dự án đã có.
+
+## `review-source`
+
+```powershell
+.venv\Scripts\python -m dub review-source "<link hoặc id>" --clip
+.venv\Scripts\python -m dub review-source "<id>" --preview
+.venv\Scripts\python -m dub review-source "<id>" --apply --ids 1 4 --clip
+```
+
+Lưu phản hồi vào `manual/source_reply.txt` trước khi xem. Chỉ duyệt các ID đã chọn. Khi bỏ `--ids`, mặc định chỉ duyệt sửa chữ có căn cứ và độ tin cậy cao. Sau khi duyệt, dùng prompt ② vừa tạo.
 
 ## `export-translate`
 
@@ -84,7 +95,7 @@ Nếu đã có bản dịch mà lời gốc thay đổi, lệnh này chỉ xuấ
 | Tham số | Ý nghĩa |
 |---|---|
 | File thứ hai | Đọc câu trả lời từ file khác thay cho `manual/reply.txt` |
-| `--run` | Nhập xong chạy tiếp tới MP4 |
+| `--run` | Tạo giọng và xuất, dừng trước bước trộn khi cần biên tập |
 
 ## `audit-terms`
 
@@ -117,7 +128,8 @@ Liệt kê từ tiếng Anh trong bản dịch và cách đọc. Kết quả lư
 | *(không có)* | Xuất prompt vào `manual/qc_fix_prompt.txt` |
 | `--clip` | Sao chép prompt |
 | `--apply` | Gộp câu trả lời từ `manual/qc_fix_reply.txt` |
-| `--run` | Dùng kèm `--apply`: đọc lại câu đã sửa và xuất MP4 |
+| `--content`, `--natural`, `--pronunciation` | ID sai nghĩa, thiếu tự nhiên hoặc sai phát âm do người dùng xác nhận |
+| `--run` | Dùng kèm `--apply` để đọc lại và kiểm tra. Nếu còn lỗi cần sửa lời, dừng trước khi trộn |
 
 ## `delete`
 

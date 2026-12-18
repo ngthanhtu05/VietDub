@@ -26,8 +26,9 @@ khung   = giờ kết thúc − giờ bắt đầu của câu gốc
 cửa sổ  = khung + phần được lấn sang khoảng lặng phía sau (tối đa 0,30 giây)
 
 max     = làm tròn xuống( cửa sổ × tốc độ đọc × 1,05 )
-target  = khung × tốc độ đọc × 0,92
-min     = số nhỏ nhất trong: khung × tốc độ đọc × 0,85
+sec     = thời lượng nói đã trừ phần nghỉ được VAD xác nhận
+target  = sec × tốc độ đọc × 0,92
+min     = số nhỏ nhất trong: sec × tốc độ đọc × 0,85
                              số từ tiếng Anh × 1,45
                              max − 2
 ```
@@ -74,7 +75,7 @@ Mẫu nằm ở [`prompts/manual_translate.md`](../../prompts/manual_translate.m
 | `{output_format}` | Định dạng JSON và cách viết IPA |
 | `{sentences}` | Mỗi dòng một câu JSON, kèm ngân sách âm tiết |
 
-LLM tự chọn cách dịch thuật ngữ dựa trên nội dung và đối tượng người xem. Khi dịch bổ sung, hãy dùng cùng cuộc trò chuyện để LLM tham khảo các câu trước.
+Python dò cảnh trước khi dịch và lưu các cụm câu, vị trí nghỉ cùng ngân sách âm tiết trong `timing_plan.json`. Prompt sử dụng ngữ cảnh đã duyệt ở lượt ① nếu có. Khi dịch bổ sung, câu trước và sau giúp giữ cách xưng hô. Chỉ trả các ID cần bổ sung.
 
 ### Phong cách
 
@@ -113,7 +114,7 @@ Hàm `validate_translation()` kiểm tra các điều máy đếm giỏi hơn ng
 | IPA | Có ký tự không hợp lệ |
 | Nội dung | Xem mục 6 |
 
-Các kiểm tra này chỉ cảnh báo, không tự sửa và không chặn. Nhóm xưng hô hay báo nhầm, vì nó đếm cả "chính mình" và coi "chúng tôi" (công ty của diễn giả) là trộn xưng hô.
+ID lạ, trùng trong cùng khối, câu trống hoặc sai phiên bản nguồn sẽ chặn nhập. Những cảnh báo ngôn ngữ và thời lượng chỉ để xem lại.
 
 ### Hai trường hợp dán `reply.txt`
 
@@ -138,7 +139,7 @@ Bản dịch đang dùng không bị thay cho tới khi đã đủ mọi câu.
 
 ## 5. Sửa độ dài câu
 
-Trước khi đọc, kiểm tra `manual/fix_length.txt` để xem các câu có thể lệch thời lượng. Sau khi đọc, `manual/retranslate_duration.txt` dùng số đo thực tế.
+`manual/fix_length.txt` chỉ dự báo thời lượng. Sau khi căn giờ, `manual/retranslate_duration.txt` và `manual/qc_fix_prompt.txt` dùng chung danh sách câu cần biên tập với số đo WAV thực tế.
 Trong tab **Lời thoại & QC**, tạo prompt sửa các câu bị gắn cờ, dán kết quả từ LLM và kiểm tra lại trước khi xuất MP4.
 Bạn cũng có thể dùng [lệnh `fix-qc`](12-tra-cuu-lenh.md#fix-qc).
 

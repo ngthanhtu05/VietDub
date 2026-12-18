@@ -122,10 +122,15 @@ def vad_silence_between(t1: float, t2: float, speech_spans: list[dict] | None) -
     return round(max(0.0, (t2 - t1) - speech), 3)
 
 
+def speech_spans(work: Path) -> list[dict]:
+    path = work / "vad.json"
+    data = read_json(path) if path.is_file() else {}
+    return (data.get("speech_segments") or []) if data.get("enabled", True) else []
+
+
 def with_pauses(work: Path, rows: list[dict]) -> list[dict]:
     """Đo khoảng nghỉ trong mốc thoại gốc. Không dùng đoạn thiếu tín hiệu làm bằng chứng nghỉ."""
-    path = work / "vad.json"
-    spans = (read_json(path).get("speech_segments") or []) if path.is_file() else []
+    spans = speech_spans(work)
     if not spans:
         return rows
     result = []
@@ -144,10 +149,11 @@ def with_pauses(work: Path, rows: list[dict]) -> list[dict]:
             result.append(row)
             continue
         tail = end - parts[-1][1]
-        internal = sum(c-b for (a, b), (c, d) in zip(parts, parts[1:])
-                       if c-b >= .30 and min(b-a, d-c) >= .16)
+        breaks = [(b, c) for (a, b), (c, d) in zip(parts, parts[1:])
+                  if c-b >= .30 and min(b-a, d-c) >= .16]
+        internal = sum(c-b for b, c in breaks)
         result.append({**row, "source_tail_ms": round(min(1.2, tail)*1000) if tail >= .18 else 0,
-                       "source_break_ms": round(internal*1000)})
+                       "source_break_ms": round(internal*1000), "source_breaks": breaks})
     return result
 
 
@@ -222,22 +228,24 @@ def smart_min_gap(prev_text: str, orig_gap: float, cfg_align: dict | None = None
     return round(max(0.08, want), 3)
 
 
-def run_vad(work: Path, cfg_vad: dict | None = None) -> dict:
+def run_vad(work: Path, cfg_vad: dict | None = None, *, audio: Path | None = None) -> dict:
     """Chạy Silero VAD trên audio.wav (hoặc stems/vocals.wav nếu có) và lưu work/vad.json."""
     from dub.utils import write_json
 
     c = cfg_vad or {}
-    if not c.get("enabled", True):
-        return {"enabled": False, "speech_segments": []}
     vocals = work / "stems" / "vocals.wav"
-    audio = vocals if vocals.exists() else (work / "audio.wav")
-    if not audio.exists():
-        return {"enabled": False, "speech_segments": []}
+    audio = audio or (vocals if vocals.exists() else work / "audio.wav")
+    disabled = {"enabled": False, "source": audio.name, "speech_segments": []}
+    if not c.get("enabled", True) or not audio.exists():
+        write_json(work / "vad.json", disabled)
+        return disabled
     try:
         spans = detect_speech(audio, c)
     except Exception as exc:  # noqa: BLE001
         log.warning("Silero VAD không chạy được (%s); tiếp tục không dùng VAD.", exc)
-        return {"enabled": False, "speech_segments": [], "error": str(exc)}
+        disabled["error"] = str(exc)
+        write_json(work / "vad.json", disabled)
+        return disabled
     speech_sec = round(sum(s["end"] - s["start"] for s in spans), 2)
     data = {"enabled": True, "source": audio.name, "speech_seconds": speech_sec, "speech_segments": spans}
     write_json(work / "vad.json", data)

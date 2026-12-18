@@ -217,7 +217,8 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
         return {"enabled": False, "segments": {}}
 
     vocals = work / "stems" / "vocals.wav"
-    audio_path = vocals if vocals.exists() else (work / "audio.wav")
+    vad = read_json(work / "vad.json") if (work / "vad.json").is_file() else {}
+    audio_path = vocals if vocals.exists() and vad.get("source") != "audio.wav" else work / "audio.wav"
     if not audio_path.exists():
         return {"enabled": False, "segments": {}}
 

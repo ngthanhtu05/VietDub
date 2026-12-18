@@ -98,6 +98,11 @@ def max_syllables(window: float, rate: float, target_speed: float) -> int:
     return max(2, math.floor(window * rate * target_speed))
 
 
+def needs_source_review(slot: float, entry: dict) -> bool:
+    """Không tiếp tục rút gọn lời đã rất ngắn khi khung nguồn chỉ đủ một phần âm tiết."""
+    return slot < .18 and 0 < entry.get("syllables", 0) <= 2
+
+
 def syllable_goal(slot: float, maximum: int, en: str, rate: float, cfg: dict) -> tuple[int, int]:
     """Sàn và đích dùng chung cho bản dịch, sửa độ dài và hậu kiểm."""
     words = len(re.findall(r"[A-Za-z0-9']+", en))
@@ -247,7 +252,8 @@ def find_internal_pause_valleys(wav: np.ndarray, sr: int, min_valley_ms: float =
 
 
 def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
-                           text: str = "", cfg: dict | None = None) -> float:
+                           text: str = "", cfg: dict | None = None, *,
+                           source_breaks: list | None = None) -> float:
     """Dàn thêm khoảng nghỉ thở tự nhiên vào các điểm ngắt giữa câu khi TTS đọc xong sớm.
 
     Thay vì dồn toàn bộ khoảng im lặng dư ra cuối câu, chèn thêm tối đa ~260ms tại mỗi điểm
@@ -279,12 +285,30 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
         max_spots = 2
         eff_min_ms = max(min_valley_ms, 80.0)
 
-    valleys = find_internal_pause_valleys(wav, sr, min_valley_ms=eff_min_ms, max_count=max_spots)
+    valleys = find_internal_pause_valleys(wav, sr, min_valley_ms=eff_min_ms,
+                                          max_count=12 if source_breaks else max_spots)
+    missing = {}
+    if source_breaks and valleys:
+        # Chỉ khôi phục nhịp ở khoảng lặng sẵn có gần mốc gốc. Không cắt giữa âm tiết.
+        selected = []
+        shift = 0.0
+        for a, b in source_breaks:
+            if not valleys:
+                break
+            near = min(valleys, key=lambda v: abs(v[0] / sr + shift - a))
+            if abs(near[0] / sr + shift - a) <= .45:
+                valleys.remove(near)
+                pos, existing = near
+                missing[pos] = max(0.0, min(b - a, max_final_pause) - existing)
+                selected.append(near)
+                shift = min(budget, shift + min(max_each, missing[pos]))
+        valleys = sorted(selected)
     if not valleys:
         return 0.0
 
     # Tính phần giãn hợp lệ cho từng điểm ngắt (không bao giờ để khoảng ngắt vượt max_final_pause)
-    caps = [max(0.0, min(max_each, max_final_pause - v_dur)) for _, v_dur in valleys]
+    caps = [max(0.0, min(max_each, missing.get(pos, max_final_pause - v_dur)))
+            for pos, v_dur in valleys]
     total_cap = sum(caps)
     if total_cap < 0.05:
         return 0.0
@@ -327,9 +351,12 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
 
 def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         cfg_prosody: dict | None = None) -> None:
+    from dub.sync import validate_translation
     from dub.tts import Synth, effective_text
 
-    rows = sorted(with_pauses(work, read_json(work / "translated.json")), key=lambda r: r["start"])
+    translated = read_json(work / "translated.json")
+    validate_translation(work, translated)
+    rows = sorted(with_pauses(work, translated), key=lambda r: r["start"])
     # Bù metadata nhịp nghỉ / người nói từ sentences.json nếu translated.json cũ chưa mang theo
     sents_path = work / "sentences.json"
     if sents_path.exists():
@@ -370,43 +397,13 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
     rate = cfg_align.get("syllables_per_second") or measured_rate(index) or 4.7
     log.info("Tốc độ đọc dùng để tính: %.2f âm tiết/giây", rate)
 
-    # Phân loại để xuất gợi ý chỉnh thời lượng cho các câu lệch nhiều.
+    # Chỉ ghi thống kê WAV thô. Quyết định biên tập dựa trên QC sau khi xử lý.
     decisions = classify(rows, durations, total, cfg_align)
     counts = {a: sum(1 for d in decisions if d["action"] == a) for a in ("expand", "slow", "fit", "spill", "speed", "shorten")}
-    log.info("Khớp thời lượng: ngắn (<0.75): %d | chậm nhẹ: %d | vừa khung: %d | lấn nghỉ: %d | nhanh nhẹ: %d | cần rút gọn: %d",
+    log.info("WAV trước căn giờ: ngắn: %d | chậm nhẹ: %d | vừa khung: %d | lấn nghỉ: %d | nhanh nhẹ: %d | dài: %d",
              counts["expand"], counts["slow"], counts["fit"], counts["spill"], counts["speed"], counts["shorten"])
     by_id = {r["id"]: r for r in rows}
 
-    def _en_words(sid: int) -> int:
-        return len(re.findall(r"[A-Za-z0-9']+", str(by_id[sid].get("en") or "")))
-
-    def _can_expand(d: dict) -> bool:
-        # Không ép viết dài cho câu gốc quá ít từ (vd 2 từ + 4 giây vỗ tay)
-        return d["action"] == "expand" and _en_words(d["id"]) >= 6
-
-    from dub.translate import _attach_neighbors, export_duration_retranslate
-
-    ordered_ids = [r["id"] for r in rows]
-    manual_items = []
-    vi_map = {r["id"]: effective_text(r, shortened) for r in rows}
-    target = float(cfg_align.get("shorten_target_speed", 1.05))
-    for d in decisions:
-        if d["action"] == "shorten" or _can_expand(d):
-            sid = d["id"]
-            mx = max_syllables(d["window"], rate, target)
-            mn, goal = syllable_goal(d["slot"], mx, by_id[sid]["en"], rate, cfg_align)
-            manual_items.append(_attach_neighbors({
-                "id": sid, "action": d["action"], "actual_sec": round(d["duration"], 2),
-                "target_sec": round(d["slot"], 2), "ratio": d["ratio"],
-                "min_syllables": mn, "target_syllables": goal, "max_syllables": mx,
-                "en": by_id[sid]["en"], "vi": vi_map[sid],
-            }, ordered_ids, vi_map, sid))
-    if manual_items:
-        re_path = export_duration_retranslate(work, manual_items)
-        log.info("%d câu lệch thời lượng ngoài [0.75, %.2f] ở chế độ thủ công (manual) -> đã xuất gợi ý chỉnh tại %s.",
-                 len(manual_items), float(cfg_align.get("max_speed", 1.15)), re_path)
-
-    # Căn thời gian theo mốc chuyển cảnh hoặc tuần tự.
     if cfg_align.get("dynamic_timeline", False):
         from dub.timeline import dynamic_place, run_anchors
 
@@ -414,6 +411,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         placed = dynamic_place(rows, durations, total, cfg_align, anchors=set(anchor_data["anchor_ids"]))
     else:
         placed = place(rows, durations, total, cfg_align)
+
     fit_dir = work / "tts_fit"
     fit_dir.mkdir(exist_ok=True)
     fit_index_path = fit_dir / "index.json"
@@ -455,7 +453,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
             target = task["raw_dur"] / speed
             if speed > 1.01:
                 got = _dur(src)
-                if got > target * 1.02:  # vẫn dài hơn khung: atempo phần còn thiếu
+                if got > target * 1.001:
                     out = fit_dir / f"{sid:04d}.atempo.wav"
                     time_stretch(src, out, got / target)
                     src = out
@@ -486,7 +484,8 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
             room = pspec["safe_end"] - (pspec["start"] + cur_dur)
             if room >= 0.20:
                 out_paused = fit_dir / f"{sid:04d}.paused.wav"
-                added = extend_internal_pauses(src, out_paused, target_add=room, text=pspec["text"], cfg=cfg_align)
+                added = extend_internal_pauses(src, out_paused, target_add=room, text=pspec["text"], cfg=cfg_align,
+                                               source_breaks=pspec["breaks"])
                 if added > 0.03:
                     src = out_paused
                     cur_dur = _dur(src)
@@ -549,6 +548,8 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
                 "safe_end": round(safe_end, 4),
                 "start": round(float(p["start"]), 4),
                 "text": vi_txt,
+                "breaks": [(round(a - p["start"], 3), round(b - p["start"], 3))
+                           for a, b in by_id[sid].get("source_breaks", [])],
                 "cfg": pause_dsp_sig,
             }
 
@@ -612,7 +613,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
     qc_cfg = cfg_align.get("qc", {}) if isinstance(cfg_align.get("qc"), dict) else {}
     spoken_rows = [{**r, "vi": effective_text(r, shortened)} for r in rows]
     qc_report = evaluate_timeline(timeline, spoken_rows, tts_index=index, cfg_qc=qc_cfg,
-                                  cfg_tts_qc=cfg_tts.get("qc"), cfg_pause=pause_cfg)
+                                  cfg_tts_qc=cfg_tts.get("qc"), cfg_pause=pause_cfg, video_duration=total)
     qc_by_id = {seg["id"]: seg for seg in qc_report["segments"]}
     from dub.sync import digest
 
@@ -628,6 +629,13 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
     write_json(work / "qc_report.json", qc_report)
     write_json(work / "timeline.json", timeline)
     (work / "pending_render.json").unlink(missing_ok=True)
+    from dub.translate import export_qc_fix_prompt
+
+    result = export_qc_fix_prompt(work, root, cfg_align)
+    if result["count"]:
+        log.info("Sau căn giờ còn %d câu cần biên tập. Xem %s.", result["count"], result["prompt_path"])
+    if result["source_review_ids"]:
+        log.warning("Kiểm tra mốc hoặc nghe lại lời gốc các câu %s.", result["source_review_ids"])
     _report(work, timeline, by_id, shortened)
     log.info("%s", format_qc_summary(qc_report, by_id=by_id, limit=5))
 

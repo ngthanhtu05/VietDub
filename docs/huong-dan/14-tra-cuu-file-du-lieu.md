@@ -124,7 +124,11 @@ Phần đầu là tổng kết. `segments` là chi tiết từng câu. `fidelity
 |---|---|---|
 | `prompt.txt` | Hệ thống | Prompt dịch cả video |
 | `missing.txt` | Hệ thống | Prompt cho các câu còn thiếu |
-| `fix_length.txt` | Hệ thống | Prompt sửa câu lệch độ dài, tạo lúc nhập |
+| `source_prompt.txt`, `source_reply.txt` | Hệ thống và người dùng | Đề xuất hiệu chỉnh lời gốc ① |
+| `source_review.json` | Hệ thống | Ngữ cảnh và ID được duyệt |
+| `imported.json` | Hệ thống | Bản nhập gần nhất để giữ sửa tay |
+| `fix_length.txt` | Hệ thống | Dự báo trước khi đọc, chỉ để tham khảo |
+| `qc_request.json` | Hệ thống | Mã yêu cầu, phiên bản và các ID được phép sửa ở lượt ③ |
 | `retranslate_duration.txt` | Hệ thống | Gợi ý tương tự, dựa trên thời lượng thật sau khi đọc. Câu trả lời dán vào `qc_fix_reply.txt` rồi chạy `fix-qc --apply --run` |
 | `reply.txt` | **Bạn** | Câu trả lời dịch |
 | `qc_fix_prompt.txt` | Hệ thống | Prompt sửa câu trượt QC |

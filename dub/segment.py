@@ -233,13 +233,10 @@ def build_sentences(words: list[dict], max_pause: float = 0.7, max_duration: flo
     return out
 
 
-def run(work: Path, cfg: dict) -> None:
+def _review_words(asr: dict, vad_segments: list, enabled: bool, *, preview=False) -> tuple[list, dict]:
     from dub.asr import suspect_segments
 
-    asr = read_json(work / "asr.json")
-    vad_path = work / "vad.json"
-    vad_segments = read_json(vad_path).get("speech_segments") if vad_path.exists() else None
-    review = cfg.get("review_asr", True) and asr.get("model") != "human_subtitles"
+    review = enabled and asr.get("model") != "human_subtitles"
     suspects = suspect_segments(asr["segments"], vad_segments or []) if review else {}
     report = {"quarantined": [], "recovered": [], "warnings": [], "uncertain_terms": []}
     words = []
@@ -249,7 +246,7 @@ def run(work: Path, cfg: dict) -> None:
         if retry:
             report["recovered"].append({**item, "replacement": join_words(retry)})
         elif item:
-            if item["quarantine"]:
+            if item["quarantine"] and not preview:
                 report["quarantined"].append(item)
                 continue
             report["warnings"].append(item)
@@ -258,6 +255,65 @@ def run(work: Path, cfg: dict) -> None:
             token = word["word"].strip(" .,!?")
             if review and word.get("p", 1) < 0.45 and len(token) >= 3 and any(c.isupper() for c in token):
                 report["uncertain_terms"].append({"term": token, "start": word["start"], "p": word["p"]})
+    return words, report
+
+
+def _spans(work: Path) -> list:
+    from dub.vad import speech_spans
+    return speech_spans(work)
+
+
+def review_source(work: Path) -> dict:
+    """Quét lại ASR đã lưu, đối chiếu với bản đang biên tập, không chia lại câu."""
+    from dub.sync import digest
+
+    asr = read_json(work / "asr.json")
+    sentences = read_json(work / "sentences.json")
+    _, report = _review_words(asr, _spans(work), True, preview=True)
+    for item in report["warnings"]:
+        item["source_ids"] = [s["id"] for s in sentences
+                              if s["start"] < item["end"] and item["start"] < s["end"]]
+    report["source_revision"] = digest(sentences)
+    report["human_subtitles"] = asr.get("model") == "human_subtitles"
+    return report
+
+
+def apply_source_actions(sentences: list[dict], actions: dict, work: Path) -> list[dict]:
+    """Giữ ID câu không đổi, chỉ gộp vào câu liền trước theo lựa chọn đã xác nhận."""
+    from dub.sync import validate_rows
+    from dub.vad import classify_pause, vad_silence_between
+
+    if not isinstance(actions, dict) or set(actions) - {str(s["id"]) for s in sentences}:
+        raise ValueError("Danh sách câu cần sửa không hợp lệ.")
+    result = []
+    for i, s in enumerate(sentences):
+        action = actions.get(str(s["id"]), "keep")
+        if action == "drop":
+            continue
+        if action == "merge":
+            if not result or actions.get(str(sentences[i-1]["id"])) == "drop":
+                raise ValueError("Không thể gộp khi thiếu câu liền trước.")
+            previous = result[-1]
+            previous["text"] += " " + s["text"]
+            previous["end"] = max(previous["end"], s["end"])
+        elif action == "keep":
+            result.append(dict(s))
+        else:
+            raise ValueError("Thao tác sửa lời gốc không hợp lệ.")
+    validate_rows(result, source=True)
+    spans = _spans(work)
+    for i, row in enumerate(result):
+        end = row["end"]
+        nxt = result[i+1]["start"] if i+1 < len(result) else end
+        gap = vad_silence_between(end, nxt, spans) if nxt > end else 0
+        row["pause_after"] = round(gap, 3)
+        row["pause_type"] = classify_pause(gap, row["text"])[0]
+    return result
+
+
+def run(work: Path, cfg: dict) -> None:
+    vad_segments = _spans(work)
+    words, report = _review_words(read_json(work / "asr.json"), vad_segments, cfg.get("review_asr", True))
     write_json(work / "asr_review.json", report)
     if report["quarantined"]:
         log.warning("Tạm loại %d đoạn Whisper bất thường. Xem asr_review.json để kiểm tra.",

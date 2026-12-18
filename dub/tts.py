@@ -746,8 +746,29 @@ def text_hash(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:12]
 
 
+def verified_legacy_samples(work: Path, cfg: dict, root: Path, index: dict) -> dict:
+    """Đối chiếu khóa cũ chứa tên giọng, chế độ, IPA và nhiệt độ, không nạp mô hình."""
+    candidates = {sid: e for sid, e in index.items() if e.get("key") and e.get("text")
+                  and "qc_key" not in e and not e.get("qc_warning")}
+    if len(candidates) < 10:
+        return {}
+    synth = Synth(cfg, root, work)
+    path = work / "tts/legacy_ipa.json"
+    dictionary = expand_phoneme_keys(read_json(path)) if path.is_file() else None
+    signature = synth.engine.signature(dictionary=dictionary)
+    path = work / "prosody.json"
+    segments = (read_json(path).get("segments") or {}) if path.is_file() else {}
+    return {sid: e for sid, e in candidates.items()
+            if e["key"] == synth._key(e["text"], e.get("speed", 1.0),
+                                     segments.get(sid, {}).get("tts_temperature"), signature)}
+
+
 def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> None:
+    from dub import sync
+    from dub.timing import fit_timing
+
     rows = read_json(work / "translated.json")
+    sync.validate_translation(work, rows)
     shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
     synth = Synth(cfg, root, work)
     prosody_segs: dict = {}
@@ -794,7 +815,8 @@ def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> N
     rate_path = work / "tts" / "rate.json"
     if rate and len(sample) >= 10:
         write_json(rate_path, {"voice": synth.engine.voice, "mode": synth.engine.mode,
-                               "rate": round(rate, 3), "samples": len(sample)})
+                               "rate": round(rate, 3), "samples": len(sample),
+                               "timing": fit_timing(sample.values(), rate)})
     else:
         rate_path.unlink(missing_ok=True)
     warn = sum(1 for e in index.values() if e.get("qc_warning"))

@@ -66,7 +66,7 @@ Cách chẩn đoán từ một dòng:
 | CER cao | Đọc vấp, hoặc tên riêng lạ | Nghe, thêm IPA, đọc lại |
 | Lệch bắt đầu ở mốc | Câu trước tràn sang | Sửa câu **trước** nó |
 
-Điều quan trọng nhất trong bảng: hầu hết lỗi thời gian được sửa bằng **câu chữ**, không phải bằng cấu hình.
+Để bộ căn giờ xử lý nhịp và tốc độ trước. Chỉ viết lại khi vấn đề còn lại liên quan đến lời.
 
 ## 4. QC 100% không có nghĩa là hoàn hảo
 
@@ -85,9 +85,9 @@ QC chỉ biết những gì nó đo. Các vấn đề sau **lọt qua** QC:
 
 ## 5. Vòng sửa câu trượt QC
 
-Dùng khi có từ khoảng 5 câu trượt trở lên. Ít hơn thì sửa tay nhanh hơn.
+Lượt ③ là tùy chọn. Có thể sửa tay hoặc nhập thêm các ID đã xác nhận sai nghĩa, thiếu tự nhiên hay sai phát âm.
 
-**Bước 1. Xuất prompt** chỉ gồm các câu trượt:
+**Bước 1. Xuất prompt** cho các câu cần biên tập sau căn giờ.
 
 ```powershell
 .venv\Scripts\python -m dub fix-qc "<id>" --clip
@@ -97,12 +97,13 @@ Mỗi câu được kèm lý do trượt, thời lượng thật, khung mục ti
 
 | `action` | Khi nào |
 |---|---|
-| `expand` | Im lặng dư |
-| `shorten` | Quá tốc độ, lệch kết thúc, mượn quá giới hạn |
+| `expand` | Còn dư lặng và thực sự thiếu thời lượng nói |
+| `shorten` | Câu gây vượt tốc độ hoặc quá dài ở cuối cụm |
 | `rewrite_pronounce` | CER cao hoặc ngập ngừng. Kèm câu Whisper nghe được |
-| `adjust` | Trường hợp khác |
+| `correct_content` | Người nghe xác nhận sai nghĩa |
+| `naturalize` | Người nghe xác nhận lời thoại chưa tự nhiên |
 
-**Bước 2.** Dán vào ChatGPT hoặc Claude. Lưu câu trả lời vào `work/<id>/manual/qc_fix_reply.txt`.
+**Bước 2.** Dán vào ChatGPT hoặc Claude. Giữ nguyên `request_id` và lưu phản hồi vào `work/<id>/manual/qc_fix_reply.txt`. Mỗi dòng có thể có nhiều lỗi trong `actions`.
 
 **Bước 3. Áp dụng và xuất lại:**
 
@@ -110,7 +111,7 @@ Mỗi câu được kèm lý do trượt, thời lượng thật, khung mục ti
 .venv\Scripts\python -m dub fix-qc "<id>" --apply --run
 ```
 
-**Bước 4.** Xem lại báo cáo. Thường cần 1 đến 2 vòng.
+**Bước 4.** Nếu còn câu cần sửa, chương trình dừng trước khi trộn. Có thể bỏ qua bằng lệnh `python -m dub "<id>"`.
 
 Sau khi áp dụng, hệ thống nhớ câu nào đã sửa. Nếu bạn xuất prompt lần nữa trước khi đọc lại, những câu đó không bị đưa vào lần hai.
 

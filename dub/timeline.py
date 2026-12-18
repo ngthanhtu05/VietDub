@@ -10,6 +10,7 @@ Cho phép các câu trong cùng một khối (giữa hai mốc quan trọng) t�
 
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 from pathlib import Path
@@ -162,6 +163,7 @@ def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None) -> d
         "scene_min_interval": float(c.get("scene_min_interval", 1.5)),
     }
     scene_times: list[float] | None = None
+    old = None
     if cache_path.exists():
         try:
             old = read_json(cache_path)
@@ -178,7 +180,8 @@ def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None) -> d
         "scene_times": scene_times,
         "anchor_ids": anchors,
     }
-    write_json(cache_path, data)
+    if old != data:
+        write_json(cache_path, data)
     log.info("Mốc cố định (GĐ 6): %d chuyển cảnh từ video -> ghim %d/%d mốc anchor.",
              len(scene_times), len(anchors), len(sentences))
     return data
@@ -273,8 +276,45 @@ def _solve_block_speeds(durs: list[float], slots: list[float], avail_speech: flo
     return [max(1.0, cap) if d > 0 else 1.0 for d in durs]
 
 
+def borrow_limit(cfg: dict) -> float:
+    qc = cfg.get("qc") or {}
+    return min(float(cfg.get("max_borrow_sec", 1.2)), float(qc.get("max_borrow_offset_ms", 1200)) / 1000)
+
+
+def _limit_borrow(starts, durations, speeds, gaps, block_start, block_end, borrow, limit):
+    """Tìm đoạn không thể xếp đúng biên mượn giờ. Tăng nhẹ tốc độ câu gây dồn rồi giải PAVA."""
+    if len(starts) < 2 or max(speeds) > limit:
+        return
+    earliest = block_start
+    first = 0
+    for i in range(len(starts)):
+        if i and earliest <= starts[i] - borrow:
+            first = i
+            earliest = starts[i] - borrow
+        earliest += durations[i] / speeds[i]
+        last = i + 1 == len(starts)
+        deadline = block_end if last else starts[i+1] + borrow - gaps[i]
+        if earliest > deadline + .0005:
+            # Xử lý câu dài vượt khung nhiều nhất trước. Giữ nguyên trần tốc độ QC.
+            def excess(k):
+                end = block_end if k+1 == len(starts) else starts[k+1] - gaps[k]
+                return durations[k] / speeds[k] - (end - starts[k])
+
+            for k in sorted(range(first, i+1), key=excess, reverse=True):
+                if durations[k] <= 0 or speeds[k] >= limit or excess(k) <= 0:
+                    continue
+                old = durations[k] / speeds[k]
+                target = max(.001, old - (earliest - deadline) - .002)
+                speeds[k] = min(limit, max(1.02, durations[k] / target))
+                earliest -= old - durations[k] / speeds[k]
+                if earliest <= deadline:
+                    break
+        if not last:
+            earliest += gaps[i]
+
+
 def dynamic_place(sentences: list[dict], durations: dict[int, float], total: float, cfg: dict,
-                  anchors: set[int] | None = None) -> list[dict]:
+                  anchors: set[int] | None = None, *, initial_cursor: float = 0.0) -> list[dict]:
     """Đặt các câu theo Giai đoạn 6 (Dynamic Timeline Alignment):
       - Giữ cố định mốc anchor (chuyển slide/cảnh, chuyển ý, đầu/cuối video).
       - Trong mỗi khối giữa hai anchor, phân bổ linh hoạt thời gian (mượn xuôi & mượn ngược)
@@ -287,7 +327,8 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
     min_atempo = float(cfg.get("min_atempo", 0.90))
     slow_ratio = float(cfg.get("slow_ratio", 0.90))
     max_drift = float(cfg.get("max_drift", 1.0))
-    max_borrow = float(cfg.get("max_borrow_sec", 1.2))
+    qc = cfg.get("qc") or {}
+    max_borrow = borrow_limit(cfg)
     max_spill = cfg.get("max_spill")
     anchor_set = set(anchors) if anchors is not None else find_anchors(sentences, [], cfg)
     anchor_set.add(sentences[0]["id"])
@@ -308,7 +349,7 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
         orig_gap = max(0.0, nxt - float(s["end"]))
         gaps_after.append(source_gap(s, orig_gap, cfg))
 
-    cursor = 0.0
+    cursor = initial_cursor
     out: list[dict] = []
 
     for b_idx, idxs in enumerate(blocks):
@@ -335,6 +376,8 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
 
         # Bước 1: tính tốc độ khối (1.0x nếu tổng thời lượng khối vừa vặn)
         speeds = _solve_block_speeds(durs, slots, avail_speech, max_speed, hard_max)
+        _limit_borrow(orig_starts, durs, speeds, inner_gaps, block_start, block_end,
+                      max_borrow, min(max_speed, float(qc.get("max_speed", 1.15))))
         eff_durs = [durs[k] / speeds[k] if durs[k] > 0 else 0.0 for k in range(m)]
 
         # Kiểm tra trần khối nếu vẫn vượt block_end: cho phép trượt tối đa max_drift (nếu không phải khối cuối)
@@ -429,3 +472,64 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
             cursor = en + gap_k
 
     return out
+
+
+def plan_speed_fixes(rows: list[dict], placed: list[dict], index: dict,
+                     total: float, cfg: dict, rate: float) -> dict[int, float | None]:
+    """Trả về mục tiêu giây cho câu cần sửa, None cho câu được giải phóng trong cùng khối.
+
+    Chỉ thay gợi ý cũ khi đã mô phỏng thành công trên đúng mốc và khoảng nghỉ.
+    """
+    if (not cfg.get("dynamic_timeline") or len(rows) != len(placed)
+            or any(s["id"] != t["id"] or "is_anchor" not in t for s, t in zip(rows, placed))):
+        return {}
+    limit = min(float(cfg.get("max_speed", 1.15)), float((cfg.get("qc") or {}).get("max_speed", 1.15)))
+    starts = [i for i, t in enumerate(placed) if i == 0 or t["is_anchor"]] + [len(rows)]
+    plan = {}
+    for a, b in zip(starts, starts[1:]):
+        block = rows[a:b]
+        if len(block) < 2 or not all(t.get("speed", 1) > limit + .0005 for t in placed[a:b]):
+            continue
+        entries = {s["id"]: index.get(str(s["id"])) or {} for s in block}
+        durs = {sid: e.get("duration", 0) for sid, e in entries.items()}
+        if not all(durs.values()):
+            continue
+        # Kèm mốc kế tiếp để bộ căn giữ đúng giới hạn cuối khối và khoảng nghỉ.
+        anchors = {rows[b]["id"]} if b < len(rows) else set()
+        start = float(placed[a].get("start", block[0]["start"]))
+
+        def fits():
+            trial = dynamic_place(rows[a:b+1], durs, total, cfg, anchors, initial_cursor=start)
+            return all(t["speed"] <= limit for t in trial[:b-a])
+
+        if fits():
+            continue  # Báo cáo cũ không tái hiện được với thiết lập hiện tại.
+
+        # Thử giảm theo từng âm tiết, ưu tiên câu vượt khung nhiều nhất.
+        excess = {s["id"]: durs[s["id"]] - (s["end"] - s["start"]) for s in block}
+        edits = {}
+        for sid in sorted(excess, key=excess.get, reverse=True):
+            original = durs[sid]
+            n = entries[sid].get("syllables") or round(original * rate)
+            if excess[sid] <= 0 or n <= 2:
+                continue
+            # Không xén quá phần vượt khung (làm tròn lên một âm tiết).
+            hi = min(n - 2, math.ceil(excess[sid] * rate), math.floor(original * rate - 1))
+            if hi < 1:
+                continue
+            durs[sid] = original - hi / rate
+            if not fits():
+                edits[sid] = durs[sid]
+                continue
+            lo = 1
+            while lo < hi:
+                mid = (lo + hi) // 2
+                durs[sid] = original - mid / rate
+                if fits():
+                    hi = mid
+                else:
+                    lo = mid + 1
+            edits[sid] = original - lo / rate
+            plan.update({i: edits.get(i) for i in entries})
+            break
+    return plan

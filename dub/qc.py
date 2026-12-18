@@ -18,7 +18,7 @@ from dub.vad import classify_pause
 
 def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: dict | None = None,
                       cfg_qc: dict | None = None, cfg_tts_qc: dict | None = None,
-                      cfg_pause: dict | None = None) -> dict:
+                      cfg_pause: dict | None = None, video_duration: float | None = None) -> dict:
     """Đánh giá chất lượng toàn bộ timeline và trả về báo cáo chi tiết từng phân đoạn."""
     qc = cfg_qc or {}
     tqc = cfg_tts_qc or {}
@@ -91,6 +91,10 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
                     overlap_tail = max(0.0, tail_end - tail_start)
                     adjusted_gap = max(target_pause, orig_gap + overlap_tail)
                     excess_silence_ms = max(0, round((actual_gap - adjusted_gap) * 1000))
+        elif video_duration and orig_slot >= 1.5:
+            # Chỉ tính đến hết lời gốc. Không tính nhạc kết hay đuôi im lặng đo bằng VAD.
+            raw_excess_ms = max(0, round((min(orig_end, video_duration) - end) * 1000))
+            excess_silence_ms = max(0, raw_excess_ms - tail_ms)
 
         is_anchor = bool(t.get("is_anchor", True)) if has_dynamic else True
         is_end_anchor = bool(t.get("block_end_anchor", True)) if has_dynamic else True
@@ -101,37 +105,45 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
             borrowed_count += 1
 
         issues: list[str] = []
+        issue_codes = []
+
+        def flag(code, message):
+            issue_codes.append(code)
+            issues.append(message)
+
         if overlap_ms > 0:
-            issues.append(f"chồng lấn {overlap_ms}ms")
+            flag("overlap", f"chồng lấn {overlap_ms}ms")
         if speed < min_spd - 5e-4 or speed > max_spd + 5e-4:
             speed_oob_count += 1
-            issues.append(f"tốc độ x{speed:.2f} ngoài [{min_spd:.2f}, {max_spd:.2f}]")
+            flag("speed", f"tốc độ x{speed:.2f} ngoài [{min_spd:.2f}, {max_spd:.2f}]")
         # Tại mốc quan trọng (anchor) siết < 200ms; câu nội khối mượn thời gian kiểm theo max_borrow_ms
         if is_anchor:
             worst_anchor_start_ms = max(worst_anchor_start_ms, start_offset_ms)
             if start_offset_ms > max_start_ms:
-                issues.append(f"lệch bắt đầu {start_offset_ms}ms > {int(max_start_ms)}ms")
+                flag("start", f"lệch bắt đầu {start_offset_ms}ms > {int(max_start_ms)}ms")
         elif start_offset_ms > max_borrow_ms:
-            issues.append(f"mượn quá giới hạn {start_offset_ms}ms > {int(max_borrow_ms)}ms")
+            flag("borrow", f"mượn quá giới hạn {start_offset_ms}ms > {int(max_borrow_ms)}ms")
         # Chỉ đánh lỗi lệch kết thúc tại mốc kết thúc khối/anchor (hoặc mọi câu khi tắt GĐ 6)
-        if is_end_anchor and end > orig_end + max_end_ms / 1000.0:
+        if video_duration and end > video_duration + 0.01:
+            flag("end", f"vượt cuối video {round((end - video_duration) * 1000)}ms")
+        elif is_end_anchor and end > orig_end + max_end_ms / 1000.0:
             over_ms = round((end - orig_end) * 1000)
-            issues.append(f"lệch kết thúc +{over_ms}ms > {int(max_end_ms)}ms")
+            flag("end", f"lệch kết thúc +{over_ms}ms > {int(max_end_ms)}ms")
         seg_max_excess_ms = (
             max(max_excess_sil_ms, min(excess_cap_ms, round(orig_slot * excess_slot_ratio * 1000)))
             if excess_slot_ratio > 0
             else max_excess_sil_ms
         )
         if excess_silence_ms > seg_max_excess_ms:
-            issues.append(f"im lặng dư thừa {excess_silence_ms}ms > {int(seg_max_excess_ms)}ms")
+            flag("silence", f"im lặng dư thừa {excess_silence_ms}ms > {int(seg_max_excess_ms)}ms")
 
         tts_entry = idx.get(str(sid)) or {}
         seg_cer = tts_entry.get("cer")
         seg_gap = tts_entry.get("max_gap", 0.0)
         if seg_cer is not None and float(seg_cer) > max_cer:
-            issues.append(f"CER {float(seg_cer):.2f} > {max_cer:.2f}")
+            flag("cer", f"CER {float(seg_cer):.2f} > {max_cer:.2f}")
         if max_internal_sil > 0 and float(seg_gap) > max_internal_sil:
-            issues.append(f"ngập ngừng giữa câu {float(seg_gap):.2f}s > {max_internal_sil:.2f}s")
+            flag("hesitation", f"ngập ngừng giữa câu {float(seg_gap):.2f}s > {max_internal_sil:.2f}s")
 
         worst_start_ms = max(worst_start_ms, start_offset_ms)
         worst_end_ms = max(worst_end_ms, end_offset_ms)
@@ -154,6 +166,9 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
             "passed": passed,
             "manual_review": not passed,
             "issues": issues,
+            "issue_codes": issue_codes,
+            "actual_sec": round(raw_tts_dur, 4),
+            "aligned_sec": round(dur, 4),
         })
 
     total = len(segments)

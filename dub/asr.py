@@ -106,15 +106,20 @@ def suspect_segments(segments: list[dict], spans: list[dict]) -> dict[int, dict]
         collapsed = sum(w["end"] - w["start"] <= 0.015 for w in words) >= n / 2
         low = sum(w.get("p", 1) for w in words) / n < 0.45
         outside = bool(spans) and not any(sp["start"] < end and sp["end"] > start for sp in spans)
-        text = s.get("text", "").strip().casefold()
+        text = s.get("text", "").strip(" .!?…").casefold()
         repeat = bool(text) and any(
-            0 <= j < len(segments) and segments[j].get("text", "").strip().casefold() == text
+            0 <= j < len(segments) and segments[j].get("text", "").strip(" .!?…").casefold() == text
             and abs(segments[j]["start"] - s["start"]) < 2 for j in (i - 1, i + 1)
         )
-        if dense or (outside and (repeat or low)):
+        brief = n <= 2 and end - start < .18
+        repeated_tail = repeat and i >= len(segments) - 3
+        retry = dense or (outside and (repeat or low))
+        if retry or brief or repeated_tail:
             reasons = [name for flag, name in ((dense, "dày từ"), (collapsed, "mốc từ trùng"),
+                       (brief, "đoạn quá ngắn"),
                        (repeat, "lặp"), (outside, "ngoài vùng thoại"), (low, "độ tin cậy thấp")) if flag]
             suspects[i] = {"start": start, "end": end, "text": s.get("text", ""), "reasons": reasons,
+                           "retry": retry,
                            "quarantine": dense and collapsed and (repeat or low or outside or n >= 6)}
     return suspects
 
@@ -123,7 +128,8 @@ def _retry_suspects(model, audio: Path, cfg: dict, result: dict, spans: list[dic
     """Nhận dạng lại cục bộ, bỏ ngữ cảnh cũ. Giữ nguyên segments gốc để có thể phục hồi."""
     segments = result["segments"]
     suspects = suspect_segments(segments, spans)
-    for i in list(suspects)[:max(0, int(cfg.get("review_retries", 8)))]:
+    candidates = [i for i, item in suspects.items() if item["retry"]]
+    for i in candidates[:max(0, int(cfg.get("review_retries", 8)))]:
         s = segments[i]
         start = max(s["start"] - 0.6, segments[i - 1]["end"] if i else 0)
         end = min(s["end"] + 0.6, segments[i + 1]["start"] if i + 1 < len(segments) else result["duration"])
@@ -155,7 +161,9 @@ def run(work: Path, cfg: dict) -> None:
 
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
     vad_cfg = cfg.get("vad", {}) if isinstance(cfg.get("vad"), dict) else {}
-    vad_data = run_vad(work, vad_cfg)
+    vocals = work / "stems" / "vocals.wav"
+    asr_audio = vocals if (cfg.get("use_vocals", True) and vocals.exists()) else (work / "audio.wav")
+    vad_data = run_vad(work, vad_cfg, audio=asr_audio)
     vad_spans = vad_data.get("speech_segments") or []
     snap_max = float(vad_cfg.get("snap_max_shift", 0.25))
 
@@ -174,8 +182,6 @@ def run(work: Path, cfg: dict) -> None:
     device = cfg.get("device", "cuda")
     compute = cfg.get("compute_type", "int8_float16")
     name = cfg.get("model", "large-v3-turbo")
-    vocals = work / "stems" / "vocals.wav"
-    asr_audio = vocals if (cfg.get("use_vocals", True) and vocals.exists()) else (work / "audio.wav")
     model = None
     try:
         try:

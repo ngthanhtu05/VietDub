@@ -117,7 +117,7 @@ Model hay bỏ sót khi câu trả lời dài. Cách xử lý:
 2. Dán câu trả lời mới **nối xuống cuối** `reply.txt`. Không xóa phần cũ.
 3. Chạy lại lệnh nhập.
 
-Khi một câu xuất hiện hai lần trong `reply.txt`, bản nằm sau được dùng.
+Khi dán nối nhiều khối JSON, phản hồi sau cập nhật câu trước. ID trùng trong cùng một khối sẽ bị từ chối.
 
 ### Tình huống B. Đủ câu nhưng lệch độ dài
 
@@ -125,7 +125,7 @@ Khi một câu xuất hiện hai lần trong `reply.txt`, bản nằm sau đư�
 4 câu quá ngắn (id 3, 9, 14, 20) và 1 câu quá dài (id 7) so với khung âm tiết.
 ```
 
-Hệ thống đã viết sẵn một prompt ngắn ở `manual/fix_length.txt`. Dán nó vào cùng cuộc trò chuyện, nối câu trả lời vào cuối `reply.txt`, rồi nhập lại. Bước này không bắt buộc, nhưng bỏ qua thì các câu ngắn dễ để lại khoảng im lặng trong video.
+Đây là dự báo trong `manual/fix_length.txt`. Cứ tiếp tục tạo giọng. Sau khi căn giờ, kiểm tra các câu còn lỗi theo [bài 10](10-kiem-soat-chat-luong.md).
 
 ### Tình huống C. Có cảnh báo tự động
 

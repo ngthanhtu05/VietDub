@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from dub import fidelity, sync
+from dub import fidelity, source_review, sync
 
 from dub.utils import (WorkLockError, delete_project, ffmpeg_exe, log, project_disk_usage, read_json,
                        resolve_project_dir, work_lock, write_json)
@@ -458,6 +458,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         reply_text = reply_p.read_text(encoding="utf-8-sig") if reply_p.exists() else ""
         if src_state.get("stale_reply") == sync.digest(reply_text):
             reply_text = ""
+        review_prompt = work / "manual/source_prompt.txt"
+        reviewed = source_review.current_review(work, sentences)
         status = sync.render_state(work, mismatch=mismatch)
         dirty = set(status["dirty_ids"])
         if status["stale"]:
@@ -540,6 +542,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "rows": merged_rows,
             "source_rows": sentences,
             "source_revision": sync.digest(sentences),
+            "translation_revision": sync.digest(rows),
+            "source_review": reviewed,
+            "waiting_source": bool(review_prompt.is_file() and not reviewed and not prompt_text and not rows),
+            "can_review_asr": (work / "asr.json").is_file(),
+            "has_source_audio": (work / "audio.wav").is_file(),
             "asr_review": review,
             "pending_ids": pending,
             "source_mismatch": mismatch,
@@ -640,6 +647,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 updates = body.get("updates") or {}
                 deliveries = body.get("deliveries") or {}
                 rows = read_json(tr_p)
+                if body.get("revision") and body["revision"] != sync.digest(rows):
+                    raise ValueError("Lời dịch vừa thay đổi. Hãy tải lại trước khi lưu.")
                 if (set(updates) | set(deliveries)) - {str(r["id"]) for r in rows}:
                     raise ValueError("ID câu đã thay đổi. Hãy tải lại dự án.")
                 changed = 0
@@ -668,20 +677,86 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/project/{vid}/asr-review")
+    def api_review_source(vid: str):
+        from dub.segment import review_source
+
+        try:
+            return review_source(_safe_work(_work_root(), vid))
+        except (OSError, ValueError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=f"Không quét được lời gốc. {exc}") from exc
+
+    @app.get("/api/project/{vid}/source-clip")
+    def api_source_clip(vid: str, start: float, end: float):
+        import io
+
+        import soundfile as sf
+        from fastapi.responses import Response
+
+        if not (0 <= start <= end and end - start <= 30):
+            raise HTTPException(status_code=400, detail="Mốc nghe lại không hợp lệ.")
+        try:
+            work = _safe_work(_work_root(), vid)
+            audio = (work / "audio.wav").resolve()
+            if audio.parent != work or not audio.is_file():
+                raise ValueError("Không tìm thấy audio gốc.")
+            with sf.SoundFile(str(audio)) as src:
+                sr = src.samplerate
+                if start * sr >= len(src):
+                    raise ValueError("Mốc nghe lại nằm ngoài bản ghi.")
+                first = max(0, round((start - .75) * sr))
+                src.seek(first)
+                data = src.read(round((end + .75) * sr) - first, dtype="float32")
+            out = io.BytesIO()
+            sf.write(out, data, sr, format="WAV", subtype="PCM_16")
+            return Response(out.getvalue(), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/project/{vid}/review-source")
+    def api_review_llm(vid: str, body: dict = Body(...)):
+        try:
+            work = _safe_work(_work_root(), vid)
+            with work_lock(work):
+                cfg = apply_project_config(_load_cfg(), work)
+                action = body.get("action")
+                if action == "export":
+                    result = source_review.export_prompt(work, cfg.get("align") or {})
+                    return {"prompt_text": result["prompt_text"], "request_id": result["request_id"]}
+                if action not in ("preview", "apply"):
+                    raise ValueError("Hãy chọn xuất, xem trước hoặc áp dụng đề xuất.")
+                raw = str(body.get("reply_text") or "")
+                result = source_review.review(work, raw, apply=action == "apply", selected=body.get("ids"))
+                if action == "apply":
+                    (work / "manual/source_reply.txt").write_text(raw, encoding="utf-8")
+                    export_manual_prompt(work, app_root, translation_timing(work, cfg),
+                                         style=(cfg.get("translate") or {}).get("style"))
+                return result
+        except WorkLockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (OSError, ValueError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/project/{vid}/source")
     def api_edit_source(vid: str, body: dict = Body(...)):
+        from dub.segment import apply_source_actions
+
         try:
             work = _safe_work(_work_root(), vid)
             with work_lock(work):
                 path = work / "sentences.json"
                 sentences = read_json(path)
-                if body.get("revision") and body["revision"] != sync.digest(sentences):
+                actions = body.get("actions")
+                if (actions or body.get("revision")) and body.get("revision") != sync.digest(sentences):
                     raise ValueError("Lời gốc vừa thay đổi. Hãy tải lại dự án.")
                 by_id = {str(s["id"]): s for s in sentences}
                 for sid, value in body["updates"].items():
                     if sid not in by_id or not isinstance(value, str) or not value.strip():
                         raise ValueError(f"Câu gốc {sid} không hợp lệ.")
                     by_id[sid]["text"] = value.strip()
+                if actions:
+                    sentences = apply_source_actions(sentences, actions, work)
+                sync.validate_rows(sentences, source=True)
                 if sentences != read_json(path):
                     shutil.copyfile(path, work / "sentences.prev.json")
                     write_json(path, sentences)
@@ -754,12 +829,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             with work_lock(work):
                 reply_p = work / "manual" / "reply.txt"
                 reply_p.parent.mkdir(parents=True, exist_ok=True)
-                reply_p.write_text(str(body.get("reply_text") or ""), encoding="utf-8")
                 cfg = _load_cfg()
                 proj_ov = load_project_config(work)
                 eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
                 res = import_manual_reply(
-                    work, app_root, reply_path=reply_p,
+                    work, app_root, reply_path=reply_p, raw_text=str(body.get("reply_text") or ""),
                     align_cfg=translation_timing(work, apply_project_config(cfg, work)),
                     style=eff_style,
                 )
@@ -768,6 +842,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 length_fix = {"short": lf.get("short", []), "long": lf.get("long", []),
                               "prompt_text": lf["path"].read_text(encoding="utf-8") if lf.get("path") else ""}
                 return {"ok": bool(res.get("ok")), "total": res.get("total"), "missing": res.get("missing", []),
+                        "missing_prompt": res["missing_file"].read_text(encoding="utf-8") if res.get("missing") else "",
                         "phonemes_count": res.get("phonemes_count", 0), "terms_audit": rep,
                         "length_fix": length_fix, "validation": res.get("validation")}
         except WorkLockError as exc:
@@ -776,15 +851,20 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/project/{vid}/qc-fix-prompt")
-    def api_qc_fix_prompt(vid: str):
+    @app.post("/api/project/{vid}/qc-fix-prompt")
+    def api_qc_fix_prompt(vid: str, body: dict = Body(default={})):
         try:
             work = _safe_work(_work_root(), vid)
             cfg = _load_cfg()
-            res = export_qc_fix_prompt(work, app_root, align_cfg=cfg.get("align"))
+            with work_lock(work):
+                res = export_qc_fix_prompt(work, app_root, align_cfg=cfg.get("align"),
+                                           content_ids=body.get("content", []), natural_ids=body.get("natural", []),
+                                           pronunciation_ids=body.get("pronunciation", []))
             return {
                 "ok": True,
                 "count": res["count"],
                 "flagged_ids": res["flagged_ids"],
+                "source_review_ids": res["source_review_ids"],
                 "prompt_text": res["prompt_text"],
             }
         except Exception as exc:  # noqa: BLE001
@@ -798,8 +878,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 raw_text = str(body.get("reply_text") or "")
                 reply_p = work / "manual" / "qc_fix_reply.txt"
                 reply_p.parent.mkdir(parents=True, exist_ok=True)
-                reply_p.write_text(raw_text, encoding="utf-8")
                 res = apply_partial_reply(work, app_root, raw_text)
+                reply_p.write_text(raw_text, encoding="utf-8")
                 cfg = _load_cfg()
                 rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if (work / "translated.json").exists() else None
                 return {**res, "terms_audit": rep}
@@ -820,7 +900,13 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         if body.get("mode") in ("long_tieng", "thuyet_minh"):
             common += ["--mode", str(body["mode"])]
 
-        if action == "export-translate":
+        if action == "review-source":
+            args = ["review-source", src, *common]
+            label = f"Tải và chuẩn bị kiểm tra lời gốc ({src})"
+        elif action == "review-qc":
+            args = [src, *common, "--review-qc"]
+            label = f"Đọc, căn giờ và kiểm tra trước khi xuất ({src})"
+        elif action == "export-translate":
             args = ["export-translate", src, *common]
             label = f"Tải & xuất prompt ({src})"
         elif action == "mix":

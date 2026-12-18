@@ -1,6 +1,6 @@
 # Đề Xuất Tích Hợp Thêm LLM Vào Pipeline VietDub
 
-Các hướng cải thiện lời dịch và độ tự nhiên của giọng đọc trong quy trình dịch thủ công của **VietDub**.
+Tài liệu này lưu đề xuất ban đầu. Xem [hướng dẫn ba lượt thủ công](../../README.md#dịch-thủ-công) để dùng phiên bản hiện tại. VietDub đã hỗ trợ duyệt lời gốc trước khi dịch, gộp chỉ dẫn ngữ điệu vào lượt dịch và lọc câu cần sửa sau khi đo WAV. Các tỷ lệ dưới đây là mục tiêu của đề xuất.
 
 ---
 
@@ -10,7 +10,7 @@ Các hướng cải thiện lời dịch và độ tự nhiên của giọng đ�
 |---:|---|---|---|---:|---|
 | **P0** | 1. Vòng hậu kiểm & viết lại riêng các câu trượt QC / vấp TTS | Đẩy QC từ ~87% lên 97%+, bỏ hẳn câu ngắn/dài/vấp | Rất tốt (chỉ sửa ~15–30 câu gắn cờ) | Thấp | Đã làm |
 | **P1** | 2. Đạo diễn Giọng đọc & Biên tập lời thoại (Voice Director) | Giọng đọc mượt mạch, ngắt hơi đúng chỗ, cảm xúc đúng ngữ nghĩa | Tốt (gửi lượt 2 trong cùng chat) | Trung bình | Một phần (nhãn `delivery`) |
-| **P2** | 3. Tiền xử lý sửa lỗi ASR & gộp câu thông minh | Làm sạch tên riêng mới & phụ đề EN gốc trước khi chia câu | Cần thêm một lượt sao chép | Trung bình | Chưa làm (đã có phần không dùng LLM) |
+| **P2** | 3. Tiền xử lý sửa lỗi ASR & gộp câu thông minh | Làm sạch lời gốc trước khi dịch | Thêm một lượt sao chép tùy chọn | Trung bình | Đã có duyệt từng đề xuất, gộp và tách theo mốc từ |
 
 ---
 

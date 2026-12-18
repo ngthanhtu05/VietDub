@@ -153,12 +153,16 @@ Nên sửa hết các câu cần sửa rồi xuất một lần, vì mỗi lần
 
 Dùng khi có nhiều câu trượt và bạn muốn nhờ ChatGPT viết lại:
 
-1. Bấm **Sửa nhanh QC**, rồi **Tạo và sao chép prompt**. Prompt chỉ chứa các câu trượt, kèm thời lượng thật và lý do trượt.
+1. Bấm **Sửa nhanh QC**. Có thể nhập thêm ID đã nghe thấy sai nội dung, thiếu tự nhiên hoặc sai phát âm. Bấm **Tạo và sao chép prompt** để lấy những câu cần biên tập kèm thời lượng WAV, thời gian mục tiêu và câu kề.
 2. Dán vào ChatGPT hoặc Claude.
 3. Dán JSON trả về vào ô bên phải.
-4. Bấm **Gộp, đọc lại & Xuất MP4**.
+4. Giữ nguyên `request_id` và bấm **Gộp và kiểm tra lại**. Nếu vẫn cần sửa, VietDub dừng trước khi trộn. Chọn **Giữ lời và xuất MP4** để bỏ qua lượt biên tập tiếp theo.
 
 ## 5. Tab Dịch & IPA
+
+### ① Hiệu chỉnh lời gốc với ChatGPT hoặc Claude khi cần
+
+Chọn **Hiệu chỉnh lời gốc**, tạo prompt ①, dán JSON rồi bấm **Xem đề xuất**. Nghe lại mục chưa chắc chắn. Chỉ đánh dấu các thay đổi bạn muốn dùng, sau đó bấm **Duyệt và tạo prompt ②**. Nếu bỏ qua bước này, bạn có thể sửa trực tiếp bên dưới.
 
 ### Kiểm tra lời gốc
 
@@ -175,14 +179,14 @@ Bấm **Lưu lời gốc và tạo prompt**. Mốc thời gian được giữ ng
 
 ### Cột trái: dịch theo ba số
 
-**① Prompt dịch thủ công.** Chọn phong cách dịch, bấm **Tạo lại Prompt** để áp dụng, rồi **Sao chép prompt**.
+**② Dịch và biên tập lời thoại.** Chọn phong cách dịch, bấm **Tạo lại Prompt** để áp dụng, rồi **Sao chép prompt**.
 
-**② Dán JSON trả về.** Dán vào ô, rồi chọn:
+**Dán JSON trả về.** Dán vào ô, rồi chọn:
 
 | Nút | Khi nào dùng |
 |---|---|
-| **Chỉ nhập JSON** | Lần đầu. Bạn xem cảnh báo trước. Nếu có câu lệch độ dài, prompt sửa được tự sao chép sẵn |
-| **Nhập & Xuất MP4** | Khi đã yên tâm với bản dịch |
+| **Chỉ nhập JSON** | Xem cảnh báo nội dung và dự báo trước khi đọc |
+| **Nhập và kiểm tra giọng** | Tạo WAV, kiểm tra phát âm, căn giờ và tự xuất nếu không cần biên tập |
 
 Nếu thông báo "Còn thiếu n câu", hãy dán phần bổ sung nối vào cuối ô rồi nhập lại.
 

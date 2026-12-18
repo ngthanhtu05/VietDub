@@ -22,6 +22,7 @@ import sys
 import sysconfig
 import time
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
@@ -206,9 +207,27 @@ def _tts_fingerprint(cfg: dict) -> dict:
     return {"tts": cfg["tts"], "prosody_temp": {k: pr.get(k) for k in keys}}
 
 
+@lru_cache(maxsize=128)
+def _legacy_timing(directory: Path, tts_config: str, exact_match: bool,
+                   file_stamps: str) -> tuple[int, float | None, list | None]:
+    """Chỉ giữ số đo trong RAM. Khóa thay đổi khi một đầu vào của phép đối chiếu đổi."""
+    from dub.align import measured_rate
+    from dub.timing import fit_timing
+    from dub.tts import verified_legacy_samples
+
+    idx = read_json(directory / "index.json")
+    if not exact_match:
+        idx = verified_legacy_samples(directory.parent, json.loads(tts_config), ROOT, idx)
+    clean = {k: e for k, e in idx.items() if not e.get("qc_warning") and e.get("syllables", 0) >= 5
+             and e.get("duration", 0) > 0}
+    rate = measured_rate(clean)
+    return len(clean), rate, fit_timing(clean.values(), rate) if rate else None
+
+
 def translation_timing(work: Path, cfg: dict) -> dict:
     """Ước lượng trước khi đọc, chỉ học từ đúng giọng. Align vẫn đo lại trên audio mới."""
-    from dub.align import measured_rate
+    from dub.timing import combine_profiles, fit_timing
+    from dub.translate import IPA_FILE
 
     ac = cfg.get("align") or {}
     v = (cfg.get("tts") or {}).get("vieneu") or {}
@@ -216,7 +235,9 @@ def translation_timing(work: Path, cfg: dict) -> dict:
         return ac
     voice = v["voice"]
     rates = []
+    profiles = []
     legacy_config = _stamp(Stage("tts", [], [], _tts_fingerprint(cfg), lambda: None), work.parent)["config"]
+    tts_config = json.dumps(cfg["tts"], sort_keys=True, default=str)
     for directory in work.parent.glob("*/tts"):
         path = directory / "rate.json"
         try:
@@ -225,19 +246,23 @@ def translation_timing(work: Path, cfg: dict) -> dict:
                 if (profile.get("voice"), profile.get("mode")) != (voice, "v3turbo"):
                     continue
                 samples, rate = int(profile["samples"]), float(profile["rate"])
+                timing = profile.get("timing")
+                if "timing" not in profile and samples >= 20 and 2 <= rate <= 8 and (directory / "index.json").is_file():
+                    timing = fit_timing(read_json(directory / "index.json").values(), rate)
             else:
                 # Dự án cũ chưa có rate.json. Không đoán giọng dựa theo tên thư mục.
                 stages = read_json(directory.parent / "stages.json")
-                if stages.get("tts", {}).get("config") != legacy_config:
-                    continue
-                idx = read_json(directory / "index.json")
-                samples, rate = len(idx), measured_rate(idx)
+                exact = stages.get("tts", {}).get("config") == legacy_config
+                files = (directory / "index.json", directory / "legacy_ipa.json", ROOT / IPA_FILE,
+                         directory.parent / "phonemes.json", directory.parent / "prosody.json")
+                samples, rate, timing = _legacy_timing(directory, tts_config, exact, str([_sig(p) for p in files]))
             if samples >= 10 and rate and 2.0 <= rate <= 8.0:
                 rates.append(rate)
+                profiles.append(timing)
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             continue  # Một dự án cũ bị lỗi không được ảnh hưởng dự án đang dịch.
     if rates:
-        return {**ac, "syllables_per_second": round(statistics.median(rates), 3)}
+        return {**ac, "syllables_per_second": round(statistics.median(rates), 3), **combine_profiles(profiles)}
     return ac
 
 
@@ -250,7 +275,7 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     tts_dict_files = [ROOT / translate.IPA_FILE, work / "phonemes.json"]
     stems = [work / "stems" / "vocals.wav", work / "stems" / "no_vocals.wav"]
     asr_inputs = [work / "audio.wav"]
-    if mode == "long_tieng" and cfg["asr"].get("use_vocals", True) and stems[0].exists():
+    if cfg["asr"].get("use_vocals", True) and stems[0].exists():
         asr_inputs.append(stems[0])
     if cfg["asr"].get("use_human_subtitles", True) and (work / "subs_en.vtt").exists():
         asr_inputs.append(work / "subs_en.vtt")
@@ -308,16 +333,24 @@ def _legacy_download_ok(stored: dict | None, stage: Stage, work_root: Path, sour
     )
 
 
-def run_pipeline(args) -> int:
+def _project_work(cfg: dict, source: str) -> Path:
     from dub.download import video_id
+    from dub.utils import PROJECT_ID_RE
 
+    root = (ROOT / cfg.get("work_dir", "work")).resolve()
+    source = str(source)
+    if PROJECT_ID_RE.fullmatch(source) and (root / source).is_dir():
+        return resolve_project_dir(root, source)
+    return root / video_id(source)
+
+
+def run_pipeline(args) -> int:
     cfg_path = Path(args.config).resolve()
     cfg = load_config(cfg_path, args)
     setup_env(cfg)
     work_root = (ROOT / cfg.get("work_dir", "work")).resolve()
     setup_logging(args.verbose)
-    vid = video_id(args.source)
-    work = work_root / vid
+    work = _project_work(cfg, args.source)
     work.mkdir(parents=True, exist_ok=True)
     try:
         lock_cm = work_lock(work)
@@ -346,8 +379,20 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
     for stage in stages:
         if not stage.enabled:
             continue
+        if stage.name == "mix" and getattr(args, "review_qc", False):
+            from dub.translate import export_qc_fix_prompt
+
+            try:
+                fixes = export_qc_fix_prompt(work, ROOT, cfg["align"])
+            except (OSError, ValueError) as exc:
+                log.error("%s", exc)
+                return 1
+            if fixes["count"]:
+                log.info('Tạm dừng trước khi trộn. Còn %d câu cần biên tập. Chạy python -m dub fix-qc "%s" --clip '
+                         'hoặc python -m dub "%s" để xuất luôn.', fixes["count"], work.name, work.name)
+                return 0
         if stage.name == "asr":
-            if cfg["mode"] == "long_tieng" and cfg["asr"].get("use_vocals", True):
+            if cfg["asr"].get("use_vocals", True):
                 voc = work / "stems" / "vocals.wav"
                 if voc.exists() and voc not in stage.inputs:
                     stage.inputs.append(voc)
@@ -369,6 +414,12 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
             fresh = True
         if stage.name in redo:
             fresh = False
+        elif stage.name == "segment" and have and not fresh:
+            from dub.source_review import current_review
+
+            if current_review(work, read_json(work / "sentences.json")):
+                log.warning("Giữ lời gốc đã duyệt. Dùng --redo segment nếu muốn chia lại từ ASR.")
+                fresh = True
         if stage.name == "translate" and have:
             from dub.translate import sync_manual
 
@@ -531,7 +582,8 @@ def _copy_clipboard(text: str) -> bool:
     try:
         if sys.platform == "win32":
             res = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
+                ["powershell", "-NoProfile", "-Command", "[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); "
+                 "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
                 input=text, text=True, encoding="utf-8", capture_output=True,
             )
             return res.returncode == 0
@@ -544,8 +596,54 @@ def _copy_clipboard(text: str) -> bool:
     return False
 
 
+def cmd_review_source(args) -> int:
+    from dub import source_review
+    from dub.translate import export_manual_prompt
+
+    cfg = load_config(Path(args.config).resolve(), args)
+    setup_env(cfg)
+    setup_logging(args.verbose)
+    work = _project_work(cfg, args.source)
+    if not (work / "sentences.json").exists():
+        if args.preview or args.apply:
+            log.error("Chưa có lời gốc. Chạy review-source trước.")
+            return 1
+        prep = argparse.Namespace(**vars(args), redo=[], redo_from=None, until="segment")
+        if run_pipeline(prep):
+            return 1
+    try:
+        with work_lock(work):
+            apply_project_config(cfg, work, args)
+            if not (args.preview or args.apply):
+                result = source_review.export_prompt(work, cfg["align"])
+                if args.clip:
+                    _copy_clipboard(result["prompt_text"])
+                log.info("① Dán %s vào ChatGPT/Claude. Lưu JSON vào %s rồi chạy review-source với --preview.",
+                         result["prompt_path"], result["reply_path"])
+                return 0
+            reply = Path(args.reply) if args.reply else work / "manual/source_reply.txt"
+            result = source_review.review(work, reply.read_text(encoding="utf-8-sig"),
+                                          apply=args.apply, selected=args.ids)
+            log.info("Ngữ cảnh · %s", result["context"])
+            for e in result["edits"]:
+                log.info("#%s [%s] %s %s · %s → %s · %s", e["id"], fmt_time(e["start"]),
+                         "Cần nghe lại" if e["listen"] else "", e["action"], e["original"],
+                         e.get("text", "—"), e["reason"])
+            if args.apply:
+                prompt, _ = export_manual_prompt(work, ROOT, translation_timing(work, cfg),
+                                                 style=cfg["translate"].get("style"))
+                if args.clip:
+                    _copy_clipboard(prompt.read_text(encoding="utf-8"))
+                log.info("Đã duyệt các ID %s. Prompt ② nằm ở %s.", result["selected"], prompt)
+            else:
+                log.info("Chưa ghi thay đổi. --apply chỉ nhận sửa chữ có căn cứ. Dùng --apply --ids 1 3 để tự chọn.")
+    except (WorkLockError, OSError, ValueError) as exc:
+        log.error("%s", exc)
+        return 1
+    return 0
+
+
 def cmd_export_translate(args) -> int:
-    from dub.download import video_id
     from dub.translate import export_manual_prompt
 
     prep = argparse.Namespace(
@@ -557,7 +655,7 @@ def cmd_export_translate(args) -> int:
     if rc != 0:
         return rc
     cfg = load_config(Path(args.config).resolve(), prep)
-    work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    work = _project_work(cfg, args.source)
     apply_project_config(cfg, work, prep)
     try:
         with work_lock(work):
@@ -582,14 +680,13 @@ def cmd_export_translate(args) -> int:
 
 
 def cmd_import_translate(args) -> int:
-    from dub.download import video_id
     from dub.translate import import_manual_reply
 
     cfg_path = Path(args.config).resolve()
     cfg = load_config(cfg_path, args)
     setup_env(cfg)
     setup_logging(args.verbose)
-    work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    work = _project_work(cfg, args.source)
     apply_project_config(cfg, work, args)
     if not (work / "sentences.json").exists():
         log.error("Chưa thấy %s. Hãy chạy 'python -m dub export-translate \"%s\"' trước.",
@@ -633,9 +730,7 @@ def cmd_import_translate(args) -> int:
         log.warning("%d câu quá ngắn (id %s) và %d câu quá dài (id %s) so với khung âm tiết.",
                     len(lf["short"]), ", ".join(map(str, lf["short"][:12])) or "-",
                     len(lf["long"]), ", ".join(map(str, lf["long"][:12])) or "-")
-        log.warning("Nên sửa trước khi đọc TTS: dán %s vào cùng cuộc trò chuyện ChatGPT, dán nối JSON trả về xuống cuối "
-                    "%s rồi chạy lại import-translate.", lf["path"],
-                    Path(args.reply) if args.reply else (work / "manual" / "reply.txt"))
+        log.info("Dự báo trước TTS tại %s. Chờ đo WAV và căn giờ trước khi quyết định sửa lời.", lf["path"])
     val = res.get("validation") or {}
     if val.get("summary"):
         log.warning("Kiểm tra tự động (Python) phát hiện %d cảnh báo:", int(val.get("warning_count", 0)))
@@ -645,7 +740,7 @@ def cmd_import_translate(args) -> int:
         run_args = argparse.Namespace(
             config=args.config, verbose=args.verbose, voice=args.voice,
             mode=args.mode, keep_music=args.keep_music,
-            source=args.source, redo=[], redo_from=None, until=None,
+            source=args.source, redo=[], redo_from=None, until=None, review_qc=True,
         )
         return run_pipeline(run_args)
     log.info("Kiểm tra phát âm thuật ngữ: python -m dub audit-terms \"%s\"", args.source)
@@ -654,13 +749,12 @@ def cmd_import_translate(args) -> int:
 
 
 def cmd_audit_terms(args) -> int:
-    from dub.download import video_id
     from dub.tts import audit_terms
 
     cfg = load_config(Path(args.config).resolve(), args)
     setup_env(cfg)
     setup_logging(args.verbose)
-    work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    work = _project_work(cfg, args.source)
     try:
         report = audit_terms(work, ROOT, cfg["tts"], preview=bool(args.preview))
     except FileNotFoundError as exc:
@@ -685,13 +779,12 @@ def cmd_audit_terms(args) -> int:
 
 
 def cmd_qc_report(args) -> int:
-    from dub.download import video_id
     from dub.qc import evaluate_timeline, format_qc_summary
 
     cfg = load_config(Path(args.config).resolve(), args)
     setup_env(cfg)
     setup_logging(args.verbose)
-    work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    work = _project_work(cfg, args.source)
     qc_path = work / "qc_report.json"
     tl_path = work / "timeline.json"
     tr_path = work / "translated.json"
@@ -714,9 +807,17 @@ def cmd_qc_report(args) -> int:
         short_path = work / "shortened.json"
         shortened = read_json(short_path) if short_path.is_file() else {}
         spoken = [{**r, "vi": effective_text(r, shortened)} for r in rows]
+        meta = read_json(work / "meta.json") if (work / "meta.json").is_file() else {}
         report = evaluate_timeline(tl, with_pauses(work, spoken), tts_index=idx, cfg_qc=qc_cfg,
-                                   cfg_tts_qc=cfg["tts"].get("qc"), cfg_pause=pause_cfg)
+                                   cfg_tts_qc=cfg["tts"].get("qc"), cfg_pause=pause_cfg,
+                                   video_duration=float(meta.get("duration") or 0))
         write_json(qc_path, report)
+        from dub.translate import export_qc_fix_prompt
+
+        try:
+            export_qc_fix_prompt(work, ROOT, cfg["align"])
+        except (ValueError, OSError) as exc:
+            log.warning("Chưa có yêu cầu biên tập mới. %s", exc)
     print(f"Báo cáo QC tự động ({work.name}):")
     print(format_qc_summary(report, by_id=by_id, limit=10000 if args.all else 20))
     if (work / "anchors.json").exists():
@@ -730,22 +831,18 @@ def cmd_qc_report(args) -> int:
         print(f"GĐ 7 (Prosody Transfer): F0 chuẩn {base.get('median_f0_hz', 0)} Hz, năng lượng {base.get('median_energy_db', 0)} dBFS | "
               f"nhấn mạnh: {sc.get('excited', 0)}, hỏi: {sc.get('question', 0)}, trầm: {sc.get('calm', 0)}, thường: {sc.get('neutral', 0)}.")
     print(f"Chi tiết đầy đủ: {qc_path}")
-    re_path = work / "manual" / "retranslate_duration.txt"
-    if re_path.exists():
-        print(f"Gợi ý dịch lại theo thời lượng (manual): {re_path}")
     if report.get("failed"):
-        print(f"Sửa nhanh {report['failed']} câu trượt QC bằng LLM: python -m dub fix-qc \"{args.source}\" --clip")
+        print(f'Để lọc riêng các câu cần biên tập, chạy python -m dub fix-qc "{args.source}" --clip')
     return 0
 
 
 def cmd_fix_qc(args) -> int:
-    from dub.download import video_id
     from dub.translate import apply_partial_reply, export_qc_fix_prompt
 
     cfg = load_config(Path(args.config).resolve(), args)
     setup_env(cfg)
     setup_logging(args.verbose)
-    work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
+    work = _project_work(cfg, args.source)
     if args.apply:
         reply_p = Path(args.reply) if args.reply else (work / "manual" / "qc_fix_reply.txt")
         if not reply_p.exists():
@@ -769,7 +866,7 @@ def cmd_fix_qc(args) -> int:
             run_args = argparse.Namespace(
                 config=args.config, verbose=args.verbose, voice=args.voice,
                 mode=args.mode, keep_music=args.keep_music,
-                source=args.source, redo=["tts", "align", "mix"], redo_from=None, until=None,
+                source=args.source, redo=["tts", "align", "mix"], redo_from=None, until=None, review_qc=True,
             )
             return run_pipeline(run_args)
         log.info("Chạy tiếp để đọc lại đúng các câu vừa sửa & xuất MP4: python -m dub \"%s\" --redo tts align mix",
@@ -777,20 +874,28 @@ def cmd_fix_qc(args) -> int:
         return 0
 
     try:
-        res = export_qc_fix_prompt(work, ROOT, align_cfg=cfg["align"])
-    except (FileNotFoundError, ValueError) as exc:
+        with work_lock(work):
+            res = export_qc_fix_prompt(work, ROOT, align_cfg=cfg["align"],
+                                       content_ids=getattr(args, "content", ()),
+                                       natural_ids=getattr(args, "natural", ()),
+                                       pronunciation_ids=getattr(args, "pronunciation", ()))
+    except (WorkLockError, FileNotFoundError, ValueError) as exc:
         log.error("%s", exc)
         return 1
+    if res["source_review_ids"]:
+        log.warning("Cần nghe và kiểm tra mốc hoặc lời gốc các câu %s.", res["source_review_ids"])
+        if not res["count"]:
+            return 0
     if res["count"] == 0:
-        log.info("Không có câu nào bị gắn cờ QC trong %s (đạt 100%%)!", work.name)
+        log.info("Không có câu cần biên tập sau QC trong %s.", work.name)
         return 0
     copied = _copy_clipboard(res["prompt_text"]) if args.clip else False
     log.info("Đã xuất prompt sửa nhanh %d câu trượt QC: %s%s",
              res["count"], res["prompt_path"], " (đã copy vào clipboard!)" if copied else "")
     log.info("Bước tiếp theo:")
     log.info("  1) Dán %s vào ChatGPT / Claude.", res["prompt_path"])
-    log.info("  2) Copy mảng JSON kết quả dán vào: %s", res["reply_path"])
-    log.info("  3) Gộp & xuất lại MP4: python -m dub fix-qc \"%s\" --apply --run", args.source)
+    log.info("  2) Dán JSON kết quả gồm request_id vào: %s", res["reply_path"])
+    log.info("  3) Gộp và kiểm tra lại trước khi xuất MP4: python -m dub fix-qc \"%s\" --apply --run", args.source)
     return 0
 
 
@@ -858,7 +963,7 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("--style", help="phong cách dịch (auto, technical_explainer, tutorial, ted_talk, podcast, lecture, interview, conference_talk)")
 
     subcmds = ("check", "voices", "audit-terms", "qc-report", "fix-qc", "delete", "web",
-               "measure-rate", "export-translate", "import-translate")
+               "measure-rate", "review-source", "export-translate", "import-translate")
     if argv and argv[0] in subcmds:
         p = argparse.ArgumentParser(prog="python -m dub " + argv[0], parents=[common])
         if argv[0] == "audit-terms":
@@ -873,7 +978,10 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("reply", nargs="?", help="file JSON sửa từng phần (mặc định: work/<id>/manual/qc_fix_reply.txt)")
             p.add_argument("--clip", action="store_true", help="copy prompt sửa QC vào clipboard")
             p.add_argument("--apply", action="store_true", help="gộp JSON đã sửa từ reply vào translated.json")
-            p.add_argument("--run", action="store_true", help="dùng kèm --apply: đọc lại đúng các câu vừa sửa và xuất MP4")
+            p.add_argument("--content", type=int, nargs="+", default=[], help="ID xác nhận sai nghĩa")
+            p.add_argument("--natural", type=int, nargs="+", default=[], help="ID cần biên tập văn nói")
+            p.add_argument("--pronunciation", type=int, nargs="+", default=[], help="ID nghe thấy lỗi phát âm")
+            p.add_argument("--run", action="store_true", help="dùng kèm --apply để đọc lại, kiểm tra QC và xuất nếu không còn câu cần sửa")
         elif argv[0] == "delete":
             p.add_argument("source", help="mã video_id hoặc link YouTube của dự án cần xóa sạch trong work/")
             p.add_argument("-y", "--yes", action="store_true", help="xóa ngay không hỏi xác nhận")
@@ -881,17 +989,25 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--host", default="127.0.0.1", help="địa chỉ lắng nghe (mặc định: 127.0.0.1)")
             p.add_argument("--port", type=int, default=8765, help="cổng Web UI (mặc định: 8765)")
             p.add_argument("--no-open", action="store_true", help="không tự mở trình duyệt")
+        elif argv[0] == "review-source":
+            p.add_argument("source", help="link, tệp video hoặc mã dự án")
+            p.add_argument("reply", nargs="?", help="file JSON, mặc định manual/source_reply.txt")
+            p.add_argument("--clip", action="store_true", help="sao chép prompt vừa tạo")
+            action = p.add_mutually_exclusive_group()
+            action.add_argument("--preview", action="store_true", help="xem đề xuất trước khi duyệt")
+            action.add_argument("--apply", action="store_true", help="duyệt sửa có căn cứ và tạo prompt dịch")
+            p.add_argument("--ids", type=int, nargs="*", help="chỉ áp dụng ID đã chọn, kể cả đề xuất cần nghe lại")
         elif argv[0] == "export-translate":
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")
             p.add_argument("--clip", action="store_true", help="copy luôn nội dung prompt.txt vào clipboard")
         elif argv[0] == "import-translate":
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")
             p.add_argument("reply", nargs="?", help="file chứa JSON từ ChatGPT (mặc định: work/<id>/manual/reply.txt)")
-            p.add_argument("--run", action="store_true", help="nhập xong chạy thẳng TTS, tách nhạc và xuất mp4")
+            p.add_argument("--run", action="store_true", help="chạy TTS và QC, dừng trước khi trộn nếu cần biên tập lượt ③")
         args = p.parse_args(argv[1:])
         return {
             "check": cmd_check, "voices": cmd_voices, "audit-terms": cmd_audit_terms, "qc-report": cmd_qc_report,
-            "fix-qc": cmd_fix_qc,
+            "fix-qc": cmd_fix_qc, "review-source": cmd_review_source,
             "delete": cmd_delete, "web": cmd_web,
             "measure-rate": cmd_measure_rate,
             "export-translate": cmd_export_translate, "import-translate": cmd_import_translate,
@@ -899,9 +1015,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p = argparse.ArgumentParser(
         prog="python -m dub", parents=[common],
-        description="Lồng tiếng Việt cho video YouTube tiếng Anh. Lệnh phụ: check, voices, audit-terms, qc-report, fix-qc, delete, web, measure-rate, export-translate, import-translate.",
+        description="Lồng tiếng Việt cho video YouTube tiếng Anh. Lệnh phụ: check, voices, audit-terms, qc-report, fix-qc, delete, web, measure-rate, review-source, export-translate, import-translate.",
     )
     p.add_argument("source", help="link YouTube hoặc đường dẫn file video")
+    p.add_argument("--review-qc", action="store_true", help="dừng trước khi trộn nếu cần biên tập lượt ③")
     p.add_argument("--redo", nargs="+", choices=STAGE_NAMES, metavar="KHÂU",
                    help=f"buộc chạy lại các khâu này ({', '.join(STAGE_NAMES)})")
     p.add_argument("--redo-from", choices=STAGE_NAMES, metavar="KHÂU", help="buộc chạy lại từ khâu này trở đi")
