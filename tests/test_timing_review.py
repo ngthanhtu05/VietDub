@@ -56,7 +56,7 @@ def test_preflight_correction_changes_advice_without_changing_syllable_count(tmp
     write_json(tmp_path / "manual/reply.txt", [{"id": 1, "vi": text}])
     res = translate.import_manual_reply(tmp_path, cli.ROOT, align_cfg=ac)
     assert res["length_fix"]["long"] == [1]
-    row, = prompt_rows(res["length_fix"]["path"].read_text(encoding="utf-8"))
+    row, = res["length_fix"]["items"]
     assert row["syl_now"] == 10 and row["delta_syllables"] < 0
     assert row["estimated_sec"] > 2.25 and row["delta_sec"] < 0
 
@@ -199,7 +199,7 @@ def test_preflight_simulates_block_before_exporting_rewrite(tmp_path):
     ac = dict(dynamic_timeline=True, min_gap=0, syllables_per_second=5)
     res = translate.import_manual_reply(tmp_path, cli.ROOT, align_cfg=ac)
     assert res["length_fix"]["long"] == [1]
-    row, = prompt_rows(res["length_fix"]["path"].read_text(encoding="utf8"))
+    row, = res["length_fix"]["items"]
     assert row["delta_syllables"] == -2
     assert res["over_budget"][0]["max_syllables"] == row["target_syllables"]
 

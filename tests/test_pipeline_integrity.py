@@ -250,7 +250,7 @@ def test_web_can_correct_transcript_and_prepare_incremental_prompt(tmp_path):
     write_json(w / "translated.json", [dict(id=1, start=0, end=2, en="Cloud.", vi="Mây."),
                                        dict(id=2, start=2, end=4, en="Hi.", vi="Chào.")])
     (tmp_path / "prompts").mkdir()
-    (tmp_path / "prompts/manual_translate.md").write_text("{sentences}", encoding="utf8")
+    (tmp_path / "prompts/manual_translate.txt").write_text("{sentences}", encoding="utf8")
     client = TestClient(web.create_app(config_path=cfg, root=tmp_path))
     url = "/api/project/demo"
     res = client.post(url + "/source", json={"updates":{"1":"Claude."}})
@@ -363,6 +363,36 @@ def test_pending_ipa_change_invalidates_export_and_qc_prompt(tmp_path):
         sync.validate_timeline(tmp_path, [row], [line], 1)
     with pytest.raises(ValueError):
         translate.export_qc_fix_prompt(tmp_path, cli.ROOT)
+
+
+def test_review_qc_reuses_fresh_alignment_and_rechecks_cached_timeline(tmp_path, monkeypatch):
+    work = tmp_path / "sample"
+    write_json(work / "translated.json", [])
+    write_json(work / "timeline.json", [])
+    write_json(work / "meta.json", {"duration": 2})
+    args = SimpleNamespace(source="sample", verbose=False, redo=[], redo_from=None, until=None, review_qc=True)
+    cfg = {"mode": "long_tieng", "align": {}}
+    calls = []
+
+    def review(*args):
+        calls.append("export")
+        return {"count": 1}
+
+    def align_and_review():
+        calls.append("align")
+        return review()
+
+    stages = [cli.Stage("align", [], [work / "timeline.json"], {}, align_and_review),
+              cli.Stage("mix", [], [], {}, lambda: pytest.fail("Chưa được trộn khi còn câu cần sửa"))]
+    monkeypatch.setattr(cli, "build_stages", lambda *a: stages)
+    monkeypatch.setattr(cli, "setup_logging", lambda *a: None)
+    monkeypatch.setattr(sync, "validate_timeline", lambda *a: calls.append("validate"))
+    monkeypatch.setattr(translate, "export_qc_fix_prompt", review)
+    assert cli._run_pipeline_locked(args, cfg, tmp_path, work) == 0
+    assert calls == ["align", "export"]
+    calls.clear()
+    assert cli._run_pipeline_locked(args, cfg, tmp_path, work) == 0
+    assert calls == ["validate", "export"]
 
 
 def test_cached_stage_rechecks_unfinished_legacy_qc(tmp_path, monkeypatch):

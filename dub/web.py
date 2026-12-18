@@ -353,7 +353,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     from fastapi import Body, FastAPI, HTTPException
     from fastapi.responses import FileResponse, HTMLResponse
 
-    from dub.cli import apply_project_config, load_project_config, save_project_config, translation_timing
+    from dub.cli import apply_project_config, load_project_config, read_config, save_project_config, translation_timing
     from dub.mix import WEAK_BACKGROUND_VOLUME
     from dub.prosody import DELIVERY_BIAS, delivery_for, infer_speaker_gender
     from dub.translate import (STYLE_PRESETS, apply_partial_reply, build_manual_prompt, export_manual_prompt,
@@ -365,7 +365,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     jobs = JobManager()
 
     def _load_cfg() -> dict:
-        return yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        return read_config(cfg_path)
 
     def _work_root() -> Path:
         cfg = _load_cfg()
@@ -385,24 +385,39 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=404, detail="Không tìm thấy favicon")
         return FileResponse(str(ico), media_type="image/x-icon")
 
+    def _audio_settings(cfg: dict) -> dict:
+        return {
+            "mode": cfg.get("mode", "long_tieng"),
+            "voice": (cfg.get("tts") or {}).get("vieneu", {}).get("voice", "Hải Đăng"),
+            "original_volume": float((cfg.get("mix") or {}).get("original_volume", 0.12)),
+            "background_volume": float((cfg.get("mix") or {}).get("background_volume", 1.0)),
+            "weak_background_volume": float((cfg.get("mix") or {}).get("weak_background_volume",
+                                                                        WEAK_BACKGROUND_VOLUME)),
+            "dynamic_timeline": bool((cfg.get("align") or {}).get("dynamic_timeline", True)),
+            "prosody_enabled": bool((cfg.get("prosody") or {}).get("enabled", True)),
+            "style": normalize_style_config((cfg.get("translate") or {}).get("style")).get("preset", "auto"),
+        }
+
+    def _audio_updates(body: dict) -> dict:
+        updates = {}
+        if body.get("mode") in ("long_tieng", "thuyet_minh"):
+            updates["mode"] = body["mode"]
+        if body.get("voice"):
+            updates["voice"] = str(body["voice"])
+        for key, limit in (("original_volume", 1.5), ("background_volume", 2.0), ("weak_background_volume", 1.5)):
+            if body.get(key) is not None:
+                updates[key] = round(max(0.0, min(limit, float(body[key]))), 2)
+        for key in ("dynamic_timeline", "prosody_enabled"):
+            if body.get(key) is not None:
+                updates[key] = bool(body[key])
+        return updates
+
     @app.get("/api/bootstrap")
     def api_bootstrap():
         cfg = _load_cfg()
-        voices = [{"name": v["name"], "desc": v["desc"], "gender": v.get("gender")}
-                  for v in list_vieneu_voices_meta()]
         return {
-            "config": {
-                "mode": cfg.get("mode", "long_tieng"),
-                "voice": (cfg.get("tts") or {}).get("vieneu", {}).get("voice", "Hải Đăng"),
-                "original_volume": float((cfg.get("mix") or {}).get("original_volume", 0.12)),
-                "background_volume": float((cfg.get("mix") or {}).get("background_volume", 1.0)),
-                "weak_background_volume": float((cfg.get("mix") or {}).get("weak_background_volume",
-                                                                            WEAK_BACKGROUND_VOLUME)),
-                "dynamic_timeline": bool((cfg.get("align") or {}).get("dynamic_timeline", True)),
-                "prosody_enabled": bool((cfg.get("prosody") or {}).get("enabled", True)),
-                "style": normalize_style_config((cfg.get("translate") or {}).get("style")).get("preset", "auto"),
-            },
-            "voices": voices,
+            "config": _audio_settings(cfg),
+            "voices": list_vieneu_voices_meta(),
             "style_presets": [{"id": k, "label": v["label"]} for k, v in STYLE_PRESETS.items()],
             "projects": list_projects(_work_root()),
             "job": jobs.status(),
@@ -410,22 +425,16 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
 
     @app.post("/api/config")
     def api_save_config(body: dict = Body(...)):
-        updates: list[tuple[tuple[str, ...], Any]] = []
-        if body.get("mode") in ("long_tieng", "thuyet_minh"):
-            updates.append((("mode",), body["mode"]))
-        if body.get("voice"):
-            updates.append((("tts", "vieneu", "voice"), str(body["voice"])))
-        if body.get("original_volume") is not None:
-            updates.append((("mix", "original_volume"), round(max(0.0, min(1.5, float(body["original_volume"]))), 2)))
-        if body.get("background_volume") is not None:
-            updates.append((("mix", "background_volume"), round(max(0.0, min(2.0, float(body["background_volume"]))), 2)))
-        if body.get("weak_background_volume") is not None:
-            updates.append((("mix", "weak_background_volume"),
-                            round(max(0.0, min(1.5, float(body["weak_background_volume"]))), 2)))
-        if body.get("dynamic_timeline") is not None:
-            updates.append((("align", "dynamic_timeline"), bool(body["dynamic_timeline"])))
-        if body.get("prosody_enabled") is not None:
-            updates.append((("prosody", "enabled"), bool(body["prosody_enabled"])))
+        paths = {
+            "mode": ("mode",),
+            "voice": ("tts", "vieneu", "voice"),
+            "original_volume": ("mix", "original_volume"),
+            "background_volume": ("mix", "background_volume"),
+            "weak_background_volume": ("mix", "weak_background_volume"),
+            "dynamic_timeline": ("align", "dynamic_timeline"),
+            "prosody_enabled": ("prosody", "enabled"),
+        }
+        updates = [(paths[key], value) for key, value in _audio_updates(body).items()]
         if updates:
             save_config_values(cfg_path, updates)
         return {"ok": True}
@@ -475,6 +484,10 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             sid = r["id"]
             t = {} if sid in dirty else tl_by.get(sid, {})
             q = qc_by.get(sid, {})
+            # Một số báo cáo cũ chỉ có một trong hai trường trạng thái QC.
+            passed = q.get("passed")
+            if passed is None and "manual_review" in q:
+                passed = not q["manual_review"]
             p = {} if sid in dirty else pr_by.get(str(sid), {})
             spoken = effective_text(r, shortened)
             tl_file = t.get("file")
@@ -495,7 +508,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "is_anchor": t.get("is_anchor", False),
                 "style": p.get("style", "neutral"),
                 "pitch_st": t.get("pitch_st", 0.0),
-                "passed": q.get("passed"),
+                "passed": passed,
                 "edited": sid in dirty,
                 "spoken_vi": spoken,
                 "delivery": r.get("delivery", ""),
@@ -503,32 +516,19 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "source_tail_ms": q.get("source_tail_ms", 0),
                 "source_break_ms": q.get("source_break_ms", 0),
                 "fidelity_issues": fidelity.check(r.get("en") or "", spoken),
-                "manual_review": q.get("manual_review", False),
+                "manual_review": q.get("manual_review", passed is False),
                 "issues": q.get("issues", []),
                 "has_wav": play_file is not None,
                 "play_file": play_file,
             })
-        cfg = _load_cfg()
         proj_ov = load_project_config(work)
-        eff_proj_cfg = {
-            "mode": proj_ov.get("mode") or cfg.get("mode", "long_tieng"),
-            "voice": proj_ov.get("voice") or (cfg.get("tts") or {}).get("vieneu", {}).get("voice", "Hải Đăng"),
-            "original_volume": float(proj_ov.get("original_volume") if proj_ov.get("original_volume") is not None
-                                     else (cfg.get("mix") or {}).get("original_volume", 0.12)),
-            "background_volume": float(proj_ov.get("background_volume") if proj_ov.get("background_volume") is not None
-                                       else (cfg.get("mix") or {}).get("background_volume", 1.0)),
-            "weak_background_volume": float(proj_ov.get("weak_background_volume") if proj_ov.get("weak_background_volume") is not None
-                                            else (cfg.get("mix") or {}).get("weak_background_volume",
-                                                                            WEAK_BACKGROUND_VOLUME)),
-            "style": normalize_style_config(proj_ov.get("style") or (cfg.get("translate") or {}).get("style")).get("preset", "auto"),
-            "has_override": bool(proj_ov),
-        }
+        project_cfg = apply_project_config(_load_cfg(), work, overrides=proj_ov)
+        eff_proj_cfg = {**_audio_settings(project_cfg), "has_override": bool(proj_ov)}
         prompt_text = prompt_p.read_text(encoding="utf-8") if prompt_p.exists() else ""
-        if any(old in prompt_text for old in ('\n- "terms":', '\n- "readings":', "THUẬT NGỮ BẮT BUỘC:")):
+        if any(old in prompt_text for old in ('"syl"', '\n- "terms":', '\n- "readings":', "THUẬT NGỮ BẮT BUỘC:")):
             # Hiển thị mẫu mới cho dự án cũ, không ghi đè file khi người dùng chỉ xem.
             prompt_text = ""
-            if sentences and (not mismatch or pending) and (app_root / "prompts/manual_translate.md").is_file():
-                project_cfg = apply_project_config(cfg, work)
+            if sentences and (not mismatch or pending) and (app_root / "prompts/manual_translate.txt").is_file():
                 prompt_text = build_manual_prompt(
                     work, app_root, sentences, translation_timing(work, project_cfg),
                     only_ids=pending or None, style=(project_cfg.get("translate") or {}).get("style"),
@@ -572,17 +572,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         try:
             work = _safe_work(_work_root(), vid)
             with work_lock(work):
-                updates: dict[str, Any] = {}
-                if body.get("mode") in ("long_tieng", "thuyet_minh"):
-                    updates["mode"] = body["mode"]
-                if body.get("voice"):
-                    updates["voice"] = str(body["voice"])
-                if body.get("original_volume") is not None:
-                    updates["original_volume"] = round(max(0.0, min(1.5, float(body["original_volume"]))), 2)
-                if body.get("background_volume") is not None:
-                    updates["background_volume"] = round(max(0.0, min(2.0, float(body["background_volume"]))), 2)
-                if body.get("weak_background_volume") is not None:
-                    updates["weak_background_volume"] = round(max(0.0, min(1.5, float(body["weak_background_volume"]))), 2)
+                updates = _audio_updates(body)
                 if "style" in body and body.get("style") is not None:
                     updates["style"] = str(body["style"]).strip()
                 saved = save_project_config(work, updates) if updates else load_project_config(work)
@@ -800,16 +790,12 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             if not (work / "sentences.json").exists():
                 raise FileNotFoundError("Chưa có sentences.json — hãy chạy tải & nhận dạng giọng nói trước.")
             with work_lock(work):
-                cfg = _load_cfg()
-                proj_ov = load_project_config(work)
-                updates: dict[str, Any] = {}
-                if "style" in body and body.get("style") is not None:
-                    updates["style"] = str(body["style"]).strip() or "auto"
-                if updates:
-                    proj_ov = save_project_config(work, updates)
-                eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
+                if body.get("style") is not None:
+                    save_project_config(work, {"style": str(body["style"]).strip() or "auto"})
+                cfg = apply_project_config(_load_cfg(), work)
+                eff_style = (cfg.get("translate") or {}).get("style")
                 prompt_p, _ = export_manual_prompt(
-                    work, app_root, align_cfg=translation_timing(work, apply_project_config(cfg, work)),
+                    work, app_root, align_cfg=translation_timing(work, cfg),
                     style=eff_style,
                 )
                 return {
@@ -829,18 +815,16 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             with work_lock(work):
                 reply_p = work / "manual" / "reply.txt"
                 reply_p.parent.mkdir(parents=True, exist_ok=True)
-                cfg = _load_cfg()
-                proj_ov = load_project_config(work)
-                eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
+                cfg = apply_project_config(_load_cfg(), work)
+                eff_style = (cfg.get("translate") or {}).get("style")
                 res = import_manual_reply(
                     work, app_root, reply_path=reply_p, raw_text=str(body.get("reply_text") or ""),
-                    align_cfg=translation_timing(work, apply_project_config(cfg, work)),
+                    align_cfg=translation_timing(work, cfg),
                     style=eff_style,
                 )
                 rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if res.get("ok") else None
                 lf = res.get("length_fix") or {}
-                length_fix = {"short": lf.get("short", []), "long": lf.get("long", []),
-                              "prompt_text": lf["path"].read_text(encoding="utf-8") if lf.get("path") else ""}
+                length_fix = {key: lf.get(key, []) for key in ("short", "long")}
                 return {"ok": bool(res.get("ok")), "total": res.get("total"), "missing": res.get("missing", []),
                         "missing_prompt": res["missing_file"].read_text(encoding="utf-8") if res.get("missing") else "",
                         "phonemes_count": res.get("phonemes_count", 0), "terms_audit": rep,
@@ -850,13 +834,12 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get("/api/project/{vid}/qc-fix-prompt")
     @app.post("/api/project/{vid}/qc-fix-prompt")
     def api_qc_fix_prompt(vid: str, body: dict = Body(default={})):
         try:
             work = _safe_work(_work_root(), vid)
-            cfg = _load_cfg()
             with work_lock(work):
+                cfg = apply_project_config(_load_cfg(), work)
                 res = export_qc_fix_prompt(work, app_root, align_cfg=cfg.get("align"),
                                            content_ids=body.get("content", []), natural_ids=body.get("natural", []),
                                            pronunciation_ids=body.get("pronunciation", []))

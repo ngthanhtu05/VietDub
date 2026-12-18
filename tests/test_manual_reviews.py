@@ -178,7 +178,8 @@ def test_no_edit_before_qc_and_combined_actions(project):
     assert one["actual_sec"] == 2.8 and one["aligned_sec"] == 2 and one["target_sec"] == 2
     assert two["actions"] == ["correct_content", "naturalize"]
     assert two["prev_vi"] == "Câu số 1" and two["next_vi"] == "Câu số 3"
-    assert (w / "manual/retranslate_duration.txt").read_text(encoding="utf-8") == result["prompt_text"]
+    assert (w / "manual/qc_fix_prompt.txt").read_text(encoding="utf-8") == result["prompt_text"]
+    assert not (w / "manual/retranslate_duration.txt").exists()
 
 
 def test_reject_out_of_scope_or_outdated_qc_before_saving(project):

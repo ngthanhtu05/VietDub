@@ -234,7 +234,11 @@ def test_web_qc_fix_prompt_and_apply_partial_endpoints(tmp_path):
     cfg_file.write_text("work_dir: work\nmode: long_tieng\n", encoding="utf-8")
     client = TestClient(create_app(config_path=cfg_file, root=tmp_path))
 
-    r_pr = client.get(f"/api/project/{vid}/qc-fix-prompt")
+    legacy = client.get(f"/api/project/{vid}").json()["rows"]
+    assert [r["passed"] for r in legacy] == [False, True]
+    assert client.get(f"/api/project/{vid}/qc-fix-prompt").status_code == 405
+    assert not (w / "manual/qc_request.json").exists()
+    r_pr = client.post(f"/api/project/{vid}/qc-fix-prompt", json={})
     assert r_pr.status_code == 200
     pr = r_pr.json()
     assert pr["count"] == 1 and pr["flagged_ids"] == [1]
@@ -253,17 +257,17 @@ def test_web_qc_fix_prompt_and_apply_partial_endpoints(tmp_path):
 
 
 def test_per_project_config_cli_web_and_speaker_gender_detection(tmp_path):
-    from types import SimpleNamespace
     from fastapi.testclient import TestClient
     from dub.prosody import infer_speaker_gender
-    from dub.tts import voice_gender
+    from dub.tts import list_vieneu_voices_meta
 
     # 1. Suy luận giới tính diễn giả bảo thủ & tra cứu giới tính giọng VieNeu
     assert infer_speaker_gender(215.1) == "female"
     assert infer_speaker_gender(118.0) == "male"
     assert infer_speaker_gender(155.0) is None
-    assert voice_gender("Hải Đăng") == "male"
-    assert voice_gender("Trúc Ly") == "female"
+    voices = {v["name"]: v["gender"] for v in list_vieneu_voices_meta()}
+    assert voices["Hải Đăng"] == "male"
+    assert voices["Trúc Ly"] == "female"
 
     # 2. Thứ tự ưu tiên cấu hình theo từng video: CLI > project.json > config.yaml
     work_root = tmp_path / "work"
@@ -280,14 +284,14 @@ def test_per_project_config_cli_web_and_speaker_gender_detection(tmp_path):
 
     cli.save_project_config(w, {"voice": "Trúc Ly", "mode": "long_tieng", "weak_background_volume": 0.35})
     cfg_base = {"mode": "thuyet_minh", "tts": {"vieneu": {"voice": "Hải Đăng"}}, "mix": {}}
-    cli.apply_project_config(cfg_base, w, SimpleNamespace(mode=None, keep_music=None, voice=None))
+    cli.apply_project_config(cfg_base, w, SimpleNamespace(mode=None, voice=None))
     assert cfg_base["mode"] == "long_tieng"
     assert cfg_base["tts"]["vieneu"]["voice"] == "Trúc Ly"
     assert cfg_base["mix"]["weak_background_volume"] == 0.35
 
     # Cờ CLI --voice ghi đè và tự lưu vào project.json
     cfg_cli = {"mode": "thuyet_minh", "tts": {"vieneu": {"voice": "Ngọc Huyền"}}, "mix": {}}
-    cli.apply_project_config(cfg_cli, w, SimpleNamespace(mode=None, keep_music=None, voice="Ngọc Huyền"))
+    cli.apply_project_config(cfg_cli, w, SimpleNamespace(mode=None, voice="Ngọc Huyền"))
     assert cli.load_project_config(w)["voice"] == "Ngọc Huyền"
 
     # 3. Web UI /api/project/{vid} trả về speaker_gender + project_config và /api/project/{vid}/config lưu riêng
@@ -401,3 +405,26 @@ def test_delete_project_clean_isolated_lock_safe_cli_and_web(tmp_path, monkeypat
     assert not (work_root / vid_other).exists()
     assert (work_root / vid_prefix / "out" / "dubbed.mp4").exists()
     assert external_src.exists()
+
+
+def test_project_audio_toggles_are_independent_of_defaults(tmp_path):
+    from fastapi.testclient import TestClient
+
+    cfg = tmp_path / "config.yaml"
+    default = "work_dir: work\nalign:\n  dynamic_timeline: true\nprosody:\n  enabled: true\n"
+    cfg.write_text(default, encoding="utf8")
+    for name in ("first", "second"):
+        (tmp_path / "work" / name).mkdir(parents=True)
+    client = TestClient(create_app(cfg, tmp_path))
+    updates = dict(voice="Trúc Ly", dynamic_timeline=False, prosody_enabled=False, original_volume=0)
+    assert client.post("/api/project/first/config", json=updates).status_code == 200
+    first = client.get("/api/project/first").json()["project_config"]
+    second = client.get("/api/project/second").json()["project_config"]
+    assert all(first[k] == v for k, v in updates.items())
+    assert second["dynamic_timeline"] and second["prosody_enabled"] and second["voice"] != first["voice"]
+    assert cfg.read_text("utf8") == default
+    effective = cli.apply_project_config(cli.load_config(cfg, None), tmp_path / "work/first")
+    assert not effective["align"]["dynamic_timeline"] and not effective["prosody"]["enabled"]
+    page = client.get("/").text
+    assert "ratio-bar" not in page and "ratioMeta" not in page and "voiceGenderWarn" not in page
+    assert "Chi tiết kỹ thuật" in page and "Gợi ý giọng" in page

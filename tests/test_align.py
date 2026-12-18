@@ -203,17 +203,15 @@ def test_syllable_ranges_floor_and_target_in_manual_prompt(tmp_path):
     import json
     from pathlib import Path
 
-    from dub.translate import _syllable_ranges, _syllable_targets, export_manual_prompt
+    from dub.translate import _syllable_plan, export_manual_prompt
 
     sents_data = [
         {"id": 1, "start": 0.0, "end": 8.0,
          "text": "I had some technical difficulties during my talk this morning so I recorded it from home instead."},
     ]
-    ranges = _syllable_ranges(sents_data, total=10.0, align_cfg={"syllables_per_second": 4.5})
-    targets = _syllable_targets(sents_data, ranges, align_cfg={"syllables_per_second": 4.5})
-    mn, mx = ranges[1]
+    mn, target, mx = _syllable_plan(sents_data, total=10.0, align_cfg={"syllables_per_second": 4.5})[1]
     assert mn >= 23  # 16 từ * 1.45 = 23 (tăng rõ rệt so với mức cũ 16*1.25=20)
-    assert mn <= targets[1] <= mx
+    assert mn <= target <= mx
 
     (tmp_path / "sentences.json").write_text(json.dumps(sents_data), encoding="utf-8")
     (tmp_path / "meta.json").write_text(json.dumps({"title": "Talk", "channel": "AI", "duration": 10.0}), encoding="utf-8")

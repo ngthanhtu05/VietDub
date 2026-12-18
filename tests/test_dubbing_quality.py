@@ -135,10 +135,10 @@ def test_pause_changes_spoken_target_without_increasing_maximum(tmp_path):
     assert prepared[0]["source_break_ms"] == 800
     assert align.classify(rows, {1:2.8}, 4, {})[0]["action"] == "expand"
     assert align.classify(prepared, {1:2.8}, 4, {})[0]["action"] != "expand"
-    assert translate._syllable_budgets(prepared, 4) == translate._syllable_budgets(rows, 4)
-    def target(lines):
-        return translate._syllable_targets(lines, translate._syllable_ranges(lines, 4))[1]
-    assert target(prepared) < target(rows)
+    _, target, maximum = translate._syllable_plan(rows, 4)[1]
+    _, with_pause, pause_maximum = translate._syllable_plan(prepared, 4)[1]
+    assert maximum == pause_maximum
+    assert with_pause < target
 
 
 def test_context_pronunciation_distinguishes_vietnamese_words_and_technical_terms(tmp_path):

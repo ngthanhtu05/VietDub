@@ -46,7 +46,7 @@ class Stage:
     inputs: list[Path]
     outputs: list[Path]
     fingerprint: object
-    run: Callable[[], None]
+    run: Callable[[], dict | None]
     enabled: bool = True
     backup: list[Path] = field(default_factory=list)
 
@@ -74,7 +74,8 @@ def _rel(p: Path, root: Path) -> str:
 
 # ---------------------------------------------------------------- cấu hình
 
-PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "weak_background_volume", "style")
+PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "weak_background_volume",
+                    "style", "dynamic_timeline", "prosody_enabled")
 
 
 def load_project_config(work: Path) -> dict:
@@ -90,7 +91,7 @@ def load_project_config(work: Path) -> dict:
 
 
 def save_project_config(work: Path, updates: dict) -> dict:
-    """Lưu cấu hình riêng theo từng video vào work/<id>/project.json (giọng, chế độ trộn, âm lượng, phong cách)."""
+    """Lưu cấu hình riêng theo từng video vào work/<id>/project.json."""
     cur = load_project_config(work)
     for k in PROJECT_CFG_KEYS:
         if k in updates:
@@ -102,10 +103,11 @@ def save_project_config(work: Path, updates: dict) -> dict:
     return cur
 
 
-def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
-    """Áp dụng cấu hình riêng của dự án (project.json); cờ dòng lệnh (--voice, --mode, --style) luôn được ưu tiên và tự lưu lại."""
-    proj = load_project_config(work)
-    explicit_mode = bool(getattr(args, "mode", None)) or (getattr(args, "keep_music", None) is not None)
+def apply_project_config(cfg: dict, work: Path, args=None, *, overrides: dict | None = None,
+                         persist: bool = True) -> dict:
+    """Ưu tiên cờ dòng lệnh rồi tới project.json. Các lệnh chỉ xem dùng persist=False."""
+    proj = load_project_config(work) if overrides is None else overrides
+    explicit_mode = bool(getattr(args, "mode", None))
     explicit_voice = bool(getattr(args, "voice", None))
     explicit_style = bool(getattr(args, "style", None))
 
@@ -115,6 +117,10 @@ def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
         cfg.setdefault("tts", {}).setdefault("vieneu", {})["voice"] = str(proj["voice"])
     if not explicit_style and proj.get("style"):
         cfg.setdefault("translate", {})["style"] = proj["style"]
+    if "dynamic_timeline" in proj:
+        cfg.setdefault("align", {})["dynamic_timeline"] = proj["dynamic_timeline"]
+    if "prosody_enabled" in proj:
+        cfg.setdefault("prosody", {})["enabled"] = proj["prosody_enabled"]
     mix_cfg = cfg.setdefault("mix", {})
     for key in ("original_volume", "background_volume", "weak_background_volume"):
         if proj.get(key) is not None:
@@ -127,20 +133,35 @@ def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
         to_save["voice"] = cfg["tts"]["vieneu"]["voice"]
     if explicit_style:
         to_save["style"] = cfg["translate"]["style"]
-    if to_save:
+    if persist and to_save:
         save_project_config(work, to_save)
     return cfg
 
 
-def load_config(path: Path, args) -> dict:
+def _merge_config(base: dict, overrides: dict) -> dict:
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge_config(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def read_config(path: Path) -> dict:
+    """Giữ tương thích với YAML đơn. Tệp nâng cao nằm cạnh cấu hình chính."""
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    advanced = cfg.pop("advanced_config", None)
+    if advanced:
+        defaults = yaml.safe_load((path.parent / advanced).read_text(encoding="utf-8")) or {}
+        return _merge_config(defaults, cfg)
+    return cfg
+
+
+def load_config(path: Path, args) -> dict:
+    cfg = read_config(path)
     for key in ("download", "asr", "segment", "translate", "tts", "align", "prosody", "separate", "mix"):
         cfg.setdefault(key, {})
     cfg.setdefault("mode", "long_tieng")
-    if getattr(args, "keep_music", None) is True:
-        cfg["mode"] = "long_tieng"
-    elif getattr(args, "keep_music", None) is False:
-        cfg["mode"] = "thuyet_minh"
     if getattr(args, "mode", None):
         cfg["mode"] = args.mode
     if getattr(args, "voice", None):
@@ -375,6 +396,7 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
     if args.redo_from:
         redo |= set(STAGE_NAMES[STAGE_NAMES.index(args.redo_from):])
     stages = build_stages(args.source, work, cfg)
+    alignment_review = None
     t0 = time.time()
     for stage in stages:
         if not stage.enabled:
@@ -383,7 +405,8 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
             from dub.translate import export_qc_fix_prompt
 
             try:
-                fixes = export_qc_fix_prompt(work, ROOT, cfg["align"])
+                # Căn giờ vừa chạy đã tạo yêu cầu. Nếu dùng cache, kiểm tra lại dữ liệu hiện tại.
+                fixes = alignment_review if alignment_review is not None else export_qc_fix_prompt(work, ROOT, cfg["align"])
             except (OSError, ValueError) as exc:
                 log.error("%s", exc)
                 return 1
@@ -460,7 +483,9 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
             log.info("▶ %s", STAGE_HELP[stage.name])
             ts = time.time()
             try:
-                stage.run()
+                result = stage.run()
+                if stage.name == "align":
+                    alignment_review = result
             except KeyboardInterrupt:
                 log.error("Đã dừng. Chạy lại cùng lệnh để tiếp tục từ khâu %s.", stage.name)
                 return 130
@@ -572,7 +597,7 @@ def cmd_measure_rate(args) -> int:
     setup_env(cfg)
     setup_logging(args.verbose)
     rate = measure_rate(cfg["tts"], ROOT)
-    log.info("Tốc độ đọc: %.2f âm tiết/giây. Điền vào config.yaml: align.syllables_per_second: %.2f", rate, rate)
+    log.info("Tốc độ đọc: %.2f âm tiết/giây. Điền %.2f vào align.syllables_per_second trong cấu hình.", rate, rate)
     return 0
 
 
@@ -648,7 +673,7 @@ def cmd_export_translate(args) -> int:
 
     prep = argparse.Namespace(
         config=args.config, verbose=args.verbose, voice=args.voice,
-        mode=args.mode, keep_music=args.keep_music, style=getattr(args, "style", None),
+        mode=args.mode, style=getattr(args, "style", None),
         source=args.source, redo=[], redo_from=None, until="segment",
     )
     rc = run_pipeline(prep)
@@ -656,9 +681,9 @@ def cmd_export_translate(args) -> int:
         return rc
     cfg = load_config(Path(args.config).resolve(), prep)
     work = _project_work(cfg, args.source)
-    apply_project_config(cfg, work, prep)
     try:
         with work_lock(work):
+            apply_project_config(cfg, work)
             prompt_path, reply_path = export_manual_prompt(
                 work, ROOT, align_cfg=translation_timing(work, cfg),
                 style=cfg["translate"].get("style"),
@@ -687,13 +712,13 @@ def cmd_import_translate(args) -> int:
     setup_env(cfg)
     setup_logging(args.verbose)
     work = _project_work(cfg, args.source)
-    apply_project_config(cfg, work, args)
     if not (work / "sentences.json").exists():
         log.error("Chưa thấy %s. Hãy chạy 'python -m dub export-translate \"%s\"' trước.",
                   work / "sentences.json", args.source)
         return 1
     try:
         with work_lock(work):
+            apply_project_config(cfg, work, args)
             res = import_manual_reply(
                 work, ROOT,
                 reply_path=Path(args.reply) if args.reply else None,
@@ -718,19 +743,12 @@ def cmd_import_translate(args) -> int:
     if res.get("phonemes_count"):
         log.info("Đã lưu %d phiên âm IPA tiếng Anh riêng cho video -> %s.",
                  res["phonemes_count"], res["phonemes_path"])
-    over = res["over_budget"]
-    if over:
-        max_spd = float(cfg["align"].get("max_speed", 1.15))
-        log.warning("%d câu ước lượng dài hơn khung %.2fx (sẽ tự chỉnh tốc độ hoặc bạn sửa gọn trong translated.json):",
-                    len(over), max_spd)
-        for item in over[:8]:
-            log.warning("  id %d (%d/%d âm tiết): %s", item["id"], item["syllables"], item["max_syllables"], item["vi"])
     lf = res.get("length_fix") or {}
-    if lf.get("path"):
-        log.warning("%d câu quá ngắn (id %s) và %d câu quá dài (id %s) so với khung âm tiết.",
-                    len(lf["short"]), ", ".join(map(str, lf["short"][:12])) or "-",
-                    len(lf["long"]), ", ".join(map(str, lf["long"][:12])) or "-")
-        log.info("Dự báo trước TTS tại %s. Chờ đo WAV và căn giờ trước khi quyết định sửa lời.", lf["path"])
+    if lf.get("short") or lf.get("long"):
+        log.info("Dự báo trước khi đọc có %d câu ngắn và %d câu dài. Chờ QC trên WAV để quyết định sửa.",
+                 len(lf["short"]), len(lf["long"]))
+        if res["over_budget"]:
+            log.debug("Các câu có thể vượt tốc độ tối đa: %s", [r["id"] for r in res["over_budget"]])
     val = res.get("validation") or {}
     if val.get("summary"):
         log.warning("Kiểm tra tự động (Python) phát hiện %d cảnh báo:", int(val.get("warning_count", 0)))
@@ -739,7 +757,7 @@ def cmd_import_translate(args) -> int:
     if args.run:
         run_args = argparse.Namespace(
             config=args.config, verbose=args.verbose, voice=args.voice,
-            mode=args.mode, keep_music=args.keep_music,
+            mode=args.mode,
             source=args.source, redo=[], redo_from=None, until=None, review_qc=True,
         )
         return run_pipeline(run_args)
@@ -756,6 +774,7 @@ def cmd_audit_terms(args) -> int:
     setup_logging(args.verbose)
     work = _project_work(cfg, args.source)
     try:
+        apply_project_config(cfg, work, args, persist=False)
         report = audit_terms(work, ROOT, cfg["tts"], preview=bool(args.preview))
     except FileNotFoundError as exc:
         log.error("%s", exc)
@@ -785,6 +804,7 @@ def cmd_qc_report(args) -> int:
     setup_env(cfg)
     setup_logging(args.verbose)
     work = _project_work(cfg, args.source)
+    apply_project_config(cfg, work, args, persist=False)
     qc_path = work / "qc_report.json"
     tl_path = work / "timeline.json"
     tr_path = work / "translated.json"
@@ -843,6 +863,7 @@ def cmd_fix_qc(args) -> int:
     setup_env(cfg)
     setup_logging(args.verbose)
     work = _project_work(cfg, args.source)
+    apply_project_config(cfg, work, args, persist=False)
     if args.apply:
         reply_p = Path(args.reply) if args.reply else (work / "manual" / "qc_fix_reply.txt")
         if not reply_p.exists():
@@ -865,7 +886,7 @@ def cmd_fix_qc(args) -> int:
         if args.run:
             run_args = argparse.Namespace(
                 config=args.config, verbose=args.verbose, voice=args.voice,
-                mode=args.mode, keep_music=args.keep_music,
+                mode=args.mode,
                 source=args.source, redo=["tts", "align", "mix"], redo_from=None, until=None, review_qc=True,
             )
             return run_pipeline(run_args)
@@ -958,9 +979,15 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("-v", "--verbose", action="store_true", help="in chi tiết")
     common.add_argument("--voice", help="chọn giọng VieNeu có sẵn (vd 'Trúc Ly', 'Hải Đăng'; xem: python -m dub voices)")
     common.add_argument("--mode", choices=["thuyet_minh", "long_tieng"], help="ghi đè chế độ trộn")
-    common.add_argument("--keep-music", action=argparse.BooleanOptionalAction, default=None,
-                        help="tách giọng gốc giữ nhạc nền (--keep-music = long_tieng, --no-keep-music = thuyet_minh)")
+    # Hỗ trợ lệnh cũ khi chuyển sang --mode.
+    common.add_argument("--keep-music", action=argparse.BooleanOptionalAction, help=argparse.SUPPRESS)
     common.add_argument("--style", help="phong cách dịch (auto, technical_explainer, tutorial, ted_talk, podcast, lecture, interview, conference_talk)")
+
+    def parse_options(parser, values):
+        options = parser.parse_args(values)
+        if options.mode is None and options.keep_music is not None:
+            options.mode = "long_tieng" if options.keep_music else "thuyet_minh"
+        return options
 
     subcmds = ("check", "voices", "audit-terms", "qc-report", "fix-qc", "delete", "web",
                "measure-rate", "review-source", "export-translate", "import-translate")
@@ -1004,7 +1031,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")
             p.add_argument("reply", nargs="?", help="file chứa JSON từ ChatGPT (mặc định: work/<id>/manual/reply.txt)")
             p.add_argument("--run", action="store_true", help="chạy TTS và QC, dừng trước khi trộn nếu cần biên tập lượt ③")
-        args = p.parse_args(argv[1:])
+        args = parse_options(p, argv[1:])
         return {
             "check": cmd_check, "voices": cmd_voices, "audit-terms": cmd_audit_terms, "qc-report": cmd_qc_report,
             "fix-qc": cmd_fix_qc, "review-source": cmd_review_source,
@@ -1024,5 +1051,5 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--redo-from", choices=STAGE_NAMES, metavar="KHÂU", help="buộc chạy lại từ khâu này trở đi")
     p.add_argument("--until", choices=STAGE_NAMES, metavar="KHÂU",
                    help="dừng sau khâu này (ví dụ --until segment để dừng sau khi gom câu)")
-    args = p.parse_args(argv)
+    args = parse_options(p, argv)
     return run_pipeline(args)

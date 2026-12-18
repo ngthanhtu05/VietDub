@@ -202,13 +202,12 @@
   #previewAudio {width:100%;height:38px;margin-top:10px}
   .mix-actions {display:flex;align-items:center;gap:10px}
   .mix-actions .btn {height:42px}
-  .stats {display:grid;grid-template-columns:repeat(4,1fr);padding:19px 0;margin-top:20px}
+  .stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:19px 0;margin-top:20px}
   .stat {min-width:0;text-align:left;padding:2px clamp(14px,1.5vw,25px);display:flex;gap:13px;align-items:flex-start}
   .stat+.stat {border-left:1px solid var(--border)}
   .stat-icon {width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:11px;background:var(--soft);color:var(--accent)}
   .stat-icon .ic {width:20px;height:20px}
   .stat:first-child .stat-icon {background:#e3f8f1;color:var(--ok-text)}
-  .stat:nth-child(2) .stat-icon {color:#2874d8;background:#e8f2ff}
   .stat:last-child .stat-icon {background:#fff1de;color:#c3791e}
   .stat-label {font-size:12.5px;color:var(--text-secondary);font-weight:500}
   button.stat:hover .stat-label {color:var(--accent);text-decoration:underline}
@@ -243,7 +242,11 @@
   #sourceNotes {color:var(--warn-text);max-height:155px;overflow:auto;margin-top:8px}
   .banner {padding:14px 16px;background:var(--soft);color:var(--deep);border-radius:12px;margin-bottom:16px;font-size:13px}
   .banner-body {flex:1;flex-wrap:nowrap}
-  .banner.is-warn {margin:8px 0 0;background:#fff4e3;font-size:12px;color:var(--warn-text)}
+  .extras {margin-top:8px;font-size:12px;line-height:1.6;color:var(--text-secondary)}
+  .extras summary {cursor:pointer;font-weight:500;width:fit-content}
+  .extras summary:hover,.extras[open] summary {color:var(--accent)}
+  .extras .stats {margin-top:8px}
+  .mixer .set-defaults {display:flex;margin:8px auto 0}
   .card-footer,.divider {border-top:1px solid var(--border);margin-top:19px;padding-top:18px}
   .step-num {background:var(--soft);border-radius:50%;font-size:13px;color:var(--accent);min-width:26px;line-height:26px;text-align:center}
   .toolbar-sticky {display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;position:sticky;top:calc(-1 * clamp(16px,1.65vw,28px));z-index:2;background:white;padding:13px 17px;border-bottom:1px solid var(--border)}
@@ -267,9 +270,6 @@
     padding:3px 6px;border:1px solid var(--border);border-radius:7px;color:var(--text-secondary);
     background:var(--surface);font-size:12px}
   .delivery-select.is-dirty {border-color:var(--accent);color:var(--deep)}
-  .ratio-bar {height:4px;border-radius:3px;background:var(--border);position:relative;margin:8px 0}
-  .ratio-fill {height:100%;border-radius:3px}
-  .ratio-sweet {position:absolute;inset:-2px 45% -2px 40%;border-inline:1px solid #71768b}
   .en-text {color:var(--text-secondary);padding-top:4px}
   .vi-edit {overflow:hidden;resize:none;padding:6px 8px;font-size:13.5px}
   .vi-edit.is-dirty {border-color:var(--accent)}
@@ -313,8 +313,6 @@
   }
   @media (max-width:940px) {
     .grid-2 {grid-template-columns:1fr}
-    .stats {grid-template-columns:1fr 1fr;row-gap:22px}
-    .stat:nth-child(3) {border:none}
     .grid-overview {grid-template-columns:minmax(0,1fr) 322px}
     .mixer {padding:15px}
     .controls {min-height:62px}
@@ -545,8 +543,11 @@
               </div>
               <div class="field">
                 <label class="field-label" for="cfgVoice">Giọng đọc <span class="dim">VieNeu-TTS</span></label>
-                <div class="voice-select"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg><select id="cfgVoice" onchange="updateVoiceGenderWarning()"></select></div>
-                <div id="voiceGenderWarn" class="banner is-warn" style="display:none"></div>
+                <div class="voice-select"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg><select id="cfgVoice"></select></div>
+                <details class="extras" id="voiceAdvice" hidden>
+                  <summary>Gợi ý giọng</summary>
+                  <div id="voiceAdviceText"></div>
+                </details>
               </div>
               <div class="field">
                 <div class="field-label">Chế độ trộn</div>
@@ -585,15 +586,20 @@
                 <audio id="previewAudio" controls style="display:none"></audio>
               </div>
               <div class="mix-actions">
-                <button class="btn btn-secondary" onclick="saveConfig()" title="Lưu cấu hình chung và riêng cho dự án (Ctrl+S)"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg> Lưu</button>
-                <button class="btn btn-primary grow" onclick="saveAndRemix()" title="Lưu cấu hình và trộn lại MP4">
+                <button class="btn btn-secondary" onclick="saveConfig()" title="Chỉ lưu cho dự án này (Ctrl+S)"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg> Lưu</button>
+                <button class="btn btn-primary grow" onclick="saveConfig('mix')" title="Lưu riêng cho dự án này và trộn lại MP4">
                   <svg class="ic" viewBox="0 0 24 24"><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M12 16V3m-5 5 5-5 5 5"/></svg>
                   Lưu &amp; xuất lại MP4
                 </button>
               </div>
+              <button class="btn btn-ghost btn-xs set-defaults" onclick="saveDefaults()" title="Áp dụng cho dự án mới và các thiết lập chưa được lưu riêng">Đặt làm mặc định</button>
             </section>
           </div>
           <div class="stats" id="metricCards"></div>
+          <details class="extras">
+            <summary>Chi tiết kỹ thuật</summary>
+            <div class="stats" id="techCards"></div>
+          </details>
         </div>
       </div>
     </div>
@@ -618,7 +624,7 @@
 
             <div class="row" style="flex:0 1 auto">
               <span id="unsavedPill" class="pill pill-warn" style="display:none">0 câu chưa lưu</span>
-              <button class="btn btn-accent-soft btn-sm" id="btnToggleQcFix" onclick="toggleQcFixPanel()" title="Xuất prompt sửa riêng các câu trượt QC cho ChatGPT/Claude và dán JSON gộp lại 1-click">
+              <button class="btn btn-accent-soft btn-sm" id="btnToggleQcFix" onclick="toggleQcFixPanel()" title="Mở bảng sửa câu và nhập phản hồi">
                 <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>
                 Sửa nhanh QC <span class="seg-count" id="qcFixBtnCount" style="display:none">0</span>
               </button>
@@ -653,7 +659,7 @@
                     Tạo và sao chép prompt
                   </button>
                 </div>
-                <textarea id="qcFixPromptBox" rows="6" readonly class="mono" style="font-size:11.5px" placeholder="Bấm 'Tạo & Sao chép prompt' để lấy danh sách các câu trượt QC..."></textarea>
+                <textarea id="qcFixPromptBox" rows="6" readonly class="mono" style="font-size:11.5px" placeholder="Bấm 'Tạo và sao chép prompt' để lấy các câu cần sửa."></textarea>
               </div>
               <div>
                 <div class="field-label">
@@ -1046,10 +1052,13 @@ function showEmptyProject(){
 }
 
 function renderConfig(){
-  const c = state.config;
   const sel = document.getElementById('cfgVoice');
   sel.innerHTML = state.voices.map(v => `<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.desc?.replace("Phong cách ",""))}</option>`).join('');
-  sel.value = c.voice || 'Hải Đăng';
+  applyProjectAudioCfg(state.config);
+}
+
+function applyProjectAudioCfg(c){
+  byId('cfgVoice').value = c.voice || 'Hải Đăng';
 
   setMixMode(c.mode || 'long_tieng');
 
@@ -1061,61 +1070,16 @@ function renderConfig(){
   document.getElementById('cfgWeakVol').value = wv; onSliderInput('cfgWeakVol','lblWeakVol');
   document.getElementById('cfgDyn').checked = !!c.dynamic_timeline;
   document.getElementById('cfgProsody').checked = !!c.prosody_enabled;
+  byId('projCfgBadge').style.display = c.has_override ? 'inline-block' : 'none';
 }
 
-function applyProjectAudioCfg(pc){
-  if(!pc) return;
-  const sel = document.getElementById('cfgVoice');
-  if(pc.voice) sel.value = pc.voice;
-  if(pc.mode) setMixMode(pc.mode);
-  if(pc.original_volume != null){
-    document.getElementById('cfgOrigVol').value = Math.round(pc.original_volume * 100);
-    onSliderInput('cfgOrigVol','lblOrigVol');
-  }
-  if(pc.background_volume != null){
-    document.getElementById('cfgBgVol').value = Math.round(pc.background_volume * 100);
-    onSliderInput('cfgBgVol','lblBgVol');
-  }
-  if(pc.weak_background_volume != null){
-    document.getElementById('cfgWeakVol').value = Math.round(pc.weak_background_volume * 100);
-    onSliderInput('cfgWeakVol','lblWeakVol');
-  }
-  const badge = document.getElementById('projCfgBadge');
-  if(badge) badge.style.display = pc.has_override ? 'inline-block' : 'none';
-  updateVoiceGenderWarning();
-}
-
-function updateVoiceGenderWarning(){
-  const box = document.getElementById('voiceGenderWarn');
-  if(!box) return;
-  const spk = state.proj?.speaker_gender;
-  const selName = document.getElementById('cfgVoice').value;
-  const voiceObj = (state.voices || []).find(v => v.name === selName);
-  const vGender = voiceObj?.gender;
-  if(!spk || !vGender || spk === vGender){
-    box.style.display = 'none';
-    box.innerHTML = '';
-    return;
-  }
-  const f0 = state.proj?.prosody?.baseline?.median_f0_hz;
-  const spkLbl = spk === 'female' ? 'nữ' : 'nam';
-  const vLbl = vGender === 'female' ? 'nữ' : 'nam';
-  const rec = spk === 'female' ? 'Trúc Ly' : 'Hải Đăng';
-  const hasRec = (state.voices || []).some(v => v.name === rec);
-  box.innerHTML = `
-    <div class="banner-body" style="gap:8px;flex:1">
-      <span><strong>Lệch giới tính giọng:</strong> diễn giả gốc giọng <strong>${spkLbl}</strong>${f0 ? ` (~${Math.round(f0)} Hz)` : ''}, nhưng đang chọn giọng ${vLbl} (${esc(selName)}).</span>
-    </div>
-    ${hasRec ? `<button type="button" class="btn btn-sm" onclick="applyRecommendedVoice('${esc(rec)}')">Đổi sang ${esc(rec)}</button>` : ''}
-  `;
-  box.style.display = 'flex';
-}
-
-function applyRecommendedVoice(name){
-  const sel = document.getElementById('cfgVoice');
-  sel.value = name;
-  updateVoiceGenderWarning();
-  toast('Đã chuyển sang giọng ' + name + ' — bấm Lưu cấu hình hoặc Chạy lại để áp dụng.');
+function showVoiceAdvice(p){
+  const advice = byId('voiceAdvice');
+  advice.open = false;
+  const names = state.voices.filter(v => v.gender === p.speaker_gender).slice(0, 3).map(v => v.name);
+  advice.hidden = !p.speaker_gender || !names.length;
+  byId('voiceAdviceText').textContent = advice.hidden ? '' :
+    'Dựa trên cao độ ước tính của giọng gốc, bạn có thể nghe thử ' + names.join(', ') + '.';
 }
 
 const byId = id => document.getElementById(id);
@@ -1400,7 +1364,7 @@ function renderNextStepBanner(p){
     box.className = 'banner';
     box.innerHTML = '<span>Đã căn giờ. Còn ' + Number(p.qc.failed) + ' câu cần kiểm tra.</span>' +
       '<button class="btn btn-primary btn-sm" onclick="jumpToSentences(\'flagged\');toggleQcFixPanel(true)">③ Xem và sửa lời</button>' +
-      '<button class="btn btn-secondary btn-sm" onclick="runCurrentFull()">Giữ lời và xuất MP4</button>';
+      '<button class="btn btn-secondary btn-sm" onclick="saveConfig(\'run\')">Giữ lời và xuất MP4</button>';
   } else if((p.rows || []).length && !p.flags?.has_dubbed){
     box.style.display = 'flex';
     box.className = 'banner';
@@ -1409,7 +1373,7 @@ function renderNextStepBanner(p){
         <svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
         <span><b>${p.flags?.needs_export ? 'Cần xuất lại video sau khi chỉnh sửa.' : 'Đã có ' + p.rows.length + ' câu dịch.'}</b> Bấm để chạy TTS, căn thời gian và xuất <code>dubbed.mp4</code>.</span>
       </div>
-      <button class="btn btn-primary btn-sm" onclick="runCurrentFull()">Chạy TTS &amp; Xuất MP4</button>`;
+      <button class="btn btn-primary btn-sm" onclick="saveConfig(\'run\')">Chạy TTS &amp; Xuất MP4</button>`;
   } else {
     box.style.display = 'none';
   }
@@ -1473,8 +1437,8 @@ async function selectProject(vid, opts={}){
   renderProjects();
 
   state.proj = p;
-  if(p.project_config) applyProjectAudioCfg(p.project_config);
-  else updateVoiceGenderWarning();
+  applyProjectAudioCfg(p.project_config || state.config);
+  showVoiceAdvice(p);
   if(preserveDrafts){
     const savedLines = new Map((p.rows || []).map(r => [r.id, r.vi || '']));
     for(const r of p.rows || []){
@@ -1514,15 +1478,17 @@ async function selectProject(vid, opts={}){
     ['<svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>', 'Câu đạt QC', qc ? qc.pass_rate + '%' : '—',
       qc ? `${qc.passed}/${qc.total} câu đạt · ${qc.failed} lỗi` : 'Chưa có kết quả',
       "jumpToSentences('flagged')", `${qc?.overlap_count ?? 0} câu chồng lấn. Xem câu cần kiểm tra`],
+    ['<svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>', 'Thuật ngữ IPA', ta ? ta.total_terms : '—',
+      ta ? `${ta.flagged} mục cần kiểm tra` : 'Chưa kiểm tra', 'jumpToIpa()', 'Mở bảng phát âm IPA']
+  ];
+  const technical = [
     ['<svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg>', 'Độ lệch mốc', drift != null ? drift + ' ms' : '—',
       qc ? `${qc.borrowed_count ?? 0} câu mượn nhịp` : 'Chưa căn thời gian',
       "jumpToSentences('borrowed')", `${p.anchors?.anchors ?? 0} mốc. Xem câu mượn nhịp`],
     ['<svg class="ic" aria-hidden="true"><use href="#i-wave"/></svg>', 'Cao độ gốc', pr?.baseline ? pr.baseline.median_f0_hz + ' Hz' : '—',
       pr?.styles ? `${pr.styles.excited || 0} nhấn mạnh · ${pr.styles.question || 0} câu hỏi` : 'Chưa phân tích', null, 'Cao độ trung vị của giọng gốc'],
-    ['<svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>', 'Thuật ngữ IPA', ta ? ta.total_terms : '—',
-      ta ? `${ta.flagged} mục cần kiểm tra` : 'Chưa kiểm tra', 'jumpToIpa()', 'Mở bảng phát âm IPA']
   ];
-  byId('metricCards').innerHTML = metrics.map(([icon,label,value,detail,action,title])=>{
+  const cards = items => items.map(([icon,label,value,detail,action,title])=>{
     const tag = action ? 'button' : 'div';
     return `<${tag} class="stat" title="${esc(detail)} · ${esc(title)}" ${action ? 'onclick="'+action+'"' : ''}>
       <span class="stat-icon">${icon}</span>
@@ -1531,6 +1497,8 @@ async function selectProject(vid, opts={}){
     </${tag}>`;
   }).join('');
 
+  byId('metricCards').innerHTML = cards(metrics);
+  byId('techCards').innerHTML = cards(technical);
   updateTabBadges(p);
   renderNextStepBanner(p);
   renderSentences();
@@ -1615,15 +1583,6 @@ function onEditSentence(id, el){
   updateUnsavedPill();
 }
 
-function ratioMeta(ratio){
-  if(ratio == null) return {pct:0, color:'var(--text-tertiary)'};
-  const clamped = Math.max(0.5, Math.min(1.5, Number(ratio)));
-  const pct = Math.round(((clamped - 0.5) / 1.0) * 100);
-  const ok = ratio >= 0.88 && ratio <= 1.08;
-  const warn = (ratio >= 0.75 && ratio < 0.88) || (ratio > 1.08 && ratio <= 1.20);
-  return {pct, color: ok ? '#10b981' : warn ? '#f59e0b' : '#ef4444'};
-}
-
 function renderSentences(){
   const p = state.proj;
   if(!p) return;
@@ -1667,7 +1626,6 @@ function renderSentences(){
     const isDirty = state.edits[r.id] !== undefined && state.edits[r.id] !== r.vi;
     const val = state.edits[r.id] !== undefined ? state.edits[r.id] : r.vi;
     const dur = Math.max(0, (r.end || 0) - (r.start || 0)).toFixed(1);
-    const rm = ratioMeta(r.ratio);
     const issuesHtml = (r.issues || []).map(i => `<div class="issue-tag">${esc(i)}</div>`).join('');
     const rowCls = [r.manual_review ? 'flagged' : '', isDirty || r.id in state.deliveryEdits ? 'edited' : ''].filter(Boolean).join(' ');
     const meaning = (r.fidelity_issues || []).map(i => '<div class="issue-tag">Đối chiếu · ' + esc(i.reason) + '</div>').join('');
@@ -1685,17 +1643,19 @@ function renderSentences(){
         <td>
           <div class="row" style="gap:5px">
             <span class="chip-mini ${r.passed == null ? 'chip-info' : r.manual_review ? 'chip-warn' : 'chip-ok'}">${r.edited ? 'Cần đọc lại' : r.passed == null ? r.has_wav ? 'Chưa kiểm tra' : 'Chưa đọc' : r.manual_review ? 'Xem lại' : 'Đạt'}</span>
-            <span class="mono num muted" style="font-size:11.5px">R=${r.ratio ?? '—'}</span>
           </div>
-          <div class="ratio-bar" title="Tỷ lệ thời lượng đọc thực tế / khung mục tiêu (chuẩn 0.90–1.05)">
-            <div class="ratio-sweet"></div>
-            <div class="ratio-fill" style="width:${rm.pct}%;background:${rm.color}"></div>
-          </div>
-          ${r.has_wav ? `<div class="dim num" style="font-size:11.5px">×${r.speed}${r.borrowed_sec ? ` · ${r.borrowed_sec > 0 ? '+' : ''}${r.borrowed_sec}s` : ''}${r.style && r.style !== 'neutral' ? ' · Giọng gốc ' + esc(deliveryLabels[r.style] || r.style).toLowerCase() : ''}</div>` : ''}
           ${issuesHtml}
           ${deliveryControl(r)}
-          ${r.source_tail_ms ? '<div class="dim" style="font-size:11px">Nghỉ cuối câu gốc · '+r.source_tail_ms+' ms</div>' : ''}
-          ${r.source_break_ms ? '<div class="dim" style="font-size:11px">Nghỉ giữa câu gốc · '+r.source_break_ms+' ms</div>' : ''}
+          ${r.has_wav || r.ratio != null || r.source_tail_ms || r.source_break_ms ? `
+            <details class="extras num">
+              <summary>Thông số</summary>
+              ${r.ratio != null ? `<div title="Thời lượng đọc ban đầu chia cho thời gian mục tiêu">R = ${r.ratio}</div>` : ''}
+              ${r.has_wav ? `<div>Tốc độ ${r.speed}×</div>` : ''}
+              ${r.borrowed_sec ? `<div>Mượn nhịp ${r.borrowed_sec > 0 ? '+' : ''}${r.borrowed_sec} s</div>` : ''}
+              ${r.style && r.style !== 'neutral' ? '<div>Giọng gốc ' + esc(deliveryLabels[r.style] || r.style).toLowerCase() + '</div>' : ''}
+              ${r.source_tail_ms ? `<div>Nghỉ cuối câu gốc ${r.source_tail_ms} ms</div>` : ''}
+              ${r.source_break_ms ? `<div>Nghỉ giữa câu gốc ${r.source_break_ms} ms</div>` : ''}
+            </details>` : ''}
         </td>
         <td><div class="en-text">${esc(r.en)}</div></td>
         <td>
@@ -2043,16 +2003,29 @@ function readAudioCfg(){
   };
 }
 
-async function saveConfig(){
+async function saveDefaults(){
+  const c = readAudioCfg();
+  try{
+    await api('/api/config', {method:'POST', body:JSON.stringify(c)});
+    Object.assign(state.config, c);
+    toast('Đã đổi mặc định chung. Các thiết lập lưu riêng vẫn được giữ.');
+  }catch(e){ toast(e.message, false); }
+}
+
+async function saveConfig(action){
+  const project = state.curId;
+  if(!project) return;
   try{
     const c = readAudioCfg();
-    await api('/api/config', {method:'POST', body:JSON.stringify(c)});
-    if(state.curId){
-      await api(`/api/project/${encodeURIComponent(state.curId)}/config`, {method:'POST', body:JSON.stringify(c)});
-      const badge = document.getElementById('projCfgBadge');
-      if(badge) badge.style.display = 'inline-block';
-    }
-    toast(state.curId ? 'Đã lưu cấu hình chung và lưu riêng cho dự án này' : 'Đã lưu cấu hình vào config.yaml');
+    await api(`/api/project/${encodeURIComponent(project)}/config`, {method:'POST', body:JSON.stringify(c)});
+    if(state.curId !== project) return;
+    Object.assign(state.proj.project_config, c, {has_override:true});
+    byId('projCfgBadge').style.display = 'inline-block';
+    if(!action) return toast('Đã lưu cấu hình cho dự án này.');
+    releaseMediaHandles();
+    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action, source:project})});
+    setLogDrawer(true);
+    toast(action === 'mix' ? 'Đã lưu và đang trộn lại MP4...' : 'Đang chạy TTS, căn thời gian và xuất MP4...');
   }catch(e){ toast(e.message, false); }
 }
 
@@ -2091,30 +2064,6 @@ async function previewMix(){
   }
 }
 
-async function saveAndRemix(){
-  if(!state.curId) return;
-  try{
-    const c = readAudioCfg();
-    await api('/api/config', {method:'POST', body:JSON.stringify(c)});
-    await api(`/api/project/${encodeURIComponent(state.curId)}/config`, {method:'POST', body:JSON.stringify(c)});
-    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'mix', source:state.curId, voice:c.voice, mode:c.mode})});
-    setLogDrawer(true);
-    toast('Đã lưu cấu hình — đang trộn lại MP4...');
-  }catch(e){ toast(e.message, false); }
-}
-
-async function runCurrentFull(){
-  if(!state.curId) return;
-  const c = readAudioCfg();
-  try{
-    await api(`/api/project/${encodeURIComponent(state.curId)}/config`, {method:'POST', body:JSON.stringify(c)});
-    releaseMediaHandles();
-    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'run', source:state.curId, voice:c.voice, mode:c.mode})});
-    setLogDrawer(true);
-    toast('Đang chạy TTS, căn thời gian & xuất MP4...');
-  }catch(e){ toast(e.message, false); }
-}
-
 async function saveSentences(andRun){
   if(!state.curId) return;
   const project = state.curId;
@@ -2139,14 +2088,11 @@ async function saveSentences(andRun){
   }catch(e){ toast(e.message, false); }
 }
 
-async function toggleQcFixPanel(force){
+function toggleQcFixPanel(force){
   const panel = document.getElementById('qcFixPanel');
   if(!panel) return;
   const show = (typeof force === 'boolean') ? force : (panel.style.display === 'none');
   panel.style.display = show ? 'block' : 'none';
-  if(show && state.curId){
-    await loadQcFixPrompt();
-  }
 }
 
 async function loadQcFixPrompt(){
@@ -2266,7 +2212,7 @@ async function importReply(andRun=false){
     });
     if(project !== state.curId) return;
     if(res.ok){
-      const lf = res.length_fix || {short: [], long: [], prompt_text: ''};
+      const lf = res.length_fix || {};
       const nFix = (lf.short || []).length + (lf.long || []).length;
       const nWarn = res.validation?.warning_count || 0;
       toast('Đã nhập ' + res.total + ' câu và ' + res.phonemes_count + ' mục IPA.' +
@@ -2316,9 +2262,8 @@ async function startNew(){
     byId('newUrl').value = '';
     return byId('newUrl').reportValidity();
   }
-  const c = readAudioCfg();
   try{
-    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:byId('newSourceReview').checked ? 'review-source' : 'export-translate', source:url, voice:c.voice, mode:c.mode})});
+    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:byId('newSourceReview').checked ? 'review-source' : 'export-translate', source:url})});
     setLogDrawer(true);
     byId('newModal').close();
     byId('newSourceReview').checked = false;

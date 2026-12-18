@@ -350,9 +350,9 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
 # ---------------------------------------------------------------- khâu căn thời gian
 
 def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
-        cfg_prosody: dict | None = None) -> None:
+        cfg_prosody: dict | None = None) -> dict:
     from dub.sync import validate_translation
-    from dub.tts import Synth, effective_text
+    from dub.tts import Synth, build_jobs, effective_text
 
     translated = read_json(work / "translated.json")
     validate_translation(work, translated)
@@ -379,20 +379,8 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         base_t = float(cfg_tts.get("vieneu", {}).get("temperature", 0.68))
         prosody_segs = analyze_video_prosody(work, rows, cfg_prosody, base_temperature=base_t).get("segments") or {}
 
-    def base_jobs(subset):
-        jobs = []
-        for r in subset:
-            norm_text = synth.normalize(effective_text(r, shortened))
-            # VieNeu luôn đọc ở nhịp 1.0x (khớp khóa cache của khâu TTS nên không đọc lại)
-            job: dict = {"id": r["id"], "text": norm_text, "speed": 1.0}
-            if cfg_prosody and cfg_prosody.get("enabled", True) and cfg_prosody.get("adaptive_temperature", True):
-                p_seg = prosody_segs.get(str(r["id"]))
-                if p_seg and p_seg.get("tts_temperature") is not None:
-                    job["temperature"] = p_seg["tts_temperature"]
-            jobs.append(job)
-        return jobs
-
-    index = synth.ensure(base_jobs(rows))  # thường không phải đọc gì: khâu TTS đã làm
+    adaptive = (cfg_prosody or {}).get("adaptive_temperature", True)
+    index = synth.ensure(build_jobs(synth, rows, shortened, prosody_segs if adaptive else {}))
     durations = {r["id"]: index[str(r["id"])]["duration"] for r in rows}
     rate = cfg_align.get("syllables_per_second") or measured_rate(index) or 4.7
     log.info("Tốc độ đọc dùng để tính: %.2f âm tiết/giây", rate)
@@ -638,6 +626,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         log.warning("Kiểm tra mốc hoặc nghe lại lời gốc các câu %s.", result["source_review_ids"])
     _report(work, timeline, by_id, shortened)
     log.info("%s", format_qc_summary(qc_report, by_id=by_id, limit=5))
+    return result
 
 
 def _dur(path: Path) -> float:

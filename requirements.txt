@@ -13,11 +13,9 @@ tqdm
 imageio-ffmpeg       # ffmpeg dự phòng nếu máy chưa cài
 huggingface_hub
 safetensors
-pytest
-# Web UI (python -m dub web / start.bat); httpx cho TestClient trong test
+# Web UI (python -m dub web / start.bat)
 fastapi
 uvicorn
-httpx
 # thư viện VieNeu / sea-g2p / Demucs import thêm khi chạy
 hydra-core>=1.3.0
 librosa

@@ -140,7 +140,7 @@ def extract_utterance_prosody(seg: np.ndarray, sr: int) -> dict:
 
 
 def infer_speaker_gender(median_f0_hz: float | None) -> str | None:
-    """Ước lượng bảo thủ giới tính diễn giả gốc từ F0 trung vị (Hz) để cảnh báo lệch giọng lồng tiếng.
+    """Ước lượng từ F0 trung vị (Hz) để gợi ý giọng khi người dùng yêu cầu.
 
     Chỉ kết luận khi F0 rõ ràng (>= 175 Hz -> nữ, <= 135 Hz -> nam); vùng giao thoa 135–175 Hz trả None.
     """

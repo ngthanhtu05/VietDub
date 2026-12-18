@@ -185,7 +185,6 @@ class VieNeuEngine:
         self.babble_retries = int(v.get("babble_retries", 2))
         self.use_ipa_dict = bool(v.get("use_ipa_dict", True))
         raw_ipa = load_ipa_phonemes(root, work) if self.use_ipa_dict else {}
-        self.raw_phonemes = raw_ipa
         self.legacy_dict = expand_phoneme_keys(raw_ipa)
         self.phoneme_dict = voice_ipa(self.legacy_dict) if self.use_ipa_dict else {}
         self.tts = None
@@ -283,7 +282,7 @@ class VieNeuEngine:
             return (self._safe_infer_batch(texts[:half], seed, temperature=temperature)
                     + self._safe_infer_batch(texts[half:], seed, temperature=temperature))
 
-    def synth(self, text: str, speed: float = 1.0, seed: int | None = None, temperature: float | None = None):
+    def synth(self, text: str, seed: int | None = None, temperature: float | None = None):
         self.load()
         return self._safe_infer_batch([text], seed, temperature=temperature)[0]
 
@@ -321,7 +320,7 @@ class VieNeuEngine:
 
 
 def list_vieneu_voices_meta() -> list[dict]:
-    """Đọc danh sách giọng preset có sẵn kèm giới tính/vùng miền (không cần tải model)."""
+    """Đọc danh sách giọng có sẵn để chọn và gợi ý giọng (không cần tải model)."""
     import json
 
     try:
@@ -339,8 +338,6 @@ def list_vieneu_voices_meta() -> list[dict]:
             "name": name,
             "desc": str(meta.get("description") or ""),
             "gender": str(meta.get("gender") or "").lower() or None,
-            "region": str(meta.get("region") or ""),
-            "aliases": list(meta.get("aliases") or []),
         }
         for name, meta in items
     ]
@@ -349,18 +346,6 @@ def list_vieneu_voices_meta() -> list[dict]:
 def list_vieneu_voices() -> list[tuple[str, str]]:
     """Đọc danh sách giọng preset có sẵn trong gói vieneu (không cần tải model)."""
     return [(v["name"], v["desc"]) for v in list_vieneu_voices_meta()]
-
-
-def voice_gender(voice_name: str | None) -> str | None:
-    """Tra cứu giới tính ('male' | 'female' | None) của một giọng preset VieNeu."""
-    target = (voice_name or "").strip().lower()
-    if not target:
-        return None
-    for v in list_vieneu_voices_meta():
-        names = [v["name"].lower(), *(str(a).lower() for a in v.get("aliases") or [])]
-        if target in names:
-            return v.get("gender")
-    return None
 
 
 # ---------------------------------------------------------------- kiểm tra chất lượng
@@ -481,9 +466,9 @@ class Synth:
         raw = f"{sig}|{text}|{speed:.3f}{t_part}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
-    def _gen(self, text: str, speed: float, seed: int | None, out: Path,
+    def _gen(self, text: str, seed: int | None, out: Path,
              temperature: float | None = None) -> tuple[float, float]:
-        wav = trim_silence(self.engine.synth(text, speed=speed, seed=seed, temperature=temperature), SR)
+        wav = trim_silence(self.engine.synth(text, seed=seed, temperature=temperature), SR)
         write_wav(out, wav, SR)
         return wav.size / SR, max_internal_silence(wav, SR)
 
@@ -539,16 +524,13 @@ class Synth:
         if not active and not recheck:
             return index
 
-        concurrency = getattr(self.engine, "concurrency", 1)
         batch_size = getattr(self.engine, "batch_size", 1)
-        parallel = max(concurrency, batch_size)
-        use_batch = hasattr(self.engine, "synth_many") and parallel > 1 and len(active) > 1
+        use_batch = hasattr(self.engine, "synth_many") and batch_size > 1 and len(active) > 1
         if use_batch:
-            unit_lbl = "luồng" if concurrency > 1 else "câu/lô"
-            log.info("Đọc %d câu (%s, %d %s)...", len(active), self.engine.name, min(parallel, len(active)), unit_lbl)
+            log.info("Đọc %d câu (%s, %d câu/lô)...", len(active), self.engine.name, min(batch_size, len(active)))
         elif active:
             log.info("Đọc %d câu (%s)...", len(active), self.engine.name)
-        flush_every = max(1, min(8, parallel))
+        flush_every = max(1, min(8, batch_size))
         done_since_flush = 0
         try:
             if use_batch:
@@ -577,7 +559,7 @@ class Synth:
                         write_json(index_path, index)
             else:
                 for job in tqdm(active, desc="Đọc", unit="câu", leave=False):
-                    dur, gap = self._gen(job["text"], job.get("speed", 1.0), self.seed, job["path"],
+                    dur, gap = self._gen(job["text"], self.seed, job["path"],
                                          temperature=job.get("temperature"))
                     entry = {"key": job["key"], "text": job["text"], "speed": job.get("speed", 1.0), "qc_key": None,
                              "syllables": self._syllables(job["text"]), "seed": self.seed,
@@ -705,7 +687,7 @@ class Synth:
                 for job in bad:
                     tmp = folder / f"{job['id']:04d}.retry.wav"
                     entry = dict(index[str(job["id"])])
-                    dur, gap = self._gen(job["text"], job.get("speed", 1.0), seed, tmp,
+                    dur, gap = self._gen(job["text"], seed, tmp,
                                          temperature=job.get("temperature"))
                     entry["duration"] = round(dur, 3)
                     if gap >= 0.4:
@@ -763,6 +745,20 @@ def verified_legacy_samples(work: Path, cfg: dict, root: Path, index: dict) -> d
                                      segments.get(sid, {}).get("tts_temperature"), signature)}
 
 
+def build_jobs(synth: Synth, rows: list[dict], shortened: dict, prosody_segs: dict) -> list[dict]:
+    """Dùng cùng văn bản và nhiệt độ cho TTS và căn giờ để khớp khóa cache."""
+    jobs = []
+    for row in rows:
+        text = synth.normalize(effective_text(row, shortened))
+        # VieNeu đọc tự nhiên. Giữ 1.0 trong khóa cache, căn tốc độ sau khi có âm thanh.
+        job = {"id": row["id"], "text": text, "speed": 1.0}
+        segment = prosody_segs.get(str(row["id"])) or {}
+        if segment.get("tts_temperature") is not None:
+            job["temperature"] = segment["tts_temperature"]
+        jobs.append(job)
+    return jobs
+
+
 def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> None:
     from dub import sync
     from dub.timing import fit_timing
@@ -773,34 +769,12 @@ def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> N
     synth = Synth(cfg, root, work)
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True) and cfg_prosody.get("adaptive_temperature", True):
-        from dub.prosody import analyze_video_prosody, infer_speaker_gender
+        from dub.prosody import analyze_video_prosody
 
         pdata = analyze_video_prosody(work, rows, cfg_prosody,
                                       base_temperature=float(getattr(synth.engine, "temperature", 0.68)))
         prosody_segs = pdata.get("segments") or {}
-        med_f0 = (pdata.get("baseline") or {}).get("median_f0_hz")
-        spk_gender = infer_speaker_gender(med_f0)
-        v_name = getattr(synth.engine, "voice", None)
-        v_gender = voice_gender(v_name)
-        if spk_gender and v_gender and spk_gender != v_gender:
-            spk_lbl = "nữ" if spk_gender == "female" else "nam"
-            v_lbl = "nữ" if v_gender == "female" else "nam"
-            rec = "Trúc Ly / Ngọc Huyền" if spk_gender == "female" else "Hải Đăng / Thiện Minh"
-            log.warning(
-                "Cảnh báo lệch giới tính giọng: diễn giả gốc giọng %s (F0=%.0f Hz), "
-                "nhưng đang chọn giọng %s '%s'. Gợi ý đổi sang %s (--voice hoặc trên Web UI).",
-                spk_lbl, float(med_f0 or 0.0), v_lbl, v_name, rec,
-            )
-    jobs = []
-    for r in rows:
-        norm_text = synth.normalize(effective_text(r, shortened))
-        # VieNeu luôn đọc ở nhịp tự nhiên 1.0x; khâu căn thời gian lo phần nhanh/chậm còn lại
-        job: dict = {"id": r["id"], "text": norm_text, "speed": 1.0}
-        p_seg = prosody_segs.get(str(r["id"]))
-        if p_seg and p_seg.get("tts_temperature") is not None:
-            job["temperature"] = p_seg["tts_temperature"]
-        jobs.append(job)
-    index = synth.ensure(jobs)
+    index = synth.ensure(build_jobs(synth, rows, shortened, prosody_segs))
     # Dọn các khóa cũ trong tts/index.json nếu số câu thay đổi sau khi chia lại câu
     valid_ids = {str(r["id"]) for r in rows}
     stale = [k for k in index if k not in valid_ids]
@@ -820,7 +794,7 @@ def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> N
     else:
         rate_path.unlink(missing_ok=True)
     warn = sum(1 for e in index.values() if e.get("qc_warning"))
-    log.info("TTS xong: %d câu, %.0f giây tiếng Việt%s.", len(jobs), total,
+    log.info("TTS xong: %d câu, %.0f giây tiếng Việt%s.", len(rows), total,
              f", {warn} câu cần nghe lại" if warn else "")
 
 

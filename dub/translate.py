@@ -9,6 +9,7 @@ import csv
 import json
 import re
 import shutil
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dub import fidelity, sync
@@ -168,7 +169,7 @@ def save_phonemes(work: Path, root: Path, data: dict) -> None:
 
 
 def load_prompt(name: str, prompts_dir: Path | None = None) -> str:
-    return ((prompts_dir or ROOT / "prompts") / f"{name}.md").read_text(encoding="utf-8")
+    return ((prompts_dir or ROOT / "prompts") / f"{name}.txt").read_text(encoding="utf-8")
 
 
 def render(template: str, **values: str) -> str:
@@ -320,7 +321,7 @@ Không viết nhãn hay chỉ dẫn diễn xuất vào "vi".
 
 
 def _validate_manual_block(block: dict) -> None:
-    """Kiểm tra phản hồi có mã phiên bản trước khi đọc bằng bộ phân tích JSON cũ."""
+    """Kiểm tra cấu trúc gốc của phản hồi có mã phiên bản."""
     sentences = block.get("sentences", [])
     if not isinstance(sentences, list):
         raise ValueError("Cần danh sách câu trong sentences.")
@@ -334,81 +335,85 @@ def _validate_manual_block(block: dict) -> None:
         raise ValueError("phonemes phải là từ điển tên và phiên âm IPA dạng văn bản.")
 
 
+@dataclass
+class _Reply:
+    blocks: list = field(default_factory=list)
+    sentences: dict[int, str] = field(default_factory=dict)
+    delivery: dict[str, str] = field(default_factory=dict)
+    phonemes: dict[str, str] = field(default_factory=dict)
+    ids: set[int] = field(default_factory=set)
+    duplicates: set[int] = field(default_factory=set)
+    empty: set[int] = field(default_factory=set)
+
+    def add(self, block) -> None:
+        self.blocks.append(block)
+        self.phonemes.update(_extract_phonemes(block))
+        data = block
+        if isinstance(block, dict):
+            data = block.get("sentences")
+            if not isinstance(data, list):
+                data = next((v for v in block.values() if isinstance(v, list)
+                             and any(isinstance(i, dict) and "id" in i for i in v)), [block])
+        seen = set()
+        for item in data if isinstance(data, list) else []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                sid = int(item.get("id"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if sid in seen:
+                self.duplicates.add(sid)
+            seen.add(sid)
+            text = item.get("vi") or item.get("text") or item.get("translation") or ""
+            text = " ".join(str(text).split())
+            if not text:
+                self.empty.add(sid)
+                continue
+            self.sentences[sid] = text
+            if item.get("delivery") in DELIVERIES:
+                self.delivery[str(sid)] = item["delivery"]
+        self.ids.update(seen)
+
+
+def _parse_reply(raw: str) -> _Reply:
+    """Tách JSON một lần. Cho phép cập nhật cùng ID khi dán nối khối mới."""
+    result = _Reply()
+    for block in _json_blocks(raw):
+        result.add(block)
+    return result
+
+
 def items_to_map(data, delivery: dict | None = None) -> dict[int, str]:
-    """Đọc [{"id": .., "vi": ..}] (hoặc bọc trong một object) thành {id: vi}."""
-    if isinstance(data, dict):
-        lists = [v for v in data.values() if isinstance(v, list)]
-        data = (data["sentences"] if isinstance(data.get("sentences"), list)
-                else next((v for v in lists if any(isinstance(i, dict) and "id" in i for i in v)), [data]))
-    out: dict[int, str] = {}
-    for item in data if isinstance(data, list) else []:
-        if not isinstance(item, dict):
-            continue
-        try:
-            sid = int(item.get("id"))
-        except (TypeError, ValueError):
-            continue
-        text = item.get("vi") or item.get("text") or item.get("translation") or ""
-        text = " ".join(str(text).split())
-        if text:
-            out[sid] = text
-            tone = item.get("delivery")
-            if delivery is not None and tone in DELIVERIES:
-                delivery[str(sid)] = tone
-    return out
+    result = _Reply()
+    result.add(data)
+    if delivery is not None:
+        delivery.update(result.delivery)
+    return result.sentences
 
 
 def _jsonl(rows: list[dict]) -> str:
     return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
 
 
-def _syllable_budgets(sentences: list[dict], total: float | None = None, align_cfg: dict | None = None) -> dict[int, int]:
-    """Ước lượng số âm tiết tối đa cho từng câu theo khung thời gian để nhắc LLM ngay khi dịch/biên tập."""
-    from dub.align import max_syllables, windows
+def _syllable_plan(sentences: list[dict], total: float | None = None,
+                   align_cfg: dict | None = None) -> dict[int, tuple[int, int, int]]:
+    """Tính một lần mức tối thiểu, mục tiêu và tối đa cho mỗi câu."""
+    from dub.align import max_syllables, syllable_goal, windows
 
     ac = align_cfg or {}
     rate = float(ac.get("syllables_per_second") or 4.7)
-    target = float(ac.get("shorten_target_speed", 1.05))
+    speed = float(ac.get("shorten_target_speed", 1.05))
     min_gap = float(ac.get("min_gap", 0.18))
     ordered = sorted(sentences, key=lambda s: s["start"])
-    dur_total = float(total) if total else (max((s["end"] for s in ordered), default=0.0) + 1.0)
-    return {
-        s["id"]: max_syllables(win, rate, target)
-        for s, (_, win) in zip(ordered, windows(ordered, dur_total, min_gap, cfg_align=ac))
-    }
-
-
-def _syllable_ranges(sentences: list[dict], total: float | None = None,
-                     align_cfg: dict | None = None) -> dict[int, tuple[int, int]]:
-    """Khoảng (min_syllables, max_syllables) mục tiêu để câu vừa đầy nhịp vừa chừa khoảng thở, không bị độn chữ."""
-    ac = align_cfg or {}
-    rate = float(ac.get("syllables_per_second") or 4.7)
-    from dub.align import syllable_goal
-    budgets = _syllable_budgets(sentences, total=total, align_cfg=align_cfg)
-    out: dict[int, tuple[int, int]] = {}
-    for s in sentences:
-        sid = s["id"]
-        mx = budgets[sid]
-        slot = speech_slot(s)
-        mn, _ = syllable_goal(slot, mx, s.get("text") or s.get("en") or "", rate, ac)
-        out[sid] = (mn, mx)
-    return out
-
-
-def _syllable_targets(sentences: list[dict], ranges: dict[int, tuple[int, int]],
-                      align_cfg: dict | None = None) -> dict[int, int]:
-    """Ước lượng số âm tiết đẹp nhất (target_syllables ~ 92% khung gốc, kẹp trong [min, max])."""
-    ac = align_cfg or {}
-    rate = float(ac.get("syllables_per_second") or 4.7)
-    from dub.align import syllable_goal
-    out: dict[int, int] = {}
-    for s in sentences:
-        sid = s["id"]
-        mn, mx = ranges[sid]
-        slot = speech_slot(s)
-        _, ideal = syllable_goal(slot, mx, s.get("text") or s.get("en") or "", rate, ac)
-        out[sid] = max(mn, min(mx, ideal))
-    return out
+    duration = float(total) if total else max((s["end"] for s in ordered), default=0.0) + 1.0
+    plan = {}
+    for s, (_, window) in zip(ordered, windows(ordered, duration, min_gap, cfg_align=ac)):
+        maximum = max_syllables(window, rate, speed)
+        text = s.get("text") or s.get("en") or ""
+        minimum, goal = syllable_goal(speech_slot(s), maximum, text, rate, ac)
+        plan[s["id"]] = (minimum, goal, maximum)
+    return plan
 
 
 def write_srt_preview(work: Path, rows: list[dict]) -> None:
@@ -478,28 +483,6 @@ def duration_advice(row: dict, vi: str, action: str, entry: dict, window: float,
         "min_syllables": mn, "target_syllables": goal, "max_syllables": mx,
         "en": row["en"], "vi": vi,
     }
-
-
-def export_duration_retranslate(work: Path, items: list[dict]) -> Path:
-    """Xuất các câu cần sửa dựa trên thời lượng thật và mô phỏng theo cụm."""
-    manual_dir = work / "manual"
-    manual_dir.mkdir(parents=True, exist_ok=True)
-    out = manual_dir / "retranslate_duration.txt"
-    header = (
-        "Hãy chỉnh lại độ dài các câu thuyết minh dưới đây theo thời lượng audio thực tế sau TTS "
-        "(hiện tại đọc \"actual_sec\" giây, mục tiêu \"target_sec\" giây).\n"
-        "Thứ tự ưu tiên: (1) chính xác nội dung kỹ thuật và sắc thái (`may/might/could`), "
-        "(2) văn nói tiếng Việt tự nhiên, nối mượt với \"prev_vi\"/\"next_vi\" (nếu có), "
-        "(3) khớp khung âm tiết mục tiêu:\n"
-        "- action=\"shorten\" (quá dài): viết gọn lại không vượt quá \"max_syllables\" âm tiết.\n"
-        "- action=\"expand\" (quá ngắn): diễn đạt đầy đủ hơn theo đúng ý gốc tiếng Anh (TUYỆT ĐỐI không bịa thêm ý "
-        "hay độn cụm văn viết rườm rà), nằm trong khoảng [\"min_syllables\", \"max_syllables\"].\n"
-        "- Giữ nguyên thuật ngữ kỹ thuật, tên riêng (không thêm -s/-es), xưng hô và dùng dấu câu theo nhịp ngữ nghĩa tự nhiên.\n"
-        "- Chỉ trả về mảng JSON hợp lệ: [{\"id\": 1, \"vi\": \"...\"}]. Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy.\n\n"
-        "CÁC CÂU CẦN ĐIỀU CHỈNH THỜI LƯỢNG:\n"
-    )
-    out.write_text(_DELTA_GUIDE + header + _jsonl(items) + "\n", encoding="utf-8")
-    return out
 
 
 def _qc_revision(work: Path) -> str:
@@ -650,7 +633,6 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
     write_json(manual_dir / "qc_request.json", {"request_id": request_id, "revision": revision,
                "ids": ids, "strict": strict})
     if not items:
-        (manual_dir / "retranslate_duration.txt").unlink(missing_ok=True)
         out_path.write_text("", encoding="utf-8")
         return {"count": 0, "flagged_ids": [], "source_review_ids": source_review_ids,
                 "prompt_path": out_path, "reply_path": reply_path, "prompt_text": ""}
@@ -679,7 +661,6 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
     header += DELIVERY_GUIDE + _DELTA_GUIDE + "CÁC CÂU CẦN CHỈNH SỬA:\n"
     prompt_text = header + _jsonl(items) + "\n"
     out_path.write_text(prompt_text, encoding="utf-8")
-    (manual_dir / "retranslate_duration.txt").write_text(prompt_text, encoding="utf-8")
     return {
         "count": len(items),
         "flagged_ids": ids, "request_id": request_id, "items": items,
@@ -695,8 +676,8 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
     tr_path = work / "translated.json"
     if not tr_path.exists():
         raise FileNotFoundError(f"Chưa thấy {tr_path}. Hãy dịch hoặc import-translate trước.")
-    delivery = {}
-    got, phonemes_map = parse_manual_full(raw_text, delivery)
+    reply = _parse_reply(raw_text)
+    got, phonemes_map, delivery = reply.sentences, reply.phonemes, reply.delivery
     if not got and not phonemes_map:
         raise ValueError("Không đọc được câu dịch hay bảng IPA JSON hợp lệ nào từ nội dung đã dán.")
 
@@ -705,7 +686,7 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
     valid_ids = {r["id"] for r in rows}
     request_path = work / "manual/qc_request.json"
     request = read_json(request_path) if request_path.is_file() else {}
-    blocks = list(_json_blocks(raw_text))
+    blocks = reply.blocks
     if not request and ((work / "sentences.json").exists() or any(
             isinstance(b, dict) and "request_id" in b for b in blocks)):
         raise ValueError("Hãy tạo prompt ③ trước khi gộp phản hồi.")
@@ -722,8 +703,7 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
             raise ValueError("Phản hồi chứa ID ngoài danh sách cần sửa QC.")
         if request.get("strict"):
             _validate_manual_block(blocks[0])
-            meta = _scan_raw_reply_meta(raw_text)
-            if meta["duplicate_ids"] or meta["empty_ids"] or meta["all_seen_ids"] - set(request["ids"]):
+            if reply.duplicates or reply.empty or reply.ids - set(request["ids"]):
                 raise ValueError("ID trùng, trống hoặc ngoài yêu cầu sửa QC.")
             scope = " ".join(got.get(r["id"], r["vi"]) for r in rows if r["id"] in request["ids"])
             if any(term.casefold() not in scope.casefold() for term in phonemes_map):
@@ -772,7 +752,7 @@ MANUAL_FORMAT_PHONEMES = """Chỉ trả về MỘT object JSON hợp lệ (khôn
 - "phonemes": từ điển IPA chuẩn espeak/VieNeu (hệ thống ưu tiên: (1) từ điển phát âm xác minh có sẵn -> (2) bộ G2P gốc của VieNeu -> (3) khóa "phonemes" này CHỈ cho từ viết tắt mới, tên ghép hoặc tên sản phẩm/công cụ hiếm dễ bị Việt hóa sai như `RabbitMQ`, `Vite`, `Supabase`, `xAI`, `PyTorch`, `GraphQL`, `kubectl`).
   - Quy tắc IPA: KHÔNG bọc `/.../`, KHÔNG dùng dấu chấm tách âm tiết, KHÔNG dùng `ɝ` (dùng `ɜː`), đặt trọng âm `ˈ` ngay TRƯỚC nguyên âm (`pˈaɪθən`, `vˈiːt`), và **tách khoảng trắng từng chữ cái** với từ viết tắt đọc rời (`"AMQP": "ˈeɪ ˈɛm kjˈuː pˈiː"`, `"RabbitMQ": "ɹˈæbɪt ˈɛm kjˈuː"`).
   - KHÔNG liệt kê các từ tiếng Anh phổ thông VieNeu đã tự đọc chuẩn (`code`, `file`, `server`, `Docker`, `video`, `terminal`, `runtime`, `API`, `CLI`, `buffer`, `database`, `framework`...). Không có từ hiếm thì để `{}`.
-- "sentences": mảng các câu đã dịch đủ mọi "id"; mỗi phần tử gồm "id", "syl" (số âm tiết bạn ước đếm) và "vi" (giữ nguyên chữ tiếng Anh chuẩn đẹp để hiện phụ đề).
+- "sentences": mảng các câu đã dịch đủ mọi "id"; mỗi phần tử gồm "id" và "vi" (giữ nguyên cách viết tên tiếng Anh để hiện phụ đề). Có thể thêm "delivery" để chọn ngữ điệu.
 
 Ví dụ định dạng:
 {
@@ -783,8 +763,8 @@ Ví dụ định dạng:
     "Vite": "vˈiːt"
   },
   "sentences": [
-    {"id": 1, "syl": 12, "vi": "...", "delivery": "explain"},
-    {"id": 2, "syl": 9, "vi": "..."}
+    {"id": 1, "vi": "...", "delivery": "explain"},
+    {"id": 2, "vi": "..."}
   ]
 }"""
 
@@ -809,12 +789,10 @@ def _extract_phonemes(obj) -> dict[str, str]:
 
 def parse_manual_full(raw: str, delivery: dict | None = None) -> tuple[dict[int, str], dict[str, str]]:
     """Đọc lời dịch và IPA từ JSON, JSONL hoặc các khối dán nối. Bản sau cùng được ưu tiên."""
-    merged: dict[int, str] = {}
-    phonemes: dict[str, str] = {}
-    for obj in _json_blocks(raw):
-        phonemes.update(_extract_phonemes(obj))
-        merged.update(items_to_map(obj, delivery))
-    return merged, phonemes
+    reply = _parse_reply(raw)
+    if delivery is not None:
+        delivery.update(reply.delivery)
+    return reply.sentences, reply.phonemes
 
 
 def _json_blocks(raw: str):
@@ -854,67 +832,15 @@ _IPA_BAD_CHARS_RE = re.compile(
     r"[0-9A-ZàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđĐ!?;,@#$%^&*(){}<>\"'=+]")
 
 
-def _scan_raw_reply_meta(raw: str) -> dict:
-    """Quét cấu trúc JSON thô trong reply.txt để bắt trùng ID trong cùng 1 khối, ID trống và số syl LLM tự khai báo."""
-    duplicate_ids: list[int] = []
-    empty_ids: list[int] = []
-    all_seen_ids: set[int] = set()
-    declared_syl: dict[int, int] = {}
-
-    for obj in _json_blocks(raw):
-        data = obj
-        if isinstance(data, dict):
-            lists = [v for v in data.values() if isinstance(v, list)]
-            data = (data["sentences"] if isinstance(data.get("sentences"), list)
-                    else next((v for v in lists if any(isinstance(i, dict) and "id" in i for i in v)), [data]))
-        if not isinstance(data, list):
-            continue
-        block_seen: set[int] = set()
-        for item in data:
-            if not isinstance(item, dict) or "id" not in item:
-                continue
-            try:
-                sid = int(item.get("id"))
-            except (TypeError, ValueError):
-                continue
-            all_seen_ids.add(sid)
-            if sid in block_seen and sid not in duplicate_ids:
-                duplicate_ids.append(sid)
-            block_seen.add(sid)
-            text = " ".join(str(item.get("vi") or item.get("text") or item.get("translation") or "").split())
-            if not text and sid not in empty_ids:
-                empty_ids.append(sid)
-            if item.get("syl") is not None:
-                try:
-                    declared_syl[sid] = int(item["syl"])
-                except (TypeError, ValueError):
-                    pass
-    return {
-        "duplicate_ids": sorted(duplicate_ids),
-        "empty_ids": sorted(empty_ids),
-        "all_seen_ids": all_seen_ids,
-        "declared_syl": declared_syl,
-    }
-
-
 def validate_translation(rows: list[dict], phonemes: dict[str, str] | None = None,
                          root: Path | None = None, style: str | dict | None = None, raw_text: str | None = None,
-                         syllables: dict[int, int] | None = None) -> dict:
-    """Kiểm tra tự động bằng Python mọi ràng buộc định lượng & nhất quán cho bản dịch trước khi đưa vào TTS.
-
-    LLM chịu trách nhiệm ngôn ngữ; Python kiểm tra: trùng/lạ ID, đuôi -s/-es tiếng Anh,
-    markdown/emoji, trộn xưng hô, mở đầu câu bằng 'Nó'/'Chúng', lặp chủ ngữ 3+ câu liền, sai lệch đếm âm tiết,
-    và ký tự IPA không hợp lệ / IPA Oxford trùng với từ điển hệ thống.
-    """
-    from dub.textnorm import count_syllables_bilingual, normalize_bilingual
-
+                         *, reply: _Reply | None = None) -> dict:
+    """Kiểm tra ID, nội dung, văn phong, định dạng và phiên âm của bản dịch."""
+    reply = reply or _parse_reply(raw_text or "")
     valid_ids = {r["id"] for r in rows}
-    raw_meta = _scan_raw_reply_meta(raw_text) if raw_text else {
-        "duplicate_ids": [], "empty_ids": [], "all_seen_ids": set(), "declared_syl": {},
-    }
-    duplicate_ids = raw_meta["duplicate_ids"]
-    unknown_ids = sorted(sid for sid in raw_meta["all_seen_ids"] if sid not in valid_ids)
-    empty_ids = sorted(set(raw_meta["empty_ids"]) | {r["id"] for r in rows if not str(r.get("vi") or "").strip()})
+    duplicate_ids = sorted(reply.duplicates)
+    unknown_ids = sorted(reply.ids - valid_ids)
+    empty_ids = sorted(reply.empty | {r["id"] for r in rows if not str(r.get("vi") or "").strip()})
 
     # 1. Chỉ kiểm tra đuôi số nhiều sau lượng từ tiếng Việt.
     term_issues: list[dict] = []
@@ -976,21 +902,7 @@ def validate_translation(rows: list[dict], phonemes: dict[str, str] | None = Non
         else:
             run_len = 1
 
-    # 4. Kiểm tra sai lệch giữa số âm tiết LLM tự khai ("syl") và Python đo thực tế
-    syl_mismatch: list[dict] = []
-    declared_syl = raw_meta["declared_syl"]
-    for r in rows:
-        sid = r["id"]
-        if sid not in declared_syl:
-            continue
-        actual_syl = (syllables or {}).get(sid)
-        if actual_syl is None:
-            actual_syl = count_syllables_bilingual(normalize_bilingual(str(r.get("vi") or "")))
-        diff = actual_syl - declared_syl[sid]
-        if abs(diff) >= 4:
-            syl_mismatch.append({"id": sid, "declared": declared_syl[sid], "actual": actual_syl, "diff": diff})
-
-    # 5. Kiểm tra bảng IPA phonemes (ký tự không hợp lệ & mục Oxford trùng với phonemes_en.csv / sea-g2p)
+    # 4. Kiểm tra bảng IPA phonemes (ký tự không hợp lệ & mục Oxford trùng với phonemes_en.csv / sea-g2p)
     ipa_invalid: list[dict] = []
     ipa_redundant: list[str] = []
     if phonemes:
@@ -1022,8 +934,6 @@ def validate_translation(rows: list[dict], phonemes: dict[str, str] | None = Non
         summary.append(f"{len(ipa_invalid)} mục IPA có ký tự không hợp lệ ({[x['term'] for x in ipa_invalid[:6]]})")
     if ipa_redundant:
         summary.append(f"{len(ipa_redundant)} mục IPA Oxford trùng từ điển hệ thống sẽ tự bỏ qua khi đọc TTS ({ipa_redundant[:6]})")
-    if syl_mismatch:
-        summary.append(f"{len(syl_mismatch)} câu LLM tự đếm lệch >=4 âm tiết so với Python (ID {[x['id'] for x in syl_mismatch[:6]]})")
 
     warning_count = (
         len(duplicate_ids) + len(unknown_ids) + len(empty_ids) + len(term_issues)
@@ -1039,7 +949,6 @@ def validate_translation(rows: list[dict], phonemes: dict[str, str] | None = Non
         "fidelity_issues": fidelity_issues,
         "format_issues": format_issues,
         "style_issues": style_issues,
-        "syl_mismatch": syl_mismatch,
         "ipa_invalid": ipa_invalid,
         "ipa_redundant": ipa_redundant,
         "summary": summary,
@@ -1135,17 +1044,16 @@ def _timing_plan(work: Path, sentences: list[dict], ac: dict, *, save: bool) -> 
         anchors = read_json(path) if path.is_file() else {}
     scenes = anchors.get("scene_times") or []
     fixed = find_anchors(ordered, scenes, ac)
-    ranges = _syllable_ranges(ordered, total=meta.get("duration"), align_cfg=ac)
-    targets = _syllable_targets(ordered, ranges, align_cfg=ac)
+    limits = _syllable_plan(ordered, total=meta.get("duration"), align_cfg=ac)
     block = 0
     items = []
     for s in ordered:
         sid = s["id"]
         if sid in fixed or not ac.get("dynamic_timeline"):
             block += 1
-        mn, mx = ranges[sid]
+        mn, target, mx = limits[sid]
         items.append({
-            "id": sid, "sec": round(speech_slot(s), 3), "target_syllables": targets[sid],
+            "id": sid, "sec": round(speech_slot(s), 3), "target_syllables": target,
             "min_syllables": mn, "max_syllables": mx, "en": s["text"],
             "start": s["start"], "end": s["end"], "frame_sec": round(s["end"] - s["start"], 3),
             "block": block, "anchor": sid in fixed,
@@ -1293,21 +1201,21 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
         raise FileNotFoundError(f"Không tìm thấy file câu trả lời: {rpath}. Hãy dán JSON từ ChatGPT vào đó trước.")
     raw = raw_text if raw_text is not None else rpath.read_text(encoding="utf-8-sig")
     source_id = sync.digest(sentences)
-    for block in _json_blocks(raw):
+    reply = _parse_reply(raw)
+    for block in reply.blocks:
         if isinstance(block, dict) and ("request_id" in block or block.get("source_id", source_id) != source_id):
             raise ValueError("Sai lượt hoặc sai phiên bản lời gốc. Hãy dùng phản hồi của prompt ② hiện tại.")
         if isinstance(block, dict) and "source_id" in block:
             _validate_manual_block(block)
-    check = _scan_raw_reply_meta(raw)
-    bad = check["all_seen_ids"] - {s["id"] for s in sentences}
-    if bad or check["duplicate_ids"] or check["empty_ids"]:
-        raise ValueError(f"ID sai, trùng hoặc câu trống: {sorted(bad | set(check['duplicate_ids'] + check['empty_ids']))}.")
+    bad = reply.ids - {s["id"] for s in sentences}
+    invalid = bad | reply.duplicates | reply.empty
+    if invalid:
+        raise ValueError(f"ID sai, trùng hoặc câu trống: {sorted(invalid)}.")
     manifest = work / "manual/source.json"
     state = read_json(manifest) if manifest.exists() else {}
-    if state and (state["source"] != sync.digest(sentences) or state.get("stale_reply") == sync.digest(raw)):
+    if state and (state["source"] != source_id or state.get("stale_reply") == sync.digest(raw)):
         raise ValueError("Lời gốc đã thay đổi. Hãy tạo lại prompt và dán phản hồi mới.")
-    delivery = {}
-    got, phonemes_map = parse_manual_full(raw, delivery)
+    got, phonemes_map, delivery = reply.sentences, reply.phonemes, reply.delivery
     dst = work / "translated.json"
     old = read_json(dst) if dst.exists() else []
     kept = {}
@@ -1364,8 +1272,8 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     syl_map = {sid: count_syllables_bilingual(text, ipa) for sid, text in normalized.items()}
     est_durs = {sid: predict_seconds(text, syl_map[sid], ac) for sid, text in normalized.items()}
     ordered = sorted(with_pauses(work, sentences), key=lambda s: s["start"])
-    budgets = _syllable_budgets(ordered, total=total_dur, align_cfg=ac)
     timing = _timing_plan(work, sentences, ac, save=True)
+    budgets = {s["id"]: s["max_syllables"] for s in timing["sentences"]}
     plan = {}
     if ac.get("dynamic_timeline"):
         scenes = timing["scene_times"]
@@ -1384,9 +1292,9 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
         else:
             continue
         over.append({"id": sid, "syllables": syl_map[sid], "max_syllables": maximum, "vi": got[sid]})
-    length_fix = _export_length_fix(work, ordered, got, syl_map, total_dur, ac, est_durs, plan)
+    length_fix = _length_forecast(timing["sentences"], got, syl_map, ac, est_durs, plan)
     validation = validate_translation(
-        rows, phonemes=phonemes_map, root=root, style=style, raw_text=raw, syllables=syl_map,
+        rows, phonemes=phonemes_map, root=root, style=style, reply=reply,
     )
     return {
         "ok": True, "total": len(rows), "over_budget": over, "translated_path": dst,
@@ -1396,50 +1304,39 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     }
 
 
-def _export_length_fix(work: Path, sentences: list[dict], got: dict[int, str], syllables: dict[int, int],
-                       total: float, align_cfg: dict, estimates: dict[int, float],
-                       plan: dict[int, float | None]) -> dict:
-    """Dự báo để tham khảo trước TTS, giữ đường dẫn cũ cho dự án đã có."""
-    ranges = _syllable_ranges(sentences, total=total, align_cfg=align_cfg)
-    targets = _syllable_targets(sentences, ranges, align_cfg=align_cfg)
+def _length_forecast(sentences: list[dict], got: dict[int, str], syllables: dict[int, int],
+                     align_cfg: dict, estimates: dict[int, float], plan: dict[int, float | None]) -> dict:
+    """Dự báo trong bộ nhớ. Chỉ xuất yêu cầu sửa lời sau khi đo WAV và căn giờ."""
+    from dub.align import syllable_goal
+
     # Prompt nhắm sàn 0,85 nhưng chỉ cảnh báo câu ngắn RÕ RỆT (sàn 0,80, vẫn giữ giới hạn chống độn chữ):
     # đo trên 4 video, mức này bắt 39/51 câu lỗi im lặng thật và báo nhầm 37 câu (sàn 0,85: báo nhầm 77).
     check_ratio = float(align_cfg.get("length_check_ratio", 0.80))
-    floors = _syllable_ranges(sentences, total=total, align_cfg={**align_cfg, "min_syllable_ratio": check_ratio})
+    floor_cfg = {**align_cfg, "min_syllable_ratio": check_ratio}
     ordered_ids = [s["id"] for s in sorted(sentences, key=lambda x: x["start"])]
     items: list[dict] = []
     rate = float(align_cfg.get("syllables_per_second") or 4.7)
     for s in sentences:
         sid = s["id"]
-        mn, mx = ranges[sid]
+        mn, mx = s["min_syllables"], s["max_syllables"]
+        floor, _ = syllable_goal(s["sec"], mx, s["en"], rate, floor_cfg)
         n = syllables[sid]
         correction = round(estimates[sid] * rate) - n
         if sid in plan and plan[sid] is None:
             continue
-        if sid not in plan and floors[sid][0] <= n + correction <= mx:
+        if sid not in plan and floor <= n + correction <= mx:
             continue
-        expand = sid not in plan and n + correction < floors[sid][0]
+        expand = sid not in plan and n + correction < floor
         mn, mx = max(1, mn - correction), max(1, mx - correction)
-        goal = max(mn, min(mx, targets[sid] - correction))
+        goal = max(mn, min(mx, s["target_syllables"] - correction))
         if sid in plan:
             goal = mx = n + round((plan[sid] - estimates[sid]) * rate)
             mn = min(mn, mx)
-        item = {"id": sid, "action": "expand" if expand else "shorten", "sec": round(speech_slot(s), 2),
+        item = {"id": sid, "action": "expand" if expand else "shorten", "sec": round(s["sec"], 2),
                 "estimated_sec": round(estimates[sid], 2), "delta_sec": round((goal - n) / rate, 2),
                 "syl_now": n, "delta_syllables": goal - n,
                 "target_syllables": goal, "min_syllables": mn, "max_syllables": mx,
-                "en": s["text"], "vi": got[sid]}
+                "en": s["en"], "vi": got[sid]}
         items.append(_attach_neighbors(item, ordered_ids, got, sid))
-    path = work / "manual" / "fix_length.txt"
-    if not items:
-        path.unlink(missing_ok=True)
-        return {"short": [], "long": [], "path": None}
-    header = (
-        "Dự báo của Python trước khi đọc, dựa trên reply.txt. Chưa có WAV để kết luận.\n"
-        "CÁC CÂU CẦN SỬA ĐỘ DÀI CHỈ ĐƯỢC XÁC ĐỊNH SAU QC.\n"
-        "Các hướng tăng hoặc giảm dưới đây chỉ là ước lượng. Không cần gửi lại LLM.\n"
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(header + _jsonl(items) + "\n", encoding="utf-8")
     return {"short": [it["id"] for it in items if it["action"] == "expand"],
-            "long": [it["id"] for it in items if it["action"] == "shorten"], "path": path}
+            "long": [it["id"] for it in items if it["action"] == "shorten"], "items": items}

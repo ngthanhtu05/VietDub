@@ -171,12 +171,12 @@ def test_build_initial_prompt_combines_only_title_and_custom_hint():
 
 # ---------------------------------------------------------------- tách & giữ nhạc nền (long_tieng + ducking)
 
-def test_keep_music_cli_flags_and_mix_outputs(tmp_path):
+def test_mode_and_mix_outputs(tmp_path):
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text("mode: thuyet_minh\nmix:\n  export_background: true\n", encoding="utf-8")
-    c_keep = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=True))
+    c_keep = cli.load_config(cfg_file, SimpleNamespace(mode="long_tieng"))
     assert c_keep["mode"] == "long_tieng"
-    c_no = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=False))
+    c_no = cli.load_config(cfg_file, SimpleNamespace(mode="thuyet_minh"))
     assert c_no["mode"] == "thuyet_minh"
 
     stages = cli.build_stages("https://youtu.be/dQw4w9WgXcQ", tmp_path, c_keep)
@@ -390,7 +390,7 @@ def test_manual_check_needs_no_credentials(tmp_path, capsys):
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text("tts: {}\n", encoding="utf-8")
     try:
-        cli.cmd_check(SimpleNamespace(config=str(cfg_file), mode=None, keep_music=None))
+        cli.cmd_check(SimpleNamespace(config=str(cfg_file), mode=None))
         printed = capsys.readouterr().out
     finally:
         log.handlers.clear()
@@ -485,7 +485,7 @@ def test_vieneu_engine_mocked(tmp_path, monkeypatch):
     # Kiểm tra CLI --voice
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text("tts: {}\n", encoding="utf-8")
-    loaded = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=None,
+    loaded = cli.load_config(cfg_file, SimpleNamespace(mode=None,
                                                        voice="Trúc Ly"))
     assert loaded["tts"]["vieneu"]["voice"] == "Trúc Ly"
 
@@ -650,18 +650,24 @@ def test_vad_snap_monotonic_classify_pause_and_smart_gap():
     assert smart_min_gap("cụm từ", 0.25, {"min_gap": 0.12, "smart_pause": True}) <= 0.15
 
 
-def test_manual_duration_retranslate(tmp_path):
-    from dub.translate import export_duration_retranslate
+def test_advanced_config_is_relative_and_keeps_nested_options(tmp_path):
+    config = tmp_path / "main.yaml"
+    advanced = tmp_path / "advanced.yaml"
+    advanced.write_text("tts:\n  vieneu:\n    voice: A\n    batch_size: 5\n  qc:\n    whisper: true\n")
+    config.write_text("advanced_config: advanced.yaml\ntts:\n  vieneu:\n    voice: B\n  qc:\n    whisper: false\n")
+    assert cli.read_config(config) == {"tts": {"vieneu": {"voice": "B", "batch_size": 5}, "qc": {"whisper": False}}}
+    config.write_text("mode: thuyet_minh\n")
+    assert cli.read_config(config) == {"mode": "thuyet_minh"}
 
-    items = [{
-        "id": 1, "en": "An API provides a mechanism for software applications to communicate with each other.",
-        "vi": "API giúp ứng dụng giao tiếp.",
-        "actual_sec": 2.0, "target_sec": 5.0, "min_syllables": 16, "max_syllables": 24,
-    }]
-    re_path = export_duration_retranslate(tmp_path, [{**items[0], "action": "expand", "ratio": 0.40}])
-    assert re_path.exists()
-    txt = re_path.read_text(encoding="utf-8")
-    assert 'action="expand" (quá ngắn)' in txt and '"target_sec": 5.0' in txt
+
+def test_cli_help_prefers_mode_and_accepts_legacy_flags(monkeypatch, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    assert "--keep-music" not in capsys.readouterr().out
+    monkeypatch.setattr(cli, "run_pipeline", lambda args: cli.load_config(cli.ROOT / "config.yaml", args)["mode"])
+    assert cli.main(["video", "--no-keep-music"]) == "thuyet_minh"
+    assert cli.main(["video", "--keep-music"]) == "long_tieng"
+    assert cli.main(["video", "--keep-music", "--mode", "thuyet_minh"]) == "thuyet_minh"
 
 
 def test_align_exports_two_way_manual_repairs_and_qc_report(tmp_path, monkeypatch, capsys):
@@ -685,7 +691,12 @@ def test_align_exports_two_way_manual_repairs_and_qc_report(tmp_path, monkeypatc
     (work / "translated.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
 
     # Mock Synth: tạo wav thật có thời lượng tỷ lệ theo số từ (0.35s/từ)
+    calls = []
+
     class FakeSynth:
+        engine = SimpleNamespace(temperature=0.68)
+        _rate = Synth._rate
+
         def __init__(self, cfg_tts, root, work):
             self.work = work
 
@@ -693,6 +704,7 @@ def test_align_exports_two_way_manual_repairs_and_qc_report(tmp_path, monkeypatc
             return text
 
         def ensure(self, jobs):
+            calls.append(jobs)
             tts_dir = self.work / "tts"
             tts_dir.mkdir(exist_ok=True)
             idx = {}
@@ -712,9 +724,14 @@ def test_align_exports_two_way_manual_repairs_and_qc_report(tmp_path, monkeypatc
         "min_atempo": 0.90, "max_speed": 1.15, "hard_max_speed": 1.45,
         "max_spill": 0.30, "smart_pause": True, "min_gap": 0.18,
     }
-    align.run(work, cfg_align, {"qc": {}}, cli.ROOT)
+    tts.run(work, {"qc": {}}, cli.ROOT)
+    result = align.run(work, cfg_align, {"qc": {}}, cli.ROOT)
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert calls[0][0] == {"id": 1, "text": rows[0]["vi"], "speed": 1.0}
 
-    prompt = (work / "manual/retranslate_duration.txt").read_text(encoding="utf-8")
+    prompt = (work / "manual/qc_fix_prompt.txt").read_text(encoding="utf-8")
+    assert result["prompt_text"] == prompt
+    assert not (work / "manual/retranslate_duration.txt").exists()
     assert '"action": "expand"' in prompt and '"action": "shorten"' in prompt
     assert read_json(work / "translated.json") == rows
     assert not (work / "shortened.json").exists()
@@ -730,7 +747,7 @@ def test_align_exports_two_way_manual_repairs_and_qc_report(tmp_path, monkeypatc
                         encoding="utf-8")
     try:
         rc = cli.cmd_qc_report(SimpleNamespace(
-            config=str(cfg_file), verbose=False, mode=None, keep_music=None,
+            config=str(cfg_file), verbose=False, mode=None,
             voice=None, source="dQw4w9WgXcQ", all=False, recompute=True,
         ))
         out = capsys.readouterr().out
@@ -848,14 +865,14 @@ def test_export_qc_fix_prompt_apply_partial_and_cli_fix_qc(tmp_path):
                         encoding="utf-8")
     try:
         rc1 = cli.cmd_fix_qc(SimpleNamespace(
-            config=str(cfg_file), verbose=False, mode=None, keep_music=None,
+            config=str(cfg_file), verbose=False, mode=None,
             voice=None, source="dQw4w9WgXcQ", reply=None,
             clip=False, apply=False, run=False,
         ))
         assert rc1 == 0 and (work / "manual" / "qc_fix_prompt.txt").exists()
         (work / "manual" / "qc_fix_reply.txt").write_text('[{"id": 3, "vi": "Dùng PyTorch ngay bây giờ nhé."}]', encoding="utf-8")
         rc2 = cli.cmd_fix_qc(SimpleNamespace(
-            config=str(cfg_file), verbose=False, mode=None, keep_music=None,
+            config=str(cfg_file), verbose=False, mode=None,
             voice=None, source="dQw4w9WgXcQ", reply=None,
             clip=False, apply=True, run=False,
         ))

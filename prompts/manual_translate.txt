@@ -46,7 +46,6 @@ Lời gốc đã được chốt trước khi dịch. Giữ cách viết tên ri
 - `"min_syllables"` và `"max_syllables"` chỉ là giới hạn cảnh báo, không phải mục tiêu: đừng ép câu chạm sàn (dễ tạo khoảng im lặng lộ rõ) hay vượt trần (dễ bị tua nhanh).
 - Câu nguồn ngắn mà `"target_syllables"` cao (người nói chậm): làm câu tròn trịa hơn theo thứ tự (1) gọi rõ chủ ngữ/đối tượng, (2) giữ đủ từ nối và ý phụ có trong bản gốc, (3) nói đầy đủ thay vì nói tắt — TUYỆT ĐỐI không bịa thêm ý hay độn cụm văn viết rườm rà (`một cách...`, `tiến hành...`, `thực hiện việc...`, `được gọi là...`). Câu nguồn dày ý thì cô đọng nhưng giữ trọn thông tin kỹ thuật.
   - Ví dụ 3 mức độ dài: ngắn `"API giúp các ứng dụng giao tiếp."` (9) | vừa `"API cho phép các ứng dụng giao tiếp với nhau."` (12) | đầy đủ `"API là cầu nối giúp các ứng dụng phần mềm giao tiếp được với nhau."` (17).
-- Ghi ước lượng số âm tiết của từng chuỗi `"vi"` vào `"syl"` (hệ thống Python sẽ kiểm tra lại cấu trúc JSON, số âm tiết và thời lượng audio thực tế sau TTS).
 
 ## 6. ĐỊNH DẠNG ĐẦU RA
 {output_format}

@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
 
-import yaml
+from dub import cli
 
-from dub.translate import _syllable_ranges, _syllable_targets, export_manual_prompt, import_manual_reply
+from dub.translate import _syllable_plan, export_manual_prompt, import_manual_reply
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -11,14 +11,11 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_default_length_budget_uses_calibrated_floor_and_target():
     # Đo trên 520 câu VieNeu thật: sàn 0,85 / mục tiêu 0,92 khung câu ở 4,7 âm tiết/giây
     sents = [{"id": 1, "start": 0.0, "end": 5.0, "text": " ".join(["word"] * 16)}]
-    ranges = _syllable_ranges(sents, total=6.0, align_cfg={})
-    targets = _syllable_targets(sents, ranges, align_cfg={})
-    assert ranges[1] == (20, 28)
-    assert targets[1] == 22
+    assert _syllable_plan(sents, total=6.0)[1] == (20, 22, 28)
 
 
 def test_config_uses_calibrated_length_ratios():
-    align = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))["align"]
+    align = cli.load_config(ROOT / "config.yaml", None)["align"]
     assert align["min_syllable_ratio"] == 0.85
     assert align["target_syllable_ratio"] == 0.92
 
@@ -35,13 +32,13 @@ def _write_project(tmp_path):
     (tmp_path / "sentences.json").write_text(json.dumps(sents), encoding="utf-8")
 
 
-def test_manual_prompt_puts_target_first_and_asks_model_to_count(tmp_path):
+def test_manual_prompt_puts_target_first_without_requiring_self_count(tmp_path):
     _write_project(tmp_path)
     prompt_p, _ = export_manual_prompt(tmp_path, ROOT, align_cfg={})
     txt = prompt_p.read_text(encoding="utf-8")
     row = next(line for line in txt.splitlines() if line.startswith('{"id": 1'))
     assert list(json.loads(row)) == ["id", "sec", "target_syllables", "min_syllables", "max_syllables", "en"]
-    assert '"syl"' in txt  # yêu cầu mô hình tự đếm âm tiết từng câu
+    assert '"syl"' not in txt
     assert "không phải mục tiêu" in txt  # min/max chỉ là giới hạn, không nhắm vào sàn
     assert "```json" in txt and "nút Copy" in txt  # yêu cầu bọc code block để hiện nút Copy trên ChatGPT/Claude
 
@@ -59,13 +56,12 @@ def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
     res = import_manual_reply(tmp_path, ROOT, align_cfg={})
     assert res["ok"] is True
     assert res["length_fix"]["short"] == [1] and res["length_fix"]["long"] == [2]
-    fix_path = res["length_fix"]["path"]
-    fix_txt = fix_path.read_text(encoding="utf-8")
-    assert '"id": 1' in fix_txt and '"id": 2' in fix_txt and '"id": 3' not in fix_txt
-    assert '"action": "expand"' in fix_txt and '"action": "shorten"' in fix_txt
-    assert "reply.txt" in fix_txt  # hướng dẫn dán nối vào cuối reply.txt rồi import lại
+    assert {i["id"]: i["action"] for i in res["length_fix"]["items"]} == {1: "expand", 2: "shorten"}
+    assert not (tmp_path / "manual/fix_length.txt").exists()
 
-    # Dán câu trả lời sửa độ dài nối cuối reply.txt -> import lại hết cảnh báo, file sửa được dọn
+    legacy = tmp_path / "manual/fix_length.txt"
+    legacy.write_text("old record")
+    # Dán nối bản sửa vẫn cập nhật đúng câu.
     with open(reply, "a", encoding="utf-8") as f:
         f.write("\n" + json.dumps([
             {"id": 1, "syl": 23, "vi": "Thật ra hôm nay mình muốn chia sẻ với các bạn một cách làm khá hay "
@@ -74,12 +70,13 @@ def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
         ], ensure_ascii=False))
     res2 = import_manual_reply(tmp_path, ROOT, align_cfg={})
     assert res2["length_fix"]["short"] == [] and res2["length_fix"]["long"] == []
-    assert res2["length_fix"]["path"] is None and not fix_path.exists()
+    assert not res2["length_fix"]["items"]
+    assert legacy.read_text() == "old record"
     rows = {r["id"]: r["vi"] for r in json.loads((tmp_path / "translated.json").read_text(encoding="utf-8"))}
     assert rows[1].startswith("Thật ra hôm nay") and rows[2] == "Ghi chú nhanh một chút nhé các bạn."
 
 
-def test_web_import_reply_returns_length_fix_prompt(tmp_path):
+def test_web_import_reply_returns_only_forecast_ids(tmp_path):
     from fastapi.testclient import TestClient
 
     from dub.web import create_app
@@ -99,7 +96,8 @@ def test_web_import_reply_returns_length_fix_prompt(tmp_path):
     assert r.status_code == 200, r.text
     fix = r.json()["length_fix"]
     assert fix["short"] == [1] and fix["long"] == []
-    assert '"id": 1' in fix["prompt_text"] and "CÁC CÂU CẦN SỬA ĐỘ DÀI" in fix["prompt_text"]
+    assert set(fix) == {"short", "long"}
+    assert not (work / "manual/fix_length.txt").exists()
 
 
 def test_import_only_flags_clearly_short_sentences(tmp_path):
@@ -119,7 +117,7 @@ def test_import_only_flags_clearly_short_sentences(tmp_path):
         {"id": 2, "vi": "Cảm ơn mọi người."},
     ], ensure_ascii=False), encoding="utf-8")
     res = import_manual_reply(tmp_path, ROOT, align_cfg={})
-    assert res["length_fix"]["short"] == [] and res["length_fix"]["path"] is None
+    assert res["length_fix"]["short"] == [] and not res["length_fix"]["items"]
 
 
 def test_manual_prompt_style_rules_from_real_translation_issues(tmp_path):
@@ -137,8 +135,8 @@ def test_manual_prompt_style_rules_from_real_translation_issues(tmp_path):
 def _tmp_root(tmp_path, glossary_csv: str) -> Path:
     root = tmp_path / "root"
     (root / "prompts").mkdir(parents=True)
-    (root / "prompts" / "manual_translate.md").write_text(
-        (ROOT / "prompts" / "manual_translate.md").read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "prompts" / "manual_translate.txt").write_text(
+        (ROOT / "prompts" / "manual_translate.txt").read_text(encoding="utf-8"), encoding="utf-8")
     (root / "glossary.csv").write_text(glossary_csv, encoding="utf-8")
     return root
 
@@ -203,7 +201,7 @@ def test_follow_up_prompts_use_sentence_context_and_ignore_legacy_term_files(tmp
     full = {**REPLY_WITH_TERMS, "sentences": [{"id": 1, "vi": "Học sâu."}, REPLY_WITH_TERMS["sentences"][1]]}
     (work / "manual" / "reply.txt").write_text(json.dumps(full, ensure_ascii=False), encoding="utf-8")
     res2 = import_manual_reply(work, ROOT, align_cfg={})
-    fix = res2["length_fix"]["path"].read_text(encoding="utf-8")
+    fix = json.dumps(res2["length_fix"]["items"], ensure_ascii=False)
     assert "deep learning → học sâu" not in fix and "MAPPING_FROM_PAST" not in fix
     assert "MAPPING_FROM_PAST" in legacy.read_text(encoding="utf-8")
     # Ngữ cảnh câu kề (next_vi) được đính kèm để sửa độ dài mà không đứt mạch nói
@@ -212,7 +210,7 @@ def test_follow_up_prompts_use_sentence_context_and_ignore_legacy_term_files(tmp
 
 def test_manual_prompt_priority_asr_guardrail_and_semantic_punctuation():
     # Kiểm tra các cải tiến P0/P1/P2 trên toàn bộ bộ prompt (thủ công + tự động)
-    manual = (ROOT / "prompts" / "manual_translate.md").read_text(encoding="utf-8")
+    manual = (ROOT / "prompts" / "manual_translate.txt").read_text(encoding="utf-8")
     assert "## 1. HỒ SƠ VIDEO & PHONG CÁCH" in manual
     assert "## 2. THỨ TỰ ƯU TIÊN & QUY TRÌNH DỊCH" in manual
     assert "Global Flow" in manual
@@ -271,7 +269,7 @@ def test_python_validator_catches_plurals_format_pronouns_ipa_and_duplicates(tmp
         "phonemes": {"BadWord": "tiếng việt 123", "file": "faɪl"},
         "sentences": [
             {"id": 1, "syl": 10, "vi": rows[0]["vi"]},
-            {"id": 1, "syl": 2, "vi": rows[0]["vi"]},  # trùng ID trong cùng 1 khối + tự đếm sai lệch >= 4 âm tiết
+            {"id": 1, "syl": 2, "vi": rows[0]["vi"]},  # trùng ID trong cùng một khối
             {"id": 2, "syl": 10, "vi": rows[1]["vi"]},
             {"id": 3, "syl": 9, "vi": rows[2]["vi"]},
             {"id": 4, "syl": 6, "vi": rows[3]["vi"]},
@@ -297,7 +295,7 @@ def test_python_validator_catches_plurals_format_pronouns_ipa_and_duplicates(tmp
     assert any(x["id"] == 4 and "Nó" in x["reason"] for x in val["style_issues"])
     assert any(x["term"] == "BadWord" for x in val["ipa_invalid"])
     assert "file" in val["ipa_redundant"]
-    assert any(x["id"] == 1 for x in val["syl_mismatch"])
+    assert "syl_mismatch" not in val
 
 
 def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
@@ -306,8 +304,8 @@ def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
     from dub.web import create_app
 
     (tmp_path / "prompts").mkdir()
-    (tmp_path / "prompts" / "manual_translate.md").write_text(
-        (ROOT / "prompts" / "manual_translate.md").read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "prompts" / "manual_translate.txt").write_text(
+        (ROOT / "prompts" / "manual_translate.txt").read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / "glossaries").mkdir()
     (tmp_path / "glossaries" / "tech.csv").write_text("en,vi,doc_la\nDocker,Docker,đóc cơ\n", encoding="utf-8")
     (tmp_path / "dub/assets").mkdir(parents=True)
@@ -330,6 +328,9 @@ def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
     assert "terms_count" not in proj and "topic" not in proj["project_config"]
     assert '"terms"' not in proj["prompt_text"] and "Loại video: tutorial" in proj["prompt_text"]
     assert '"terms"' in old.read_text(encoding="utf-8")
+    old.write_text('Yêu cầu cũ "syl"', encoding="utf-8")
+    preview = client.get("/api/project/dQw4w9WgXcQ").json()["prompt_text"]
+    assert '"syl"' not in preview and '"syl"' in old.read_text(encoding="utf-8")
     old.write_text('Yêu cầu cũ\n- "readings": ...', encoding="utf-8")
     preview = client.get("/api/project/dQw4w9WgXcQ").json()["prompt_text"]
     assert '"phonemes"' in preview and '"readings"' not in preview
@@ -356,3 +357,25 @@ def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
 
     assert client.post("/api/project/dQw4w9WgXcQ/save-terms", json={}).status_code == 404
     assert not (work / "terms.json").exists()
+
+
+def test_import_collects_metadata_once_and_ignores_old_counts(tmp_path, monkeypatch):
+    from dub import translate
+
+    _write_project(tmp_path)
+    calls = []
+    original = translate._json_blocks
+
+    def counted(raw):
+        calls.append(raw)
+        yield from original(raw)
+
+    monkeypatch.setattr(translate, "_json_blocks", counted)
+    rows = [dict(id=i, vi="Xin chào.", delivery="calm") for i in (1, 2, 3)]
+    for old in (False, True):
+        raw = json.dumps({"sentences": [dict(r, syl=999) if old else r for r in rows]})
+        res = import_manual_reply(tmp_path, ROOT, raw_text=raw)
+        assert calls == [raw]
+        assert "syl_mismatch" not in res["validation"]
+        assert all(r["delivery"] == "calm" for r in json.loads((tmp_path / "translated.json").read_text("utf8")))
+        calls.clear()
