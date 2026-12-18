@@ -381,6 +381,30 @@ def test_auto_bg_gain_and_commit_mp4_fallback(tmp_path, monkeypatch):
     assert saved.read_bytes() == b"NEW_MP4"
 
 
+def test_background_level_weak_room_default_matches_web_slider(tmp_path):
+    from dub.mix import background_level
+    from dub.utils import write_wav
+
+    sr = 24000
+    t = np.linspace(0, 2.0, 2 * sr, endpoint=False, dtype=np.float32)
+    quiet = tmp_path / "quiet.wav"  # biên độ 0,01 -> RMS ~ -43 dBFS: chỉ là nền phòng
+    write_wav(quiet, 0.01 * np.sin(2 * np.pi * 220 * t), sr)
+    loud = tmp_path / "loud.wav"    # biên độ 0,178 -> RMS ~ -18 dBFS: nhạc nền rõ
+    write_wav(loud, 0.178 * np.sin(2 * np.pi * 220 * t), sr)
+
+    # config.yaml thiếu khóa weak_background_volume: xuất MP4 phải dùng đúng mức 45% mà thanh trượt Web hiển thị
+    vol, eff = background_level(quiet, {"background_volume": 1.0, "duck_background": True})
+    assert vol == pytest.approx(0.45, abs=1e-6)
+    assert eff["duck_background"] is False
+
+    # Nhạc rõ: hạ về -24 dBFS (-6 dB ~ 0,50 lần), vẫn giữ ducking
+    vol, eff = background_level(loud, {"background_volume": 1.0, "duck_background": True})
+    assert vol == pytest.approx(0.50, abs=0.01)
+    assert eff["duck_background"] is True
+
+    assert background_level(quiet, {"normalize_background": False}) == (None, {"normalize_background": False})
+
+
 # ---------------------------------------------------------------- dịch thủ công (manual / export / import)
 
 def test_parse_manual_replies_multi_block_and_override():

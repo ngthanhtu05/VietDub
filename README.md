@@ -1,7 +1,12 @@
 # VietDub — lồng tiếng Việt cho video YouTube, chạy trên máy
 
 Dán một link YouTube tiếng Anh, sau vài phút có file mp4 tiếng Việt kèm phụ đề `.srt` tiếng Việt và song ngữ.
-Mọi khâu chạy trên máy, trừ khâu dịch gọi Gemini API miễn phí (hoặc Ollama nếu muốn dịch offline).
+Mọi khâu chạy trên máy, trừ khâu dịch. Cấu hình mặc định (`translate.provider: manual`) xuất prompt để bạn dán
+vào ChatGPT hoặc Claude bản web, không cần API key. Muốn dịch tự động thì đổi sang `gemini` (API miễn phí) hoặc
+`ollama` (dịch offline).
+
+Người mới nên bắt đầu từ bộ bài học trong [docs/huong-dan](docs/huong-dan/README.md): từ cài đặt, làm video đầu tiên, tới cách từng khâu
+hoạt động và cách sửa code.
 
 ## Cài đặt (làm một lần)
 
@@ -17,8 +22,9 @@ py -3.11 -m venv .venv
 
 Ba việc bạn cần tự làm:
 
-1. **API key Gemini miễn phí** (khâu dịch): tạo ở <https://aistudio.google.com/apikey>, rồi lưu vào biến môi
-   trường (mở cửa sổ PowerShell mới sau lệnh này):
+1. **API key Gemini miễn phí** (chỉ cần khi dịch tự động bằng `--provider gemini` hoặc
+   `translate.provider: gemini`): tạo ở <https://aistudio.google.com/apikey>, rồi lưu vào biến môi trường (mở cửa
+   sổ PowerShell mới sau lệnh này):
    ```powershell
    setx GEMINI_API_KEY "dán-key-vào-đây"
    ```
@@ -45,6 +51,9 @@ Muốn cài hẳn vào máy thì `winget install Gyan.FFmpeg`.
 ```powershell
 .venv\Scripts\python -m dub "https://www.youtube.com/watch?v=..."
 ```
+
+Với cấu hình mặc định `manual`, lần chạy đầu dừng ở khâu dịch và in hướng dẫn xuất prompt (xem mục
+[Dịch thủ công](#dịch-thủ-công-bằng-chatgpt--claude-web-không-cần-api-key)). Thêm `--provider gemini` để chạy một mạch.
 
 Kết quả nằm ở `work/<video_id>/out/`:
 

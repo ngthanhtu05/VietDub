@@ -1,4 +1,4 @@
-"""Khâu 4 — dịch tự nhiên: hồ sơ video, dịch theo khối có ngữ cảnh, lượt biên tập, rút gọn.
+"""Khâu 5a/5b — dịch tự nhiên: hồ sơ video, dịch theo khối có ngữ cảnh, lượt biên tập, rút gọn.
 
 `sentences.json` và `translated.json` dùng chung khóa `id`; không bao giờ gộp hay tách câu.
 """

@@ -1,4 +1,4 @@
-"""Khâu 6 — tách giọng gốc khỏi nhạc nền bằng Demucs (chỉ cần ở chế độ lồng tiếng)."""
+"""Khâu 2 — tách giọng gốc khỏi nhạc nền bằng Demucs (chỉ cần ở chế độ lồng tiếng)."""
 
 from __future__ import annotations
 

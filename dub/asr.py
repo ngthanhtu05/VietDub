@@ -1,4 +1,4 @@
-"""Khâu 2 — nhận dạng giọng nói bằng faster-whisper (hoặc dùng phụ đề tiếng Anh do người làm nếu có)."""
+"""Khâu 3 — nhận dạng giọng nói bằng faster-whisper (hoặc dùng phụ đề tiếng Anh do người làm nếu có)."""
 
 from __future__ import annotations
 

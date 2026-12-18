@@ -30,7 +30,7 @@ import yaml
 from dub import fidelity, sync
 
 from dub.utils import (WorkLockError, delete_project, ffmpeg_exe, log, project_disk_usage, read_json,
-                       read_wav, resolve_project_dir, rms_db, work_lock, write_json)
+                       resolve_project_dir, work_lock, write_json)
 
 ROOT = Path(__file__).resolve().parent.parent
 _VID_RE = re.compile(r"^[A-Za-z0-9_-]{2,80}$")
@@ -172,7 +172,7 @@ def render_mix_preview(work: Path, cfg_mix: dict, mode: str, start: float = 0.0,
                        original_volume: float | None = None, background_volume: float | None = None,
                        weak_background_volume: float | None = None) -> Path:
     """Trộn siêu nhanh 1 đoạn nghe thử (mặc định 15s) ra out/preview_mix.mp3 để chỉnh âm lượng tức thì."""
-    from dub.mix import auto_bg_gain, build_mix_filter
+    from dub.mix import background_level, build_mix_filter
 
     voice_wav = work / "vi_voice.wav"
     if not voice_wav.exists():
@@ -191,16 +191,7 @@ def render_mix_preview(work: Path, cfg_mix: dict, mode: str, start: float = 0.0,
         bg_path = work / "stems" / "no_vocals.wav"
         if not bg_path.exists():
             raise FileNotFoundError("Chưa có stems/no_vocals.wav (hãy chạy khâu separate hoặc chọn thuyết minh).")
-        if eff_cfg.get("normalize_background", True):
-            bg_wav, _ = read_wav(bg_path)
-            bg_rms = rms_db(bg_wav)
-            target_db = float(eff_cfg.get("background_target_db", -24.0))
-            min_active = float(eff_cfg.get("background_min_active_db", -34.0))
-            gain = auto_bg_gain(bg_rms, target_db=target_db, min_active_db=min_active)
-            bg_vol_override = float(eff_cfg.get("background_volume", 1.0)) * gain
-            if bg_rms < min_active and eff_cfg.get("duck_background", True):
-                bg_vol_override *= float(eff_cfg.get("weak_background_volume", 0.45))
-                eff_cfg = {**eff_cfg, "duck_background": False}
+        bg_vol_override, eff_cfg = background_level(bg_path, eff_cfg)
     else:
         bg_path = work / "audio.wav"
         if not bg_path.exists():
@@ -364,6 +355,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     from fastapi.responses import FileResponse, HTMLResponse
 
     from dub.cli import apply_project_config, load_project_config, save_project_config, translation_timing
+    from dub.mix import WEAK_BACKGROUND_VOLUME
     from dub.prosody import DELIVERY_BIAS, delivery_for, infer_speaker_gender
     from dub.publish import apply_publish_llm, export_publish_prompt, run_publish_pack
     from dub.translate import (STYLE_PRESETS, apply_partial_reply, available_topics, export_manual_prompt,
@@ -409,7 +401,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "voice": (cfg.get("tts") or {}).get("vieneu", {}).get("voice", "Hải Đăng"),
                 "original_volume": float((cfg.get("mix") or {}).get("original_volume", 0.12)),
                 "background_volume": float((cfg.get("mix") or {}).get("background_volume", 1.0)),
-                "weak_background_volume": float((cfg.get("mix") or {}).get("weak_background_volume", 0.45)),
+                "weak_background_volume": float((cfg.get("mix") or {}).get("weak_background_volume",
+                                                                            WEAK_BACKGROUND_VOLUME)),
                 "dynamic_timeline": bool((cfg.get("align") or {}).get("dynamic_timeline", True)),
                 "prosody_enabled": bool((cfg.get("prosody") or {}).get("enabled", True)),
                 "style": normalize_style_config((cfg.get("translate") or {}).get("style")).get("preset", "auto"),
@@ -531,7 +524,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "background_volume": float(proj_ov.get("background_volume") if proj_ov.get("background_volume") is not None
                                        else (cfg.get("mix") or {}).get("background_volume", 1.0)),
             "weak_background_volume": float(proj_ov.get("weak_background_volume") if proj_ov.get("weak_background_volume") is not None
-                                            else (cfg.get("mix") or {}).get("weak_background_volume", 0.45)),
+                                            else (cfg.get("mix") or {}).get("weak_background_volume",
+                                                                            WEAK_BACKGROUND_VOLUME)),
             "style": normalize_style_config(proj_ov.get("style") or (cfg.get("translate") or {}).get("style")).get("preset", "auto"),
             "topic": str(proj_ov.get("topic") if proj_ov.get("topic") is not None else (cfg.get("topic") or "")),
             "has_override": bool(proj_ov),

@@ -1,4 +1,4 @@
-"""Khâu 5 — đọc tiếng Việt bằng VieNeu-TTS (v3 Turbo song ngữ 48 kHz, giọng có sẵn hoặc nhân bản từ giọng mẫu).
+"""Khâu 6 — đọc tiếng Việt bằng VieNeu-TTS (v3 Turbo song ngữ 48 kHz, giọng có sẵn hoặc nhân bản từ giọng mẫu).
 
 Mỗi câu một file wav đã cắt khoảng lặng hai đầu. File chỉ được đọc lại khi văn bản, tốc độ hoặc
 cấu hình giọng thay đổi, nên sửa tay `translated.json` rồi chạy lại chỉ đọc lại những câu đã sửa.

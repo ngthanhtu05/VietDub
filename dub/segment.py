@@ -1,4 +1,4 @@
-"""Khâu 3 — gom các từ Whisper thành câu trọn vẹn.
+"""Khâu 4 — gom các từ Whisper thành câu trọn vẹn.
 
 Nối từ cho đến khi gặp dấu kết câu (. ? !) hoặc một khoảng lặng dài. Câu quá dài thì cắt ở
 dấu phẩy gần giữa nhất, để TTS không phải đọc một mạch quá dài.

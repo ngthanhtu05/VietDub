@@ -15,6 +15,8 @@ from dub.subtitles import write_srt
 from dub.utils import decode_audio, ffmpeg_exe, log, read_json, read_wav, rms_db, run_ffmpeg, soft_limit, write_wav
 
 VOICE_SR = 48000
+# Mức nền phòng khi video không có nhạc rõ; xuất MP4, nghe thử và thanh trượt Web dùng chung giá trị này
+WEAK_BACKGROUND_VOLUME = 0.45
 
 
 def build_voice_track(work: Path, timeline: list[dict], total: float, sr: int = VOICE_SR,
@@ -166,6 +168,28 @@ def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None,
     )
 
 
+def background_level(bg_path: Path, cfg: dict) -> tuple[float | None, dict]:
+    """Âm lượng nhạc nền chế độ lồng tiếng và cấu hình trộn thực tế; dùng chung cho xuất MP4 và nghe thử trên Web.
+
+    Trả về (bg_vol_override, cfg hiệu lực). bg_vol_override là None khi tắt normalize_background."""
+    if not cfg.get("normalize_background", True):
+        return None, cfg
+    bg_wav, _ = read_wav(bg_path)
+    bg_rms = rms_db(bg_wav)
+    target_db = float(cfg.get("background_target_db", -24.0))
+    min_active = float(cfg.get("background_min_active_db", -34.0))
+    gain = auto_bg_gain(bg_rms, target_db=target_db, min_active_db=min_active)
+    bg_vol = float(cfg.get("background_volume", 1.0)) * gain
+    if bg_rms < min_active and cfg.get("duck_background", True):
+        # Video chỉ có nền phòng yếu (không có nhạc rõ): giảm nhẹ nền phòng tránh lạo xạo và bỏ ducking phập phồng
+        bg_vol *= float(cfg.get("weak_background_volume", WEAK_BACKGROUND_VOLUME))
+        log.debug("Nền phòng yếu (RMS=%.1f dBFS < %.1f): đặt âm lượng %.2f, bỏ ducking tránh phập phồng.",
+                  bg_rms, min_active, bg_vol)
+        return bg_vol, {**cfg, "duck_background": False}
+    log.debug("Nhạc nền RMS=%.1f dBFS -> hệ số cân bằng %.2fx (âm lượng %.2f)", bg_rms, gain, bg_vol)
+    return bg_vol, cfg
+
+
 def _commit_mp4(tmp_path: Path, final_path: Path) -> Path:
     """Đổi tên file tạm sang dubbed.mp4; nếu file đích đang mở ở trình phát video thì lưu sang dubbed_new.mp4."""
     try:
@@ -214,22 +238,7 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> No
         bg_path = work / "stems" / "no_vocals.wav"
         if not bg_path.exists():
             raise FileNotFoundError("Chế độ lồng tiếng cần stems/no_vocals.wav (khâu separate).")
-        if cfg.get("normalize_background", True):
-            bg_wav, _ = read_wav(bg_path)
-            bg_rms = rms_db(bg_wav)
-            target_db = float(cfg.get("background_target_db", -24.0))
-            min_active = float(cfg.get("background_min_active_db", -34.0))
-            gain = auto_bg_gain(bg_rms, target_db=target_db, min_active_db=min_active)
-            bg_vol_override = float(cfg.get("background_volume", 1.0)) * gain
-            if bg_rms < min_active and cfg.get("duck_background", True):
-                # Video chỉ có nền phòng yếu (không có nhạc rõ): giảm nhẹ nền phòng tránh lạo xạo và bỏ ducking phập phồng
-                weak_vol = float(cfg.get("weak_background_volume", 1.0))
-                bg_vol_override = bg_vol_override * weak_vol
-                eff_cfg = {**cfg, "duck_background": False}
-                log.debug("Nền phòng yếu (RMS=%.1f dBFS < %.1f): đặt âm lượng %.2f, bỏ ducking tránh phập phồng.",
-                          bg_rms, min_active, bg_vol_override)
-            else:
-                log.debug("Nhạc nền RMS=%.1f dBFS -> hệ số cân bằng %.2fx (âm lượng %.2f)", bg_rms, gain, bg_vol_override)
+        bg_vol_override, eff_cfg = background_level(bg_path, cfg)
         if cfg.get("export_background", True):
             tmp_bg = out / "nhac_nen.tmp.m4a"
             run_ffmpeg(["-i", bg_path, "-c:a", "aac", "-b:a", bitrate, "-ar", str(sr), tmp_bg], "xuất nhạc nền")
