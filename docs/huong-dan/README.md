@@ -37,6 +37,7 @@ Tài liệu viết theo code ngày 18/12/2026. Các ví dụ số trong bài đ�
 | [15. Xử lý sự cố](15-xu-ly-su-co.md) | Tra theo triệu chứng |
 | [16. Sửa code](16-sua-code.md) | Bản đồ module, cách thêm tính năng, bài tập có lời giải |
 | [17. Bảng thuật ngữ](17-thuat-ngu.md) | Định nghĩa ngắn cho mọi từ chuyên môn |
+| [18. Luồng chạy trong log](18-luong-chay-trong-log.md) | Đi theo từng dòng nhật ký của một lần chạy thật, từ lúc bấm nút tới khi có MP4 |
 
 ## Chọn lộ trình
 
@@ -62,3 +63,4 @@ Tài liệu viết theo code ngày 18/12/2026. Các ví dụ số trong bài đ�
 | Sửa lời tiếng Anh mà Whisper nghe nhầm | [Bài 04, mục 5](04-giao-dien-web.md#5-tab-dịch--ipa) |
 | Nâng tỷ lệ QC | [Bài 10, mục 5](10-kiem-soat-chat-luong.md#5-vòng-sửa-câu-trượt-qc) |
 | Biết xóa file nào thì an toàn | [Bài 14](14-tra-cuu-file-du-lieu.md) |
+| Hiểu một dòng log, hoặc log đứng yên có phải bị treo | [Bài 18](18-luong-chay-trong-log.md#8-log-đứng-yên-khi-nào-là-bình-thường) |

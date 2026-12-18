@@ -1,6 +1,6 @@
 # Bài 17. Bảng thuật ngữ
 
-Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md)
+Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md) · Bài sau: [18. Luồng chạy trong log](18-luong-chay-trong-log.md)
 
 ## Khái niệm riêng của VietDub
 
@@ -74,4 +74,4 @@ Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md)
 | **VRAM** | Bộ nhớ của card đồ họa |
 | **YAML** | Định dạng file cấu hình, phân cấp bằng dấu cách đầu dòng |
 
-Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md)
+Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md) · Bài sau: [18. Luồng chạy trong log](18-luong-chay-trong-log.md)
