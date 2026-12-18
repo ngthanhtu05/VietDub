@@ -93,7 +93,7 @@ def test_auto_edit_cache_keeps_delivery_and_safe_draft(tmp_path):
                                     delivery="emphatic" if self.calls == 1 else "calm")])
     model = Model()
     for _ in range(2):
-        rows = translate.translate_all(model, [dict(id=1, start=0, end=2, text="Down 15%.")], {}, [],
+        rows = translate.translate_all(model, [dict(id=1, start=0, end=2, text="Down 15%.")], {},
                                        {}, tmp_path / "cache.json", cli.ROOT / "prompts")
         assert rows[0]["vi"] == "Giảm 15%." and rows[0]["delivery"] == "emphatic"
     assert model.calls == 2

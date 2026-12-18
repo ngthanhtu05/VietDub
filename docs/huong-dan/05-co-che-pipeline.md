@@ -65,8 +65,8 @@ Hai khâu bị tắt theo điều kiện:
 | `separate` | `audio.wav` | `stems/vocals.wav`, `stems/no_vocals.wav` | `separate` |
 | `asr` | `audio.wav`, `stems/vocals.wav` (chỉ ở `long_tieng`), `subs_en.vtt` (nếu có) | `asr.json`, `vad.json` | `asr`, trừ `device` |
 | `segment` | `asr.json`, `vad.json` | `sentences.json`, `asr_review.json` | `segment` |
-| `profile` | `sentences.json`, glossary, `prompts/profile.md` | `profile.json` | provider, model, temperature, `topic` |
-| `translate` (tự động) | `sentences.json`, glossary, `profile.json`, `prompts/translate.md`, `prompts/edit.md` | `translated.json` | provider, model, temperature, kích thước khối, `topic` |
+| `profile` | `sentences.json`, `prompts/profile.md` | `profile.json` | provider, model, temperature |
+| `translate` (tự động) | `sentences.json`, `profile.json`, `prompts/translate.md`, `prompts/edit.md` | `translated.json` | provider, model, temperature, kích thước khối |
 | `translate` (thủ công) | `sentences.json` | `translated.json` | provider |
 | `tts` | `translated.json`, các từ điển, `vad.json` | `tts/*.wav`, `tts/index.json` | `tts`, phần nhiệt độ của `prosody` |
 | `align` | `translated.json`, `tts/index.json`, `vad.json`, `prompts/shorten.md`, `prompts/expand.md` | `timeline.json`, `qc_report.json`, `tts_fit/` | `align`, `tts`, `prosody` |
@@ -86,10 +86,10 @@ Hai khâu bị tắt theo điều kiện:
 | Chế độ trộn (`mode`) | `asr` trở đi | Xem giải thích bên dưới |
 | Khóa trong `segment` | `segment` trở đi | Câu nào đổi ranh giới thì phải dịch lại |
 | Khóa trong `asr` | `asr` trở đi | Như trên |
-| `glossary.csv`, khi dịch tự động | `translate` trở đi | **Dịch lại cả video.** Bản cũ lưu ở `translated.prev.json` |
-| `glossary.csv`, khi dịch thủ công | `tts` kiểm tra lại, thường không đọc lại câu nào | Bản dịch không đổi |
 
 **Vì sao đổi chế độ trộn lại chạy lại `asr`?** Ở `long_tieng`, `vocals.wav` được tính là đầu vào của `asr`. Ở `thuyet_minh` thì không. Danh sách đầu vào khác nhau nên dấu vân tay khác nhau. Kết quả nhận dạng thường vẫn y hệt, nên bản dịch không mất, bạn chỉ tốn thêm thời gian.
+
+Lần đầu chạy lại dự án dịch tự động từ bản cũ, VietDub giữ bản dịch đầy đủ nếu lời gốc và hồ sơ video vẫn khớp. Để áp dụng ngay prompt hoặc model mới cho toàn bộ video, dùng `--redo translate`.
 
 ## 5. Ép chạy lại: `--redo`, `--redo-from`, `--until`
 
@@ -120,7 +120,7 @@ Ngoài dấu vân tay cấp khâu, các khâu tốn thời gian còn nhớ kết
 |---|---|---|
 | `tts/index.json` | Từng câu đã đọc | Đổi chữ, giọng, nhiệt độ, hoặc IPA của từ có trong câu |
 | `tts_fit/index.json` | Từng câu đã chỉnh tốc độ, cao độ | Đổi WAV gốc, tốc độ, cao độ, khoảng nghỉ |
-| `translate_cache.json` | Từng câu đã dịch tự động | Đổi câu gốc, hồ sơ, glossary, prompt, model |
+| `translate_cache.json` | Từng câu đã dịch tự động | Đổi câu gốc, hồ sơ, prompt, model |
 | `anchors.json` | Các mốc chuyển cảnh trong video | Đổi `video.mp4` hoặc cấu hình dò cảnh |
 | `prosody.json` | Phân tích ngữ điệu gốc | Đổi giọng gốc, bản dịch, cấu hình ngữ điệu |
 
@@ -143,9 +143,9 @@ cờ dòng lệnh  >  work/<id>/project.json  >  config.yaml
 --voice …        riêng một video             chung
 ```
 
-Các khóa được phép đặt riêng trong `project.json`: `mode`, `voice`, `original_volume`, `background_volume`, `weak_background_volume`, `style`, `topic`.
+Các khóa được phép đặt riêng trong `project.json`: `mode`, `voice`, `original_volume`, `background_volume`, `weak_background_volume`, `style`.
 
-**Các cờ `--mode`, `--keep-music`, `--voice`, `--style`, `--topic` được tự lưu** vào `project.json`. Nghĩa là chạy một lần với `--voice "Trúc Ly"` thì những lần sau video đó vẫn dùng Trúc Ly, dù bạn không gõ lại. Riêng `--provider` không được lưu.
+**Các cờ `--mode`, `--keep-music`, `--voice`, `--style` được tự lưu** vào `project.json`. Nghĩa là chạy một lần với `--voice "Trúc Ly"` thì những lần sau video đó vẫn dùng Trúc Ly, dù bạn không gõ lại. Riêng `--provider` không được lưu.
 
 Muốn video quay về cấu hình chung, xóa khóa tương ứng trong `project.json`, hoặc xóa cả file.
 

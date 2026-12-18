@@ -49,7 +49,6 @@ Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md) · B
 | **ASR** | Nhận dạng giọng nói thành chữ |
 | **CER** | Tỷ lệ ký tự sai. 0 là giống hệt, có thể vượt 1 |
 | **G2P** | Chuyển chữ thành âm vị |
-| **Glossary** | Bảng thuật ngữ dùng thống nhất |
 | **Hallucination** | AI bịa ra nội dung không có thật |
 | **IPA** | Bảng ký hiệu phiên âm quốc tế |
 | **LLM** | Mô hình ngôn ngữ lớn, như ChatGPT, Claude, Gemini |

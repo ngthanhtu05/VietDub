@@ -34,7 +34,6 @@ Toàn bộ cấu hình nằm trong [`config.yaml`](../../config.yaml). Cột **G
 | `work_dir` | `work` | Thư mục chứa dữ liệu video |
 | `ffmpeg` | `null` | Đường dẫn ffmpeg. `null` là tự tìm |
 | `mode` | `long_tieng` | Chế độ trộn |
-| `topic` | `null` | Chủ đề glossary mặc định |
 
 ## `download`
 
@@ -58,7 +57,7 @@ Toàn bộ cấu hình nằm trong [`config.yaml`](../../config.yaml). Cột **G
 | `initial_prompt` | một câu mẫu | Câu mồi có dấu câu chuẩn |
 | `use_human_subtitles` | `true` | Dùng phụ đề người làm thay cho Whisper |
 | `use_vocals` | `true` | Nghe trên giọng đã tách nhạc |
-| `hint_from_meta` | `true` | Thêm tiêu đề và thuật ngữ vào câu mồi |
+| `hint_from_meta` | `true` | Thêm tiêu đề video vào câu mồi |
 | `review_retries` ◆ | 8 | Số đoạn đáng ngờ được nghe lại. 0 là tắt |
 
 ### `asr.vad`

@@ -24,102 +24,6 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------- dữ liệu dùng chung
 
-def load_glossary(path: Path) -> list[dict]:
-    if not path or not Path(path).exists():
-        return []
-    rows = []
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
-            if row.get("en"):
-                rows.append({"en": row["en"], "vi": row.get("vi", ""), "doc_la": row.get("doc_la", "")})
-    return rows
-
-
-def glossary_paths(root: Path, topic: str | None = None) -> list[Path]:
-    """Danh sách file glossary theo thứ tự ưu tiên: glossary.csv của người dùng trước, rồi glossaries/<topic>.csv."""
-    paths = [root / "glossary.csv"]
-    if topic:
-        for raw in re.split(r"[,;]+", str(topic)):
-            name = raw.strip()
-            if not name:
-                continue
-            cand = Path(name)
-            if not cand.exists():
-                cand = root / "glossaries" / (name if name.endswith(".csv") else f"{name}.csv")
-            if cand.exists():
-                if cand not in paths:
-                    paths.append(cand)
-            else:
-                log.warning("Không tìm thấy glossary chủ đề '%s' (mong đợi tại %s).", name, cand)
-    return paths
-
-
-def load_glossaries(root: Path, topic: str | None = None) -> list[dict]:
-    """Nạp và gộp glossary.csv cùng các glossary theo chủ đề (glossary.csv được ưu tiên cao nhất)."""
-    merged, seen = [], set()
-    for p in glossary_paths(root, topic):
-        for row in load_glossary(p):
-            k = row["en"].lower()
-            if k not in seen:
-                seen.add(k)
-                merged.append(row)
-    return merged
-
-
-def available_topics(root: Path) -> list[str]:
-    """Liệt kê tên các glossary chủ đề có sẵn trong glossaries/*.csv."""
-    gdir = root / "glossaries"
-    if not gdir.is_dir():
-        return []
-    return sorted(p.stem for p in gdir.glob("*.csv") if p.is_file())
-
-
-def matched_glossary_terms(root: Path, sentences: list[dict], topic: str | None) -> list[dict]:
-    """Lọc glossary theo chủ đề chỉ lấy những thuật ngữ thực sự xuất hiện trong lời thoại (tránh phình prompt)."""
-    if not topic:
-        return []
-    corpus = "\n".join(str(s.get("text") or s.get("en") or "") for s in sentences)
-    if not corpus.strip():
-        return []
-    out: list[dict] = []
-    for row in load_glossaries(root, topic):
-        en = row["en"].strip()
-        if not en:
-            continue
-        pat = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(en) + r"(?:s|es)?(?![A-Za-z0-9_])", re.IGNORECASE)
-        if pat.search(corpus):
-            out.append({"en": en, "vi": row.get("vi") or en})
-    return out
-
-
-def save_terms_to_glossary(work: Path, target_csv: Path, overwrite: bool = False) -> dict:
-    """Lưu bảng thuật ngữ đã chốt (work/<id>/terms.json) vào file glossary dùng chung (glossaries/<topic>.csv hoặc glossary.csv)."""
-    terms = load_terms(work)
-    if not terms:
-        return {"added": 0, "updated": 0, "skipped": 0, "total": 0, "path": target_csv}
-    existing_rows = load_glossary(target_csv) if target_csv.exists() else []
-    by_low: dict[str, dict] = {r["en"].lower(): dict(r) for r in existing_rows}
-    added = updated = skipped = 0
-    for t in terms:
-        k = t["en"].lower()
-        if k not in by_low:
-            by_low[k] = {"en": t["en"], "vi": t["vi"], "doc_la": ""}
-            added += 1
-        elif overwrite and by_low[k].get("vi") != t["vi"]:
-            by_low[k]["vi"] = t["vi"]
-            updated += 1
-        else:
-            skipped += 1
-    target_csv.parent.mkdir(parents=True, exist_ok=True)
-    with open(target_csv, "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["en", "vi", "doc_la"])
-        w.writeheader()
-        for row in by_low.values():
-            w.writerow({"en": row["en"], "vi": row.get("vi", ""), "doc_la": row.get("doc_la", "")})
-    return {"added": added, "updated": updated, "skipped": skipped, "total": len(by_low), "path": target_csv}
-
-
 def verified_ipa_terms_in_sentences(root: Path, sentences: list[dict]) -> list[str]:
     """Trả về các thuật ngữ ASCII đã có trong từ điển phát âm xác minh phonemes_en.csv và xuất hiện trong video."""
     csv_path = root / "phonemes_en.csv"
@@ -310,9 +214,9 @@ def save_phonemes(work: Path, root: Path, data: dict) -> None:
     write_json(path, data)
 
 
-def load_tts_readings(root: Path, topic: str | None = None, work: Path | None = None) -> list[dict]:
-    """Gộp cách đọc TTS theo thứ tự ưu tiên: work/readings.json -> glossary.csv -> glossaries/<topic>.csv -> pronunciation.csv."""
-    return load_video_readings(work) + load_glossaries(root, topic) + load_pronunciation(root)
+def load_tts_readings(root: Path, work: Path | None = None) -> list[dict]:
+    """Ưu tiên cách đọc riêng của video, sau đó dùng pronunciation.csv."""
+    return load_video_readings(work) + load_pronunciation(root)
 
 
 def load_prompt(name: str, prompts_dir: Path | None = None) -> str:
@@ -334,56 +238,6 @@ def _carry_meta(s: dict) -> dict:
     return {k: s[k] for k in _SENTENCE_META_KEYS if k in s}
 
 
-def glossary_text(user_glossary: list[dict], profile: dict | None = None) -> str:
-    lines, seen = [], set()
-    for row in user_glossary:
-        lines.append(f"- {row['en']} → {row['vi'] or row['en']}")
-        seen.add(row["en"].lower())
-    for row in (profile or {}).get("glossary") or []:
-        en = str(row.get("en", "")).strip()
-        if en and en.lower() not in seen:
-            note = f" ({row['note']})" if row.get("note") else ""
-            lines.append(f"- {en} → {row.get('vi') or en}{note}")
-            seen.add(en.lower())
-    return "\n".join(lines) or "(không có)"
-
-
-def terms_block(terms: list[dict], heading: str) -> str:
-    """Định dạng bảng thuật ngữ cho prompt: "en → vi"; các thuật ngữ giữ nguyên tiếng Anh gộp thành một dòng."""
-    if not terms:
-        return ""
-    keep = [t["en"] for t in terms if t["vi"].strip().lower() == t["en"].strip().lower()]
-    lines = [f"- {t['en']} → {t['vi']}" for t in terms if t["en"] not in keep]
-    if keep:
-        lines.append("- Giữ nguyên tiếng Anh: " + ", ".join(keep))
-    return f"{heading}\n" + "\n".join(lines) + "\n\n"
-
-
-def load_terms(work: Path) -> list[dict]:
-    """Bảng thuật ngữ ChatGPT/Claude đã tự chọn cho video (work/<id>/terms.json, ghi khi import-translate)."""
-    path = Path(work) / "terms.json"
-    if not path.exists():
-        return []
-    try:
-        return _normalize_terms(read_json(path))
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Không đọc được %s (%s); bỏ qua.", path, exc)
-        return []
-
-
-def _normalize_terms(raw) -> list[dict]:
-    """Chuẩn hóa [{"en", "vi"}] hoặc {"en": "vi"} thành danh sách {"en", "vi"} (bỏ trùng, giữ thứ tự)."""
-    pairs = raw.items() if isinstance(raw, dict) else (
-        (item.get("en") or item.get("term"), item.get("vi") or item.get("en") or item.get("term"))
-        for item in (raw if isinstance(raw, list) else []) if isinstance(item, dict))
-    out: dict[str, dict] = {}
-    for en, vi in pairs:
-        en, vi = " ".join(str(en or "").split()), " ".join(str(vi or "").split())
-        if en:
-            out[en.lower()] = {"en": en, "vi": vi or en}
-    return list(out.values())
-
-
 STYLE_PRESETS: dict[str, dict[str, str]] = {
     "auto": {
         "label": "Tự động theo video",
@@ -391,7 +245,6 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "speaker_style": "tự nhận diện từ tiêu đề, kênh và lời thoại",
         "target_audience": "người xem Việt Nam đúng đối tượng của video gốc",
         "formality": "auto",
-        "terminology_policy": "developer_friendly",
         "address": "auto",
     },
     "technical_explainer": {
@@ -400,7 +253,6 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "speaker_style": "nhanh, cô đọng, sắc sảo, pha chút dí dỏm",
         "target_audience": "lập trình viên Việt Nam",
         "formality": "casual",
-        "terminology_policy": "developer_friendly",
         "address": 'người nói xưng "mình", nhóm của người nói là "tụi mình", gồm cả người xem là "chúng ta", người xem là "bạn"/"các bạn"',
     },
     "tutorial": {
@@ -409,7 +261,6 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "speaker_style": "gần gũi, hướng dẫn trực tiếp, rõ từng bước",
         "target_audience": "lập trình viên và người học lập trình Việt Nam",
         "formality": "casual",
-        "terminology_policy": "developer_friendly",
         "address": 'người nói xưng "mình", nhóm là "tụi mình", cùng làm với người xem là "chúng ta", người xem là "bạn"/"các bạn"',
     },
     "ted_talk": {
@@ -418,7 +269,6 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "speaker_style": "truyền cảm, có nhịp điệu, mạch lạc và giàu hình ảnh",
         "target_audience": "khán giả Việt Nam phổ thông",
         "formality": "semi_formal",
-        "terminology_policy": "beginner_friendly",
         "address": 'người nói xưng "tôi", gọi khán giả là "các bạn", gồm cả khán giả là "chúng ta"',
     },
     "podcast": {
@@ -427,7 +277,6 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "speaker_style": "thân mật, trò chuyện tự nhiên, đời thường",
         "target_audience": "người nghe Việt Nam",
         "formality": "casual",
-        "terminology_policy": "developer_friendly",
         "address": 'tự nhiên theo mối quan hệ người nói ("mình" – "bạn" / "tụi mình"), giữ riêng phong cách và xưng hô của từng diễn giả nếu có nhiều người',
     },
     "lecture": {
@@ -436,7 +285,6 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "speaker_style": "mạch lạc, chuẩn xác, dễ hiểu mà không khô cứng",
         "target_audience": "sinh viên và người học chuyên sâu",
         "formality": "semi_formal",
-        "terminology_policy": "developer_friendly",
         "address": 'người nói xưng "tôi", gọi người học là "các bạn", cùng phân tích là "chúng ta"',
     },
     "interview": {
@@ -445,7 +293,6 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "speaker_style": "tự nhiên, giữ nguyên sắc thái và cá tính riêng của từng người nói",
         "target_audience": "người xem Việt Nam",
         "formality": "semi_formal",
-        "terminology_policy": "developer_friendly",
         "address": 'giữ nhất quán đúng vai giữa người hỏi và khách mời (vd "tôi" – "bạn" hoặc "mình" – "bạn" tùy mức thân mật)',
     },
     "conference_talk": {
@@ -454,7 +301,6 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
         "speaker_style": "chuyên nghiệp, tự tin, súc tích và tự nhiên",
         "target_audience": "kỹ sư phần mềm và cộng đồng công nghệ Việt Nam",
         "formality": "semi_formal",
-        "terminology_policy": "developer_friendly",
         "address": 'người nói xưng "tôi", nhóm/công ty là "chúng tôi", gọi khán giả là "các bạn", gồm cả khán giả là "chúng ta"',
     },
 }
@@ -471,7 +317,7 @@ def normalize_style_config(style: str | dict | None) -> dict[str, str]:
         preset = str(style.get("preset") or style.get("video_type") or "auto").strip()
         base = dict(STYLE_PRESETS.get(preset, STYLE_PRESETS["auto"]))
         base["preset"] = preset if preset in STYLE_PRESETS else "custom"
-        for field in ("video_type", "speaker_style", "target_audience", "formality", "terminology_policy", "address"):
+        for field in ("video_type", "speaker_style", "target_audience", "formality", "address"):
             val = style.get(field)
             if val is not None and str(val).strip():
                 base[field] = str(val).strip()
@@ -505,7 +351,7 @@ def style_profile_text(style: str | dict | None = None) -> str:
     lines = [
         f"- Loại video: {cfg['video_type']} | Mức độ trang trọng: {cfg['formality']}",
         f"- Phong cách người nói: {cfg['speaker_style']}",
-        f"- Đối tượng người xem: {cfg['target_audience']} | Chính sách thuật ngữ: {cfg['terminology_policy']}",
+        f"- Đối tượng người xem: {cfg['target_audience']}",
         f"- Xưng hô (khóa nhất quán cả video): {cfg['address']}",
     ]
     if cfg.get("formality") == "casual" or '"mình"' in cfg.get("address", ""):
@@ -524,7 +370,6 @@ def profile_text(profile: dict) -> str:
         ("Người xem", profile.get("audience")),
         ("Giọng điệu", profile.get("tone")),
         ("Xưng hô", addr),
-        ("Chính sách thuật ngữ", profile.get("terminology_policy")),
         ("Lưu ý văn phong", profile.get("style_notes")),
     ]
     out = []
@@ -616,7 +461,7 @@ def _hash(*parts) -> str:
 
 # ---------------------------------------------------------------- bước hồ sơ
 
-def make_profile(client, sentences: list[dict], meta: dict, user_glossary: list[dict], cfg: dict,
+def make_profile(client, sentences: list[dict], meta: dict, cfg: dict,
                  prompts_dir: Path | None = None) -> dict:
     transcript = "\n".join(s["text"] for s in sentences)
     limit = int(cfg.get("profile_max_chars", 60000))
@@ -625,7 +470,7 @@ def make_profile(client, sentences: list[dict], meta: dict, user_glossary: list[
     prompt = render(
         load_prompt("profile", prompts_dir),
         title=meta.get("title", ""), channel=meta.get("channel", ""),
-        glossary=glossary_text(user_glossary), transcript=transcript,
+        transcript=transcript,
     )
     data = parse_json(client.generate(prompt))
     if isinstance(data, list):
@@ -637,25 +482,22 @@ def make_profile(client, sentences: list[dict], meta: dict, user_glossary: list[
         "audience": data.get("audience", ""),
         "tone": data.get("tone", ""),
         "address": data.get("address", {}),
-        "terminology_policy": data.get("terminology_policy", ""),
         "style_notes": data.get("style_notes", ""),
-        "glossary": [g for g in data.get("glossary", []) if isinstance(g, dict) and g.get("en")],
     }
     return profile
 
 
-def run_profile(work: Path, cfg: dict, root: Path, client=None, topic: str | None = None) -> None:
+def run_profile(work: Path, cfg: dict, root: Path, client=None) -> None:
     from dub.llm import make_client
 
     client = client or make_client(cfg)
     sentences = read_json(work / "sentences.json")
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
-    glossary = load_glossaries(root, topic)
     log.info("Lập hồ sơ video bằng %s...", client.name)
-    profile = make_profile(client, sentences, meta, glossary, cfg, root / "prompts")
+    profile = make_profile(client, sentences, meta, cfg, root / "prompts")
     write_json(work / "profile.json", profile)
-    log.info("Hồ sơ: %s | xưng hô: %s | %d thuật ngữ. Sửa %s nếu cần rồi chạy lại.",
-             profile.get("tone"), profile.get("address"), len(profile["glossary"]), work / "profile.json")
+    log.info("Hồ sơ: %s | xưng hô: %s. Sửa %s nếu cần rồi chạy lại.",
+             profile.get("tone"), profile.get("address"), work / "profile.json")
 
 
 # ---------------------------------------------------------------- dịch và biên tập
@@ -734,20 +576,20 @@ def _syllable_targets(sentences: list[dict], ranges: dict[int, tuple[int, int]],
     return out
 
 
-def translate_all(client, sentences: list[dict], profile: dict, user_glossary: list[dict], cfg: dict,
+def translate_all(client, sentences: list[dict], profile: dict, cfg: dict,
                   cache_path: Path, prompts_dir: Path | None = None,
                   total: float | None = None, align_cfg: dict | None = None,
                   kept: dict | None = None) -> list[dict]:
     block = int(cfg.get("block_size", 50))
     n_ctx = int(cfg.get("context_sentences", 5))
     n_look = int(cfg.get("lookahead_sentences", 2))
-    fixed = {"profile": profile_text(profile), "glossary": glossary_text(user_glossary, profile)}
+    fixed = {"profile": profile_text(profile)}
     t_tpl = DELIVERY_GUIDE + load_prompt("translate", prompts_dir)
     e_tpl = DELIVERY_GUIDE + load_prompt("edit", prompts_dir)
     ranges = _syllable_ranges(sentences, total=total, align_cfg=align_cfg)
     targets = _syllable_targets(sentences, ranges, align_cfg=align_cfg)
     budgets = {sid: mx for sid, (_, mx) in ranges.items()}
-    key = _hash(sentences, profile, user_glossary, t_tpl, e_tpl, budgets, targets, cfg.get("provider"), cfg.get(cfg.get("provider")))
+    key = _hash(sentences, fixed, t_tpl, e_tpl, budgets, targets, cfg.get("provider"), cfg.get(cfg.get("provider")))
     cache = read_json(cache_path) if cache_path.exists() else {}
     if cache.get("key") != key:
         cache = {"key": key, "draft": {}, "edited": {}}
@@ -789,7 +631,7 @@ def translate_all(client, sentences: list[dict], profile: dict, user_glossary: l
 
 
 def run_translate(work: Path, cfg: dict, root: Path, client=None, align_cfg: dict | None = None,
-                  topic: str | None = None, reuse: bool = True) -> None:
+                  reuse: bool = True) -> None:
     from dub.llm import make_client
 
     sentences = read_json(work / "sentences.json")
@@ -805,10 +647,9 @@ def run_translate(work: Path, cfg: dict, root: Path, client=None, align_cfg: dic
                 return
     client = client or make_client(cfg)
     profile = read_json(work / "profile.json")
-    glossary = load_glossaries(root, topic)
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
     log.info("Dịch %d câu bằng %s...", len(sentences), client.name)
-    rows = translate_all(client, with_pauses(work, sentences), profile, glossary, cfg, work / "translate_cache.json", root / "prompts",
+    rows = translate_all(client, with_pauses(work, sentences), profile, cfg, work / "translate_cache.json", root / "prompts",
                          total=meta.get("duration"), align_cfg=align_cfg, kept=kept)
     save_rows(work, rows)
     log.info("Dịch xong. Xem nhanh bản dịch ở %s; sửa tay %s rồi chạy lại nếu cần.",
@@ -1036,7 +877,7 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None) 
         "Trả về mảng JSON [{\"id\": 12, \"vi\": \"...\"}] hoặc object {\"phonemes\": {...}, \"sentences\": [{\"id\": 12, \"vi\": \"...\"}]}.\n"
         "Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy.\n\n"
     )
-    header += terms_block(load_terms(work), "THUẬT NGỮ ĐÃ CHỌN (dùng đúng như vậy):") + "CÁC CÂU CẦN CHỈNH SỬA:\n"
+    header += "CÁC CÂU CẦN CHỈNH SỬA:\n"
     prompt_text = header + _jsonl(items) + "\n"
     out_path.write_text(prompt_text, encoding="utf-8")
     return {
@@ -1110,17 +951,12 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
 # ---------------------------------------------------------------- dịch thủ công (1 file prompt -> 1 file reply)
 
 MANUAL_FORMAT_READINGS = """ĐỊNH DẠNG TRẢ VỀ:
-Chỉ trả về MỘT object JSON hợp lệ (không giải thích thêm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy. Object gồm 3 khóa:
-- "terms": bảng thuật ngữ bạn đã chọn cho video, mỗi mục {"en": "<thuật ngữ gốc>", "vi": "<cách viết dùng trong \"vi\">"} (giữ nguyên tiếng Anh thì "vi" trùng "en"). Không có thuật ngữ nào thì để [].
+Chỉ trả về MỘT object JSON hợp lệ (không giải thích thêm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy. Object gồm 2 khóa:
 - "readings": từ điển phiên âm tiếng Việt (chữ thường, có dấu thanh, tách từng âm tiết dễ đọc) cho MỌI từ tiếng Anh, tên riêng, tên hàm/file giữ nguyên trong "vi" (ví dụ "GrokBot": "gờ róc bót", "agent": "ây giừn", "codebase": "cốt bây", "useEffect": "diu i phếch", "AGENTS.md": "ây giừn chấm em đi"). Nếu không có từ tiếng Anh nào thì để {}.
 - "sentences": mảng các câu đã dịch đủ mọi "id"; mỗi phần tử gồm "id", "syl" (số âm tiết của "vi" do bạn tự đếm) và "vi" (giữ nguyên chữ tiếng Anh chuẩn đẹp để hiện phụ đề).
 
 Ví dụ định dạng:
 {
-  "terms": [
-    {"en": "pull request", "vi": "pull request"},
-    {"en": "deep learning", "vi": "học sâu"}
-  ],
   "readings": {
     "React": "ri ắc",
     "useEffect": "diu i phếch"
@@ -1131,8 +967,7 @@ Ví dụ định dạng:
   ]
 }"""
 
-MANUAL_FORMAT_PHONEMES = """Chỉ trả về MỘT object JSON hợp lệ (không giải thích thêm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy. Object gồm 3 khóa:
-- "terms": bảng thuật ngữ bạn đã chọn cho video, mỗi mục {"en": "<thuật ngữ gốc>", "vi": "<cách viết dùng trong \"vi\">"} (giữ nguyên tiếng Anh thì "vi" trùng "en"). Không có thuật ngữ nào thì để [].
+MANUAL_FORMAT_PHONEMES = """Chỉ trả về MỘT object JSON hợp lệ (không giải thích thêm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy. Object gồm 2 khóa:
 - "phonemes": từ điển IPA chuẩn espeak/VieNeu (hệ thống ưu tiên: (1) từ điển phát âm xác minh có sẵn -> (2) bộ G2P gốc của VieNeu -> (3) khóa "phonemes" này CHỈ cho từ viết tắt mới, tên ghép hoặc tên sản phẩm/công cụ hiếm dễ bị Việt hóa sai như `RabbitMQ`, `Vite`, `Supabase`, `xAI`, `PyTorch`, `GraphQL`, `kubectl`).
   - Quy tắc IPA: KHÔNG bọc `/.../`, KHÔNG dùng dấu chấm tách âm tiết, KHÔNG dùng `ɝ` (dùng `ɜː`), đặt trọng âm `ˈ` ngay TRƯỚC nguyên âm (`pˈaɪθən`, `vˈiːt`), và **tách khoảng trắng từng chữ cái** với từ viết tắt đọc rời (`"AMQP": "ˈeɪ ˈɛm kjˈuː pˈiː"`, `"RabbitMQ": "ɹˈæbɪt ˈɛm kjˈuː"`).
   - KHÔNG liệt kê các từ tiếng Anh phổ thông VieNeu đã tự đọc chuẩn (`code`, `file`, `server`, `Docker`, `video`, `terminal`, `runtime`, `API`, `CLI`, `buffer`, `database`, `framework`...). Không có từ hiếm thì để `{}`.
@@ -1140,10 +975,6 @@ MANUAL_FORMAT_PHONEMES = """Chỉ trả về MỘT object JSON hợp lệ (khôn
 
 Ví dụ định dạng:
 {
-  "terms": [
-    {"en": "pull request", "vi": "pull request"},
-    {"en": "deep learning", "vi": "học sâu"}
-  ],
   "phonemes": {
     "RabbitMQ": "ɹˈæbɪt ˈɛm kjˈuː",
     "AMQP": "ˈeɪ ˈɛm kjˈuː pˈiː",
@@ -1230,16 +1061,6 @@ def _json_blocks(raw: str):
         pos = end
 
 
-def parse_manual_terms(raw: str) -> list[dict]:
-    """Bảng thuật ngữ mô hình tự chọn (khóa "terms" trong câu trả lời); bản dán sau ghi đè bản trước."""
-    merged: dict[str, dict] = {}
-    for obj in _json_blocks(raw):
-        if isinstance(obj, dict) and obj.get("terms"):
-            for t in _normalize_terms(obj["terms"]):
-                merged[t["en"].lower()] = t
-    return list(merged.values())
-
-
 def parse_manual_payload(raw: str) -> tuple[dict[int, str], dict[str, str]]:
     """Tách tất cả khối JSON hợp lệ từ reply.txt thành ({id: vi}, {term: doc_la})."""
     got, readings, _ = parse_manual_full(raw)
@@ -1251,18 +1072,6 @@ def parse_manual_replies(raw: str) -> dict[int, str]:
     return parse_manual_full(raw)[0]
 
 
-_PLURAL_ALLOWLIST = frozenset({
-    "windows", "skills", "actions", "docs", "sheets", "slides", "settings", "devtools",
-    "props", "hooks", "tools", "types", "devops", "mlops", "gitops", "kubernetes",
-    "postgres", "redis", "nextjs", "nodejs", "vuejs", "reactjs", "expressjs", "nestjs",
-    "threejs", "rxjs", "axios", "pandas", "keras", "cors", "https", "css", "dns", "tls",
-    "ssl", "saas", "paas", "iaas", "aws", "ios", "macos", "linux", "emacs", "jenkins",
-    "prometheus", "canvas", "status", "class", "process", "address", "access", "progress",
-    "focus", "bonus", "bus", "plus", "minus", "alias", "bias", "basis", "analysis", "series",
-    "species", "news", "physics", "graphics", "analytics", "metrics", "basics", "generics",
-    "comics", "robotics", "electronics", "logistics", "statistics", "economics", "dynamics",
-    "microservices"  # chỉ bắt khi đứng sau lượng từ hoặc có singular trong terms
-})
 _VI_QUANTIFIER_PLURAL_RE = re.compile(
     r"\b(?:các|những|nhiều|mọi|vài|một số|hai|ba|bốn|năm)\s+"
     r"(APIs|URLs|SDKs|CLIs|LLMs|GPUs|CPUs|containers|servers|microservices|queues|brokers|exchanges|"
@@ -1319,12 +1128,12 @@ def _scan_raw_reply_meta(raw: str) -> dict:
     }
 
 
-def validate_translation(rows: list[dict], terms: list[dict] | None = None, phonemes: dict[str, str] | None = None,
+def validate_translation(rows: list[dict], phonemes: dict[str, str] | None = None,
                          root: Path | None = None, style: str | dict | None = None, raw_text: str | None = None,
                          syllables: dict[int, int] | None = None) -> dict:
     """Kiểm tra tự động bằng Python mọi ràng buộc định lượng & nhất quán cho bản dịch trước khi đưa vào TTS.
 
-    LLM chịu trách nhiệm ngôn ngữ; Python kiểm tra: trùng/lạ ID, nhất quán thuật ngữ, đuôi -s/-es tiếng Anh,
+    LLM chịu trách nhiệm ngôn ngữ; Python kiểm tra: trùng/lạ ID, đuôi -s/-es tiếng Anh,
     markdown/emoji, trộn xưng hô, mở đầu câu bằng 'Nó'/'Chúng', lặp chủ ngữ 3+ câu liền, sai lệch đếm âm tiết,
     và ký tự IPA không hợp lệ / IPA Oxford trùng với từ điển hệ thống.
     """
@@ -1338,57 +1147,16 @@ def validate_translation(rows: list[dict], terms: list[dict] | None = None, phon
     unknown_ids = sorted(sid for sid in raw_meta["all_seen_ids"] if sid not in valid_ids)
     empty_ids = sorted(set(raw_meta["empty_ids"]) | {r["id"] for r in rows if not str(r.get("vi") or "").strip()})
 
-    # 1. Kiểm tra nhất quán thuật ngữ & đuôi số nhiều -s/-es
+    # 1. Chỉ kiểm tra đuôi số nhiều sau lượng từ tiếng Việt.
     term_issues: list[dict] = []
-    seen_term_flag: set[tuple[int, str]] = set()
-    norm_terms = _normalize_terms(terms or [])
-    kept_multi = [t["en"] for t in norm_terms if t["vi"].lower() == t["en"].lower() and " " in t["en"]]
     for r in rows:
-        sid = r["id"]
-        en_txt = str(r.get("en") or "")
-        vi_txt = str(r.get("vi") or "")
-        if not vi_txt:
-            continue
-        for t in norm_terms:
-            en_t, vi_t = t["en"], t["vi"]
-            if len(en_t) < 2:
-                continue
-            if vi_t.lower() != en_t.lower():
-                # Bỏ qua các cụm thuật ngữ dài hơn được giữ nguyên tiếng Anh (vd 'message broker' khi kiểm 'message')
-                vi_masked = vi_txt
-                for km in kept_multi:
-                    if en_t.lower() in km.lower() and km.lower() != en_t.lower():
-                        vi_masked = re.sub(r"(?<![A-Za-z0-9_])" + re.escape(km) + r"(?![A-Za-z0-9_])", "", vi_masked, flags=re.IGNORECASE)
-                # Thuật ngữ đã chọn dịch sang tiếng Việt -> kiểm tra có bị lọt nguyên tiếng Anh không
-                pat_en = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(en_t) + r"(?:s|es)?(?![A-Za-z0-9_])", re.IGNORECASE)
-                if pat_en.search(en_txt) and pat_en.search(vi_masked) and vi_t.lower() not in vi_txt.lower():
-                    key = (sid, f"untranslated:{en_t.lower()}")
-                    if key not in seen_term_flag:
-                        seen_term_flag.add(key)
-                        term_issues.append({
-                            "id": sid, "term": en_t, "expected": vi_t,
-                            "reason": f"lọt '{en_t}' chưa dịch theo bảng thuật ngữ ('{vi_t}')",
-                        })
-            else:
-                # Thuật ngữ giữ tiếng Anh -> kiểm tra đuôi số nhiều -s/-es thừa
-                if not en_t.lower().endswith("s") and en_t.lower() not in _PLURAL_ALLOWLIST:
-                    pl_pat = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(en_t) + r"(?:s|es)(?![A-Za-z0-9_])", re.IGNORECASE)
-                    m = pl_pat.search(vi_txt)
-                    if m and m.group(0).lower() not in _PLURAL_ALLOWLIST - {"microservices"}:
-                        key = (sid, f"plural:{m.group(0).lower()}")
-                        if key not in seen_term_flag:
-                            seen_term_flag.add(key)
-                            term_issues.append({
-                                "id": sid, "term": en_t, "found": m.group(0),
-                                "reason": f"còn đuôi số nhiều tiếng Anh '{m.group(0)}' (nên dùng '{en_t}')",
-                            })
-        for m in _VI_QUANTIFIER_PLURAL_RE.finditer(vi_txt):
-            w = m.group(1)
-            key = (sid, f"plural:{w.lower()}")
-            if key not in seen_term_flag:
-                seen_term_flag.add(key)
+        seen = set()
+        for m in _VI_QUANTIFIER_PLURAL_RE.finditer(r.get("vi") or ""):
+            word = m.group(1)
+            if word.lower() not in seen:
+                seen.add(word.lower())
                 term_issues.append({
-                    "id": sid, "term": w.rstrip("s"), "found": w,
+                    "id": r["id"], "term": word.rstrip("s"), "found": word,
                     "reason": f"còn đuôi số nhiều tiếng Anh sau lượng từ Việt ('{m.group(0)}')",
                 })
 
@@ -1476,7 +1244,7 @@ def validate_translation(rows: list[dict], terms: list[dict] | None = None, phon
     if empty_ids:
         summary.append(f"Câu dịch trống: {empty_ids[:10]}")
     if term_issues:
-        summary.append(f"{len(term_issues)} lỗi nhất quán thuật ngữ / đuôi -s (vd ID {term_issues[0]['id']}: {term_issues[0]['reason']})")
+        summary.append(f"{len(term_issues)} cảnh báo đuôi số nhiều tiếng Anh (vd ID {term_issues[0]['id']}: {term_issues[0]['reason']})")
     if format_issues:
         summary.append(f"{len(format_issues)} lỗi định dạng markdown/emoji (ID {[x['id'] for x in format_issues[:6]]})")
     if style_issues:
@@ -1561,7 +1329,7 @@ def _remember_source(work: Path, sentences: list[dict], pending: list[int]) -> N
     write_json(manifest, {"source": sync.digest(sentences), "pending": pending, "stale_reply": stale})
 
 
-def sync_manual(work: Path, root: Path, align_cfg: dict | None = None, topic: str | None = None,
+def sync_manual(work: Path, root: Path, align_cfg: dict | None = None,
                 style=None, *, stop_on_missing: bool = True) -> list[int]:
     """Không thay bản dịch đang dùng cho tới khi đủ hết câu nguồn mới."""
     path = work / "translated.json"
@@ -1578,23 +1346,37 @@ def sync_manual(work: Path, root: Path, align_cfg: dict | None = None, topic: st
         log.info("Đã đồng bộ %d câu gốc và giữ các bản dịch tương thích.", len(sentences))
         return []
     _remember_source(work, sentences, missing)
-    export_manual_prompt(work, root, align_cfg, topic, only_ids=missing, engine="vieneu", style=style)
+    export_manual_prompt(work, root, align_cfg, only_ids=missing, engine="vieneu", style=style)
     if stop_on_missing:
         raise ValueError(f"Đã giữ {len(kept)} câu. Cần dịch {len(missing)} câu thay đổi trong "
                          f"{work / 'manual/missing.txt'}. Thay nội dung reply.txt bằng JSON mới rồi nhập lại.")
     return missing
 
 
-def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None, topic: str | None = None,
+def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None,
                          only_ids: list[int] | None = None, engine: str | None = None,
                          style: str | dict | None = None) -> tuple[Path, Path]:
     """Xuất 1 file prompt.txt chứa toàn bộ yêu cầu + câu cần dịch (hoặc missing.txt nếu chỉ xuất câu thiếu)."""
     sentences = read_json(work / "sentences.json")
     sync.validate_rows(sentences, source=True)
     if only_ids is None:
-        if sync_manual(work, root, align_cfg, topic, style, stop_on_missing=False):
+        if sync_manual(work, root, align_cfg, style, stop_on_missing=False):
             return work / "manual/missing.txt", work / "manual/reply.txt"
         _remember_source(work, sentences, [])
+    prompt = build_manual_prompt(work, root, sentences, align_cfg, only_ids, engine, style)
+    manual_dir = work / "manual"
+    manual_dir.mkdir(parents=True, exist_ok=True)
+    reply_path = manual_dir / "reply.txt"
+    if not reply_path.exists():
+        reply_path.write_text("", encoding="utf-8")
+    out_path = manual_dir / ("missing.txt" if only_ids is not None else "prompt.txt")
+    out_path.write_text(prompt, encoding="utf-8")
+    return out_path, reply_path
+
+
+def build_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg: dict | None,
+                        only_ids: list[int] | None, engine: str | None, style: str | dict | None) -> str:
+    """Tạo nội dung để xem trước hoặc xuất file, không thay đổi dữ liệu dự án."""
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
     sentences = with_pauses(work, sentences)
     ranges = _syllable_ranges(sentences, total=meta.get("duration"), align_cfg=align_cfg)
@@ -1620,38 +1402,20 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
                 "(KHÔNG cần ghi lại vào \"phonemes\"): " + ", ".join(verified[:25]) + "."
             )
 
-    if only_ids is not None:
-        gloss_txt = terms_block(load_terms(work), "THUẬT NGỮ ĐÃ CHỌN Ở PHẦN TRƯỚC (dùng đúng như vậy):")
-    elif topic:
-        matched_g = matched_glossary_terms(root, subset, topic)
-        gloss_txt = terms_block(matched_g, "THUẬT NGỮ DÙNG CHUNG TỪ GLOSSARY CHỦ ĐỀ (ưu tiên giữ nhất quán giữa các video):")
-    else:
-        gloss_txt = ""
-
-    prompt = render(
+    return render(
         load_prompt("manual_translate", root / "prompts"),
         title=meta.get("title") or "(không rõ)",
         channel=meta.get("channel") or "(không rõ)",
         style_profile=style_profile_text(style),
-        glossary=gloss_txt,
         output_format=fmt_block + "\n" + DELIVERY_GUIDE,
         sentences=_jsonl(rows),
     )
 
-    manual_dir = work / "manual"
-    manual_dir.mkdir(parents=True, exist_ok=True)
-    reply_path = manual_dir / "reply.txt"
-    if not reply_path.exists():
-        reply_path.write_text("", encoding="utf-8")
-    out_path = manual_dir / ("missing.txt" if only_ids is not None else "prompt.txt")
-    out_path.write_text(prompt, encoding="utf-8")
-    return out_path, reply_path
-
 
 def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, align_cfg: dict | None = None,
-                        topic: str | None = None, engine: str | None = None,
+                        engine: str | None = None,
                         style: str | dict | None = None) -> dict:
-    """Đọc reply.txt từ ChatGPT, kiểm tra ràng buộc bằng Python (thiếu/trùng ID, thuật ngữ, văn phong, IPA, độ dài),
+    """Đọc reply.txt từ ChatGPT, kiểm tra ràng buộc bằng Python (thiếu/trùng ID, số liệu, văn phong, IPA, độ dài),
     rồi ghi translated.json + readings.json/phonemes.json + out/vi_nhap.srt."""
     from dub.align import classify
     from dub.textnorm import count_syllables, count_syllables_bilingual, normalize, normalize_bilingual
@@ -1676,17 +1440,12 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
         if not pending or pending != state.get("pending") or set(got) - set(pending):
             raise ValueError("Câu gốc đã thay đổi. Hãy tạo lại prompt và chỉ dán các ID yêu cầu.")
         got.update({sid: r["vi"] for sid, r in kept.items()})
-    terms = parse_manual_terms(raw)
-    if terms:
-        if kept:
-            terms = _normalize_terms([*load_terms(work), *terms])
-        write_json(work / "terms.json", terms)
     if not got:
         raise ValueError(f"Không đọc được câu dịch JSON nào trong {rpath}. Hãy chắc chắn đã dán kết quả từ ChatGPT.")
 
     missing = [s["id"] for s in sentences if s["id"] not in got]
     if missing:
-        miss_path, _ = export_manual_prompt(work, root, align_cfg=align_cfg, topic=topic,
+        miss_path, _ = export_manual_prompt(work, root, align_cfg=align_cfg,
                                             only_ids=missing, engine=engine, style=style)
         return {"ok": False, "missing": missing, "missing_file": miss_path,
                 "found": len(sentences) - len(missing), "total": len(sentences)}
@@ -1712,9 +1471,9 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
         if kept and reply_path in (None, work / "manual/reply.txt"):
             # Có thể dán nối các sửa đổi độ dài vào cùng một file đầy đủ.
             (work / "manual/partial_reply.txt").write_text(raw, encoding="utf-8")
-            write_json(work / "manual/reply.txt", {"terms": load_terms(work), "phonemes": phonemes_map,
+            write_json(work / "manual/reply.txt", {"phonemes": phonemes_map,
                        "sentences": [{k: r[k] for k in ("id", "vi", "delivery") if k in r} for r in rows]})
-        export_manual_prompt(work, root, align_cfg, topic, engine=engine, style=style)
+        export_manual_prompt(work, root, align_cfg, engine=engine, style=style)
     (work / "manual/missing.txt").unlink(missing_ok=True)
 
     # Ước lượng nhanh những câu còn dài hơn khung 1,25x để người dùng nắm trước
@@ -1727,7 +1486,7 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
         ipa = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work)))
         est_durs = {r["id"]: count_syllables_bilingual(normalize_bilingual(r["vi"]), ipa) / rate for r in rows}
     else:
-        readings = load_tts_readings(root, topic, work=work)
+        readings = load_tts_readings(root, work=work)
         est_durs = {r["id"]: count_syllables(normalize(r["vi"], readings)) / rate for r in rows}
     syl_map = {r["id"]: round(est_durs[r["id"]] * rate) for r in rows}
     budgets = _syllable_budgets(sentences, total=total_dur, align_cfg=ac)
@@ -1738,9 +1497,8 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
         for d in decisions if d["action"] == "shorten"
     ]
     length_fix = _export_length_fix(work, with_pauses(work, sentences), got, syl_map, total_dur, ac)
-    eff_terms = terms or load_terms(work)
     validation = validate_translation(
-        rows, terms=eff_terms, phonemes=phonemes_map, root=root, style=style, raw_text=raw, syllables=syl_map,
+        rows, phonemes=phonemes_map, root=root, style=style, raw_text=raw, syllables=syl_map,
     )
     return {
         "ok": True, "total": len(rows), "over_budget": over, "translated_path": dst,
@@ -1792,7 +1550,7 @@ def _export_length_fix(work: Path, sentences: list[dict], got: dict[int, str], s
         "(\"syl\" = số âm tiết bạn ước đếm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy.\n"
         "(Dán kết quả nối vào CUỐI file manual/reply.txt rồi chạy lại import-translate: bản sau ghi đè bản trước.)\n\n"
     )
-    header += terms_block(load_terms(work), "THUẬT NGỮ ĐÃ CHỌN (dùng đúng như vậy):") + "CÁC CÂU CẦN SỬA ĐỘ DÀI:\n"
+    header += "CÁC CÂU CẦN SỬA ĐỘ DÀI:\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(header + _jsonl(items) + "\n", encoding="utf-8")
     return {"short": [it["id"] for it in items if it["action"] == "expand"],

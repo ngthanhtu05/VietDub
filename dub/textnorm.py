@@ -122,21 +122,21 @@ def _sub_term(text: str, term: str, repl: str) -> str:
     return re.sub(pattern, lambda _m: repl, text, flags=flags)
 
 
-def apply_readings(text: str, glossary: list[dict]) -> str:
-    """Thay tên riêng, thuật ngữ bằng cột "đọc là" trong glossary/từ điển phát âm (cụm dài thay trước)."""
+def apply_readings(text: str, readings: list[dict]) -> str:
+    """Thay tên riêng, thuật ngữ bằng cột "đọc là" trong từ điển phát âm (cụm dài thay trước)."""
     pairs = []
     seen = set()
-    for row in glossary:
+    for row in readings:
         reading = (row.get("doc_la") or "").strip()
         if not reading:
             continue
-        for term in (row.get("vi", "").strip(), row.get("en", "").strip(), row.get("term", "").strip()):
-            if not term:
-                continue
-            key = (term if (term.isupper() and term.isascii() and len(term) <= 4) else term.lower())
-            if key not in seen:
-                seen.add(key)
-                pairs.append((term, reading))
+        term = (row.get("term") or "").strip()
+        if not term:
+            continue
+        key = term if term.isupper() and term.isascii() and len(term) <= 4 else term.lower()
+        if key not in seen:
+            seen.add(key)
+            pairs.append((term, reading))
     for term, reading in sorted(pairs, key=lambda p: -len(p[0])):
         text = _sub_term(text, term, reading)
     return text
@@ -271,18 +271,18 @@ SYMBOLS = {"&": " và ", "+": " cộng ", "=": " bằng ", "@": " a còng ", "%"
            "*": " ", "_": " ", "~": " ", "|": " ", "/": " ", "\\": " "}
 
 
-def normalize(text: str, glossary: list[dict] | None = None, acronyms: bool = True,
+def normalize(text: str, readings: list[dict] | None = None, acronyms: bool = True,
               lowercase: bool = False) -> str:
     text = text.replace("…", "...").replace("“", "").replace("”", "").replace('"', "")
     text = re.sub(r"[«»\[\]{}()]", ",", text)
-    if glossary:
-        text = apply_readings(text, glossary)
+    if readings:
+        text = apply_readings(text, readings)
     if acronyms:
         text = expand_file_extensions(text)
-    if glossary or lowercase:
+    if readings or lowercase:
         split_text = split_camel_case(text)
         if split_text != text:
-            text = apply_readings(split_text, glossary) if glossary else split_text
+            text = apply_readings(split_text, readings) if readings else split_text
     text = expand_numbers(text)
     # Ngôn ngữ lập trình C++, C#, F# (xử lý trước khi SYMBOLS xóa '#' hoặc tách '+')
     text = re.sub(r"(?<![\w])([Cc])\+\+(?![\w+])", r"\1 cộng cộng", text)

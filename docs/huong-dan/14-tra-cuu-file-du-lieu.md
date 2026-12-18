@@ -21,7 +21,7 @@ work/<id>/
 ├── sentences.json, asr_review.json                  khâu 4
 ├── profile.json, translate_cache.json               khâu 5 (dịch tự động)
 ├── translated.json                                  khâu 5
-├── terms.json, phonemes.json, readings.json         nhập từ câu trả lời của LLM
+├── phonemes.json, readings.json                     nhập từ câu trả lời của LLM
 ├── manual/                                          prompt và câu trả lời
 ├── shortened.json                                   bản chỉnh độ dài tự động
 ├── tts/0001.wav…, tts/index.json, tts/rate.json     khâu 6
@@ -39,7 +39,7 @@ work/<id>/
 |---|---|---|
 | `translated.json` | `vi`, `delivery` | Không đụng `id`, `start`, `end`, `en`. Lệch với câu gốc thì hệ thống dừng |
 | `phonemes.json` | Cặp từ và IPA | Nên sửa trên web để thấy số câu bị ảnh hưởng |
-| `profile.json` | Xưng hô, giọng điệu, thuật ngữ | Chỉ dùng khi dịch tự động. Sửa xong cả video được **dịch lại** |
+| `profile.json` | Xưng hô, giọng điệu, đối tượng người xem | Chỉ dùng khi dịch tự động. Sửa xong cả video được **dịch lại** |
 | `project.json` | Cài đặt riêng của video | Xóa khóa để quay về cấu hình chung |
 | `manual/reply.txt` | Dán câu trả lời | |
 | `sentences.json` | `text` | Nên sửa trên web. Sửa xong phải dịch lại câu đó |

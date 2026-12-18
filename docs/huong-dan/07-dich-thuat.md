@@ -71,11 +71,10 @@ Mẫu nằm ở [`prompts/manual_translate.md`](../../prompts/manual_translate.m
 |---|---|
 | `{title}`, `{channel}` | Từ `meta.json`. Giúp model đoán đúng chủ đề và tên riêng |
 | `{style_profile}` | Phong cách và cách xưng hô |
-| `{glossary}` | Thuật ngữ, **chỉ khi bạn chọn một chủ đề** |
 | `{output_format}` | Định dạng JSON và cách viết IPA |
 | `{sentences}` | Mỗi dòng một câu JSON, kèm ngân sách âm tiết |
 
-Điều dễ nhầm: `glossary.csv` **không** được đưa vào prompt thủ công nếu bạn không chọn `--topic`. Mặc định, model tự chọn cách dịch thuật ngữ và khai báo lại trong khóa `terms`. Khi có chủ đề, hệ thống chỉ gửi những thuật ngữ thật sự xuất hiện trong lời thoại.
+LLM tự chọn cách dịch thuật ngữ dựa trên nội dung và đối tượng người xem. Khi dịch bổ sung, hãy dùng cùng cuộc trò chuyện để LLM tham khảo các câu trước.
 
 ### Phong cách
 
@@ -107,7 +106,6 @@ Hàm `validate_translation()` kiểm tra các điều máy đếm giỏi hơn ng
 | Nhóm | Ví dụ bị bắt |
 |---|---|
 | `id` | Trùng, lạ, câu dịch trống |
-| Thuật ngữ | Đã chọn dịch *queue* là "hàng đợi" nhưng vẫn để sót *queue* |
 | Số nhiều tiếng Anh | "các APIs", "nhiều servers" |
 | Định dạng | Có `**đậm**`, emoji, hoặc cả câu nằm trong ngoặc kép |
 | Văn phong | Trộn "mình" với "tôi", mở đầu bằng "Nó", ba câu liền mở đầu giống nhau |
@@ -146,7 +144,7 @@ Bản dịch đang dùng không bị thay cho tới khi đã đủ mọi câu.
 
 ### Các bước
 
-1. **Lập hồ sơ** (khâu `profile`). LLM đọc toàn bộ lời thoại và trả về tóm tắt, giọng điệu, xưng hô, thuật ngữ. Kết quả ở `profile.json`. Dừng ở đây bằng `--until profile` để sửa trước khi dịch.
+1. **Lập hồ sơ** (khâu `profile`). LLM đọc toàn bộ lời thoại và trả về tóm tắt, giọng điệu, cách xưng hô và đối tượng người xem. Kết quả ở `profile.json`. Dừng ở đây bằng `--until profile` để sửa trước khi dịch.
 2. **Dịch theo khối.** Mỗi lần gửi 50 câu, kèm 5 câu trước đã dịch và 2 câu sau chưa dịch để giữ mạch.
 3. **Biên tập.** Một lượt LLM nữa rà lại câu cứng, câu lặp (`translate.edit_pass`). Nếu bản biên tập làm phát sinh cảnh báo nội dung, bản dịch đầu được giữ.
 
@@ -187,29 +185,11 @@ Còn hai loại nữa là `condition` (điều kiện) và `unit` (đơn vị).
 - Với **bạn**, nó chỉ là cảnh báo.
 - Với **bản sửa tự động của LLM**, nó là chốt chặn. Bản mới làm phát sinh cảnh báo mới thì bị bỏ, bản cũ được giữ. Hàm đó là `introduces_error()`.
 
-## 7. Glossary và thuật ngữ
+## 7. Chỉnh lời dịch và cách đọc
 
-File CSV có ba cột:
+Khi cùng một từ có nhiều nghĩa, LLM có thể chọn cách dịch khác nhau theo từng câu. Chẳng hạn, *agent* có thể là “tác tử” trong video về AI và “đại lý” trong video về bảo hiểm.
 
-```csv
-en,vi,doc_la
-container,container,cơn tây nơ
-deep learning,học sâu,
-```
-
-| Cột | Ý nghĩa |
-|---|---|
-| `en` | Thuật ngữ gốc |
-| `vi` | Cách viết trong bản dịch và phụ đề |
-| `doc_la` | Cách đọc phiên âm kiểu Việt. Với cấu hình mặc định, cột này **không có tác dụng** (xem [bài 08](08-doc-tieng-viet.md#5-hai-cách-sửa-phát-âm-đừng-nhầm)) |
-
-Thứ tự ưu tiên: `glossary.csv` trước, rồi tới `glossaries/<chủ đề>.csv`. Dùng nhiều chủ đề bằng dấu phẩy: `--topic tech,science`.
-
-Sau khi dịch xong một video có nhiều thuật ngữ hay, lưu lại cho các video sau:
-
-```powershell
-.venv\Scripts\python -m dub save-terms "<id>" --topic tech
-```
+Nếu nghĩa chưa đúng, sửa câu tiếng Việt trong **Lời thoại & QC**. Nếu phụ đề đã đúng nhưng giọng đọc phát âm sai, chỉnh IPA theo [bài 08](08-doc-tieng-viet.md). Cách đọc riêng của video này không ảnh hưởng đến lựa chọn từ ngữ của video khác.
 
 ## 8. Nhãn ngữ điệu
 
@@ -222,14 +202,14 @@ Nhãn lạ bị bỏ qua. Không có nhãn thì hệ thống tự suy từ dấu
 ## Tự kiểm tra
 
 1. Câu gốc dài 3 giây, được lấn thêm 0,3 giây, tốc độ đọc 5 âm tiết mỗi giây. Tính `max`.
-2. Bạn thêm "agent → tác tử" vào `glossary.csv` rồi xuất prompt thủ công, nhưng prompt không nhắc gì tới nó. Vì sao?
+2. Phụ đề ghi đúng tên sản phẩm nhưng giọng đọc phát âm sai. Bạn sửa ở đâu?
 3. LLM rút gọn câu "có thể mất 5 phút" thành "mất 5 phút". Hệ thống làm gì?
 4. Bạn chia lại câu, câu 40 cũ giờ là câu 38, chữ không đổi. Có phải dịch lại không?
 
 <details><summary>Đáp án</summary>
 
 1. 3,3 × 5 × 1,05 = 17,3, làm tròn xuống thành 17.
-2. Bạn chưa chọn chủ đề. Không có `--topic` thì prompt thủ công không kèm glossary.
+2. Chỉnh IPA trong bảng phát âm của video để giữ nguyên phụ đề.
 3. Nếu câu gốc có *may* hoặc *might*, bản rút gọn làm phát sinh cảnh báo mới nên bị bỏ.
 4. Không, vì ghép theo nguyên văn. Ngoại lệ: nếu câu đó xuất hiện nhiều lần trong video thì mốc giờ cũng phải trùng.
 

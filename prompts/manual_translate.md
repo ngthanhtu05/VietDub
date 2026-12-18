@@ -36,21 +36,17 @@ Sửa lỗi nghe nhầm ASR (chống suy diễn):
 - Dấu câu & ngắt nhịp: dùng dấu câu để biểu đạt cấu trúc ngữ nghĩa, nhịp thở và cảm xúc tự nhiên (ưu tiên ngắt nghỉ ở ranh giới mệnh đề và cụm ý hoàn chỉnh; giữ đúng `?`, `!`). KHÔNG chèn dấu phẩy máy móc chỉ vì câu dài hay để đáp ứng số chữ.
 - Mẩu câu nguồn dở dang thì dịch thành mẩu tương ứng nối mượt câu kề; viết số bằng chữ số (`12`, `3,5`, `2024`); không dùng markdown, emoji hay ngoặc kép trang trí trong `"vi"`.
 
-## 4. THUẬT NGỮ
-{glossary}Phân loại xử lý thống nhất cả bài (và khai báo đầy đủ vào khóa `"terms"`):
-- **Tên riêng, tên sản phẩm, giao thức, tệp có đuôi** (`RabbitMQ`, `Docker`, `AMQP`, `CLAUDE.md`, `.env`): giữ nguyên dạng chuẩn, không viết phiên âm tiếng Việt vào `"vi"`.
-- **Tên hàm, phương thức, biến, câu lệnh code** (`createChannel`, `consume`): giữ nguyên khớp chữ trên màn hình.
-- **Từ quen thuộc với dân trong ngành VN** (`API`, `server`, `code`, `codebase`, `container`, `deploy`, `pull request`, `commit`, `runtime`, `callback`): giữ nguyên tiếng Anh.
-- **Khái niệm có bản dịch tiếng Việt tự nhiên** (`queue` → hàng đợi, `asynchronous` → bất đồng bộ, `open source` → mã nguồn mở, `rule of thumb` → nguyên tắc): dịch tự nhiên.
-- **Thuật ngữ chuyên sâu đặc thù** (`exchange`, `routing key`, `durable`, `transient`): chọn cách xử lý phù hợp đối tượng người xem (developer ưu tiên giữ thuật ngữ chuẩn; người mới cân nhắc dịch hoặc giữ kèm giải nghĩa thật ngắn lần đầu).
-- Mỗi thuật ngữ chỉ dùng ĐÚNG 1 cách viết suốt video (không lúc dịch lúc giữ); KHÔNG thêm đuôi số nhiều `-s/-es` trong câu tiếng Việt (viết `"các API"`, `"nhiều server"`, `"những container"` thay vì `"APIs"`, `"servers"`, `"containers"`).
+## 4. CÁCH DÙNG TỪ
+- Tự quyết định dịch hay giữ nguyên thuật ngữ theo ngữ cảnh, lĩnh vực và đối tượng người xem. Giữ cách gọi nhất quán khi cùng nghĩa.
+- Giữ đúng tên riêng, tên sản phẩm, giao thức, tệp, tên hàm và câu lệnh như trên màn hình. Ghi cách phát âm riêng, không phiên âm trong lời dịch.
+- Sau lượng từ tiếng Việt, bỏ đuôi số nhiều tiếng Anh nếu phù hợp với ngữ cảnh.
 
 ## 5. ƯỚC LƯỢNG THỜI LƯỢNG (VÒNG 1)
 - `"target_syllables"` là ước lượng số âm tiết để đọc vừa `"sec"` giây (1 tiếng Việt = 1 âm tiết; từ tiếng Anh tính theo âm đọc như `Docker` = 2, `API` = 3; số đọc thành chữ như `2024` = 7). Hãy ưu tiên nhắm sát "target_syllables" (lệch khoảng ±2 khi không vi phạm độ chính xác và tự nhiên).
 - `"min_syllables"` và `"max_syllables"` chỉ là giới hạn cảnh báo, không phải mục tiêu: đừng ép câu chạm sàn (dễ tạo khoảng im lặng lộ rõ) hay vượt trần (dễ bị tua nhanh).
 - Câu nguồn ngắn mà `"target_syllables"` cao (người nói chậm): làm câu tròn trịa hơn theo thứ tự (1) gọi rõ chủ ngữ/đối tượng, (2) giữ đủ từ nối và ý phụ có trong bản gốc, (3) nói đầy đủ thay vì nói tắt — TUYỆT ĐỐI không bịa thêm ý hay độn cụm văn viết rườm rà (`một cách...`, `tiến hành...`, `thực hiện việc...`, `được gọi là...`). Câu nguồn dày ý thì cô đọng nhưng giữ trọn thông tin kỹ thuật.
   - Ví dụ 3 mức độ dài: ngắn `"API giúp các ứng dụng giao tiếp."` (9) | vừa `"API cho phép các ứng dụng giao tiếp với nhau."` (12) | đầy đủ `"API là cầu nối giúp các ứng dụng phần mềm giao tiếp được với nhau."` (17).
-- Ghi ước lượng số âm tiết của từng chuỗi `"vi"` vào `"syl"` (hệ thống Python sẽ kiểm tra lại cấu trúc JSON, số âm tiết, tính nhất quán thuật ngữ và thời lượng audio thực tế sau TTS).
+- Ghi ước lượng số âm tiết của từng chuỗi `"vi"` vào `"syl"` (hệ thống Python sẽ kiểm tra lại cấu trúc JSON, số âm tiết và thời lượng audio thực tế sau TTS).
 
 ## 6. ĐỊNH DẠNG ĐẦU RA
 {output_format}

@@ -111,7 +111,7 @@ Dự án có hai hệ thống từ điển. Với cấu hình mặc định, **c
 
 | | IPA | Phiên âm kiểu Việt |
 |---|---|---|
-| Ghi ở đâu | `phonemes_en.csv`, `phonemes.json` | `pronunciation.csv`, `readings.json`, cột `doc_la` của glossary |
+| Ghi ở đâu | `phonemes_en.csv`, `phonemes.json` | `pronunciation.csv`, `readings.json` |
 | Ví dụ | `dˈɑːkɚ` | đóc cơ |
 | Bật khi | `tts.vieneu.use_ipa_dict: true` (mặc định) | `tts.vieneu.use_pronunciation_dict: true` |
 | Nghe như | Người Việt nói tiếng Anh chuẩn | Người Việt đọc phiên âm |

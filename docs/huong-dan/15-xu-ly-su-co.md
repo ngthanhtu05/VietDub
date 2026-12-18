@@ -42,7 +42,7 @@ Cài lại PyTorch bản CUDA:
 |---|---|
 | Có câu mà diễn giả không nói, nhất là ở cuối | `--redo segment --until segment`, rồi chạy tiếp |
 | Whisper lặp một câu nhiều lần | `asr.condition_on_previous_text: false` |
-| Sai tên riêng | Sửa ở **Kiểm tra lời gốc**, hoặc thêm vào `glossary.csv` rồi `--redo asr segment` |
+| Sai tên riêng | Sửa ở **Kiểm tra lời gốc** rồi tạo lại prompt |
 | Thiếu lời ở đoạn nói nhỏ | Đặt `asr.vad_filter: false` để Whisper nghe cả những đoạn nó tưởng là im lặng. Đổi lại, nguy cơ bịa lời tăng |
 | `Không còn lời thoại hợp lệ` | Video không có tiếng Anh, hoặc bộ lọc quá tay. Xem `asr_review.json` |
 

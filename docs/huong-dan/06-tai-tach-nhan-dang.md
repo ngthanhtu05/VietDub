@@ -66,7 +66,7 @@ Phụ đề quá ít lời thì bị bỏ qua: dưới 15 từ với video từ 
 
 ### Bước 3. Whisper nhận dạng
 
-Whisper nghe `vocals.wav` nếu có, không thì nghe `audio.wav`. Nó được cho trước một **câu mồi** (initial prompt) ghép từ ba phần: tiêu đề video, tối đa 20 thuật ngữ trong glossary, và một câu mẫu có đủ dấu câu. Câu mồi giúp Whisper viết đúng tên riêng và không quên đặt dấu chấm.
+Whisper nghe `vocals.wav` nếu có, không thì nghe `audio.wav`. Nó được cho trước một **câu mồi** (initial prompt) gồm tiêu đề video và một câu mẫu có đủ dấu câu. Câu mồi giúp Whisper viết đúng tên riêng và không quên đặt dấu chấm.
 
 Kết quả là từng từ kèm mốc giờ và độ tin cậy `p` từ 0 đến 1.
 
@@ -173,7 +173,7 @@ Hãy để ý:
 | Vấn đề | Cách xử lý |
 |---|---|
 | Vài từ nghe nhầm | Web, **Kiểm tra lời gốc**. Giữ nguyên mốc giờ và chỉ dịch lại câu đã sửa |
-| Tên riêng sai ở nhiều chỗ | Thêm tên vào `glossary.csv`, rồi `--redo asr segment --until segment` |
+| Tên riêng sai ở nhiều chỗ | Sửa tên trong **Kiểm tra lời gốc** trước khi tạo prompt dịch |
 | Whisper bịa câu cuối, dự án cũ | `--redo segment --until segment` để áp dụng bộ lọc |
 | Câu bị cắt quá vụn | Tăng `segment.max_pause` |
 | Câu quá dài, khó căn giờ | Giảm `segment.max_duration` |

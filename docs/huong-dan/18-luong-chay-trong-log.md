@@ -189,7 +189,7 @@ Nếu bạn dùng dòng lệnh `import-translate`, bước nhập có in ra:
 Kiểm tra tự động (Python) phát hiện 2 cảnh báo:
 ```
 
-File mới: `translated.json`, `terms.json`, `phonemes.json`, `out/vi_nhap.srt`, có thể thêm `manual/fix_length.txt`.
+File mới: `translated.json`, `phonemes.json`, `out/vi_nhap.srt`, có thể thêm `manual/fix_length.txt`.
 
 ## 5. Tác vụ 2: từ bản dịch tới MP4
 
@@ -345,7 +345,7 @@ Bấm **Chạy toàn bộ** với Gemini hoặc Ollama thì không dừng sau kh
 ▶ 5a. hồ sơ video
 Lập hồ sơ video bằng Gemini gemini-3.5-flash-lite...
 Gemini lỗi 503, thử lại sau 5 giây (lần 1/6)...
-Hồ sơ: <giọng điệu> | xưng hô: {'speaker': 'mình', 'audience': 'các bạn'} | 18 thuật ngữ. Sửa ...\profile.json nếu cần rồi chạy lại.
+Hồ sơ: <giọng điệu> | xưng hô: {'speaker': 'mình', 'audience': 'các bạn'}. Sửa ...\profile.json nếu cần rồi chạy lại.
 ▶ 5b. dịch + biên tập
 Dịch 76 câu bằng Gemini gemini-3.5-flash-lite...
 Dịch khối 1/2 (50 câu)...

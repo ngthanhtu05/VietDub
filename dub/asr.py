@@ -26,16 +26,13 @@ def load_whisper(model: str, device: str = "cuda", compute_type: str = "int8_flo
     return loaded
 
 
-def build_initial_prompt(cfg: dict, meta: dict | None = None, glossary: list[dict] | None = None) -> str | None:
-    """Ghép câu mồi giữ dấu câu cùng tiêu đề video và thuật ngữ trong glossary (giới hạn ngắn cho Whisper)."""
+def build_initial_prompt(cfg: dict, meta: dict | None = None) -> str | None:
+    """Ghép tiêu đề video với câu mồi giữ dấu câu cho Whisper."""
     parts = []
     if cfg.get("hint_from_meta", True):
         title = ((meta or {}).get("title") or "").strip()
         if title:
             parts.append(title.rstrip(".!?") + ".")
-        terms = [row["en"].strip() for row in (glossary or []) if row.get("en", "").strip()]
-        if terms:
-            parts.append("Terms: " + ", ".join(terms[:20]) + ".")
     base = (cfg.get("initial_prompt") or "").strip()
     if base:
         parts.append(base)
@@ -153,7 +150,7 @@ def _retry_suspects(model, audio: Path, cfg: dict, result: dict, spans: list[dic
             log.warning("Không nhận dạng lại được đoạn %.2fs (%s), giữ kết quả kiểm tra ban đầu.", start, exc)
 
 
-def run(work: Path, cfg: dict, root: Path | None = None, topic: str | None = None) -> None:
+def run(work: Path, cfg: dict) -> None:
     from dub.vad import run_vad, snap_segments_to_vad
 
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
@@ -172,12 +169,7 @@ def run(work: Path, cfg: dict, root: Path | None = None, topic: str | None = Non
                  len(sub_result["segments"]), n_words)
         return
 
-    glossary = []
-    if root is not None:
-        from dub.translate import load_glossaries
-
-        glossary = load_glossaries(root, topic)
-    prompt = build_initial_prompt(cfg, meta, glossary)
+    prompt = build_initial_prompt(cfg, meta)
 
     device = cfg.get("device", "cuda")
     compute = cfg.get("compute_type", "int8_float16")

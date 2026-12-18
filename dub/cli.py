@@ -75,7 +75,7 @@ def _rel(p: Path, root: Path) -> str:
 
 # ---------------------------------------------------------------- cấu hình
 
-PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "weak_background_volume", "style", "topic")
+PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "weak_background_volume", "style")
 
 
 def load_project_config(work: Path) -> dict:
@@ -91,7 +91,7 @@ def load_project_config(work: Path) -> dict:
 
 
 def save_project_config(work: Path, updates: dict) -> dict:
-    """Lưu cấu hình riêng theo từng video vào work/<id>/project.json (giọng, chế độ trộn, âm lượng, phong cách, chủ đề)."""
+    """Lưu cấu hình riêng theo từng video vào work/<id>/project.json (giọng, chế độ trộn, âm lượng, phong cách)."""
     cur = load_project_config(work)
     for k in PROJECT_CFG_KEYS:
         if k in updates:
@@ -104,12 +104,11 @@ def save_project_config(work: Path, updates: dict) -> dict:
 
 
 def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
-    """Áp dụng cấu hình riêng của dự án (project.json); cờ dòng lệnh (--voice, --mode, --style, --topic) luôn được ưu tiên và tự lưu lại."""
+    """Áp dụng cấu hình riêng của dự án (project.json); cờ dòng lệnh (--voice, --mode, --style) luôn được ưu tiên và tự lưu lại."""
     proj = load_project_config(work)
     explicit_mode = bool(getattr(args, "mode", None)) or (getattr(args, "keep_music", None) is not None)
     explicit_voice = bool(getattr(args, "voice", None))
     explicit_style = bool(getattr(args, "style", None))
-    explicit_topic = bool(getattr(args, "topic", None))
 
     if not explicit_mode and proj.get("mode") in ("long_tieng", "thuyet_minh"):
         cfg["mode"] = proj["mode"]
@@ -118,8 +117,6 @@ def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
         cfg["tts"]["vieneu"]["use_ref_audio"] = False
     if not explicit_style and proj.get("style"):
         cfg.setdefault("translate", {})["style"] = proj["style"]
-    if not explicit_topic and proj.get("topic"):
-        cfg["topic"] = str(proj["topic"])
     mix_cfg = cfg.setdefault("mix", {})
     for key in ("original_volume", "background_volume", "weak_background_volume"):
         if proj.get(key) is not None:
@@ -132,8 +129,6 @@ def apply_project_config(cfg: dict, work: Path, args=None) -> dict:
         to_save["voice"] = cfg["tts"]["vieneu"]["voice"]
     if explicit_style:
         to_save["style"] = cfg["translate"]["style"]
-    if explicit_topic:
-        to_save["topic"] = cfg["topic"]
     if to_save:
         save_project_config(work, to_save)
     return cfg
@@ -159,8 +154,6 @@ def load_config(path: Path, args) -> dict:
         cfg["tts"]["vieneu"]["use_ref_audio"] = False
     if getattr(args, "provider", None):
         cfg["translate"]["provider"] = args.provider
-    if getattr(args, "topic", None):
-        cfg["topic"] = args.topic
     if getattr(args, "style", None):
         cfg["translate"]["style"] = args.style
     if cfg["mode"] not in ("thuyet_minh", "long_tieng"):
@@ -271,9 +264,7 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     tr_inputs = [work / "profile.json", prompts / "translate.md", prompts / "edit.md"]
     tr_fp = {**llm_fp, **{k: tr.get(k) for k in ("block_size", "context_sentences", "lookahead_sentences", "edit_pass")}}
     mode = cfg["mode"]
-    topic = cfg.get("topic")
-    g_files = translate.glossary_paths(ROOT, topic)
-    tts_dict_files = [*g_files, ROOT / "pronunciation.csv", ROOT / "phonemes_en.csv",
+    tts_dict_files = [ROOT / "pronunciation.csv", ROOT / "phonemes_en.csv",
                       work / "readings.json", work / "phonemes.json"]
     tts_ref_files = [ROOT / t.get("ref_audio", "voices/ref_vi.wav")] if t.get("vieneu", {}).get("use_ref_audio") else []
     stems = [work / "stems" / "vocals.wav", work / "stems" / "no_vocals.wav"]
@@ -285,9 +276,9 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     vad_inputs = [work / "vad.json"] if (work / "vad.json").is_file() else []
     seg_inputs = [work / "asr.json", *vad_inputs]
     translate_stage = (
-        Stage("translate", [work / "sentences.json", *g_files, *tr_inputs], [work / "translated.json"],
-              {**tr_fp, "topic": topic},
-              lambda: translate.run_translate(work, tr, ROOT, align_cfg=translation_timing(work, cfg), topic=topic,
+        Stage("translate", [work / "sentences.json", *tr_inputs], [work / "translated.json"],
+              tr_fp,
+              lambda: translate.run_translate(work, tr, ROOT, align_cfg=translation_timing(work, cfg),
                                               reuse="translate" not in cfg.get("_redo", ())),
               backup=[work / "translated.json"])
         if llm else
@@ -304,19 +295,19 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
               lambda: separate.run(work, cfg["separate"]), enabled=mode == "long_tieng"),
         Stage("asr", asr_inputs, [work / "asr.json"],
               {k: v for k, v in cfg["asr"].items() if k != "device"},
-              lambda: asr.run(work, cfg["asr"], ROOT, topic=topic)),
+              lambda: asr.run(work, cfg["asr"])),
         Stage("segment", seg_inputs, [work / "sentences.json"], cfg["segment"],
               lambda: segment.run(work, cfg["segment"]), backup=[work / "sentences.json"]),
-        Stage("profile", [work / "sentences.json", *g_files, prompts / "profile.md"],
-              [work / "profile.json"], {**llm_fp, "topic": topic},
-              lambda: translate.run_profile(work, tr, ROOT, topic=topic), sticky=True, enabled=llm),
+        Stage("profile", [work / "sentences.json", prompts / "profile.md"],
+              [work / "profile.json"], llm_fp,
+              lambda: translate.run_profile(work, tr, ROOT), sticky=True, enabled=llm),
         translate_stage,
         Stage("tts", [work / "translated.json", *tts_dict_files, *tts_ref_files, *vad_inputs], [work / "tts" / "index.json"],
               _tts_fingerprint(cfg),
-              lambda: tts.run(work, t, ROOT, translation_timing(work, cfg), tr, topic=topic, cfg_prosody=pr)),
+              lambda: tts.run(work, t, ROOT, translation_timing(work, cfg), tr, cfg_prosody=pr)),
         Stage("align", [work / "translated.json", work / "tts" / "index.json", prompts / "shorten.md", prompts / "expand.md", *vad_inputs],
               [work / "timeline.json", work / "qc_report.json"], {"align": cfg["align"], "tts": t, "prosody": pr},
-              lambda: align.run(work, cfg["align"], t, tr, ROOT, topic=topic, cfg_prosody=pr)),
+              lambda: align.run(work, cfg["align"], t, tr, ROOT, cfg_prosody=pr)),
         Stage("mix", [work / "timeline.json", work / "video.mp4", work / "audio.wav", work / "translated.json"]
               + (stems[1:] if mode == "long_tieng" else []),
               [work / "out" / "dubbed.mp4", work / "out" / "vi.srt", work / "out" / "song_ngu.srt"]
@@ -346,6 +337,24 @@ def _legacy_download_ok(stored: dict | None, stage: Stage, work_root: Path, sour
         _stamp(replace(stage, fingerprint={**stage.fingerprint, "src": src}), work_root) == stored
         for src in cands
     )
+
+
+def _legacy_translation_ok(stored: dict | None, current: dict, work: Path) -> bool:
+    """Giữ bản dịch đã chỉnh khi nâng cấp từ pipeline cũ có đầu vào CSV."""
+    from dub import sync
+
+    previous = (stored or {}).get("inputs", {})
+    if not any(name.endswith(".csv") for name in previous):
+        return False
+    for name, sig in current["inputs"].items():
+        if name.endswith(".json") and (sig == "missing" or previous.get(name) != sig):
+            return False
+    try:
+        rows = read_json(work / "translated.json")
+        sync.validate_rows(rows)
+        return sync.matches_source(read_json(work / "sentences.json"), rows)
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        return False
 
 
 def run_pipeline(args) -> int:
@@ -410,14 +419,20 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
             fresh = True
         if stage.name in redo:
             fresh = False
+        elif (stage.name == "translate" and have and not fresh and not stage.sticky
+              and _legacy_translation_ok(stamps.get("translate"), stamp, work)):
+            # Chỉ nâng cấp một lần. Những lần sau so sánh cấu hình và prompt như bình thường.
+            stamps["translate"] = stamp
+            write_json(stamps_path, stamps)
+            log.info("Giữ bản dịch đã có khi nâng cấp dự án. Dùng --redo translate để dịch lại.")
+            fresh = True
         elif have and stage.sticky:
             fresh = True  # không ghi đè file người dùng có thể đã sửa; dùng --redo để làm lại
         if stage.name == "translate" and have and stage.sticky:
             from dub.translate import sync_manual
 
             try:
-                sync_manual(work, ROOT, translation_timing(work, cfg), cfg.get("topic"),
-                            cfg["translate"].get("style"))
+                sync_manual(work, ROOT, translation_timing(work, cfg), style=cfg["translate"].get("style"))
                 fresh = True
             except (ValueError, KeyError, OSError) as exc:
                 log.error("Chưa thể đọc bản dịch thủ công: %s", exc)
@@ -636,7 +651,7 @@ def cmd_export_translate(args) -> int:
 
     prep = argparse.Namespace(
         config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice, provider="manual",
-        mode=args.mode, keep_music=args.keep_music, topic=args.topic, style=getattr(args, "style", None),
+        mode=args.mode, keep_music=args.keep_music, style=getattr(args, "style", None),
         source=args.source, redo=[], redo_from=None, until="segment",
     )
     rc = run_pipeline(prep)
@@ -649,7 +664,7 @@ def cmd_export_translate(args) -> int:
     try:
         with work_lock(work):
             prompt_path, reply_path = export_manual_prompt(
-                work, ROOT, align_cfg=translation_timing(work, cfg), topic=cfg.get("topic"), engine=eng,
+                work, ROOT, align_cfg=translation_timing(work, cfg), engine=eng,
                 style=cfg["translate"].get("style"),
             )
             pending = read_json(work / "manual/source.json").get("pending", [])
@@ -688,7 +703,7 @@ def cmd_import_translate(args) -> int:
             res = import_manual_reply(
                 work, ROOT,
                 reply_path=Path(args.reply) if args.reply else None,
-                align_cfg=translation_timing(work, cfg), topic=cfg.get("topic"), engine=eng,
+                align_cfg=translation_timing(work, cfg), engine=eng,
                 style=cfg["translate"].get("style"),
             )
     except (WorkLockError, FileNotFoundError, ValueError) as exc:
@@ -735,7 +750,7 @@ def cmd_import_translate(args) -> int:
     if args.run:
         run_args = argparse.Namespace(
             config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice, provider="manual",
-            mode=args.mode, keep_music=args.keep_music, topic=args.topic,
+            mode=args.mode, keep_music=args.keep_music,
             source=args.source, redo=[], redo_from=None, until=None,
         )
         return run_pipeline(run_args)
@@ -860,7 +875,7 @@ def cmd_fix_qc(args) -> int:
             run_args = argparse.Namespace(
                 config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice,
                 provider=cfg["translate"].get("provider", "manual"),
-                mode=args.mode, keep_music=args.keep_music, topic=args.topic,
+                mode=args.mode, keep_music=args.keep_music,
                 source=args.source, redo=["tts", "align", "mix"], redo_from=None, until=None,
             )
             return run_pipeline(run_args)
@@ -979,33 +994,6 @@ def cmd_delete(args) -> int:
     return 0
 
 
-def cmd_save_terms(args) -> int:
-    from dub.download import video_id
-    from dub.translate import save_terms_to_glossary
-
-    cfg = load_config(Path(args.config).resolve(), args)
-    setup_logging(args.verbose)
-    work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
-    if not (work / "terms.json").exists():
-        log.error("Chưa thấy %s. Hãy nhập bản dịch (import-translate) trước.", work / "terms.json")
-        return 1
-    if getattr(args, "to", None):
-        target = Path(args.to)
-        if not target.is_absolute():
-            target = ROOT / target
-    elif cfg.get("topic"):
-        name = str(cfg["topic"]).split(",")[0].strip()
-        target = ROOT / "glossaries" / (name if name.endswith(".csv") else f"{name}.csv")
-    else:
-        target = ROOT / "glossary.csv"
-    res = save_terms_to_glossary(work, target, overwrite=bool(getattr(args, "overwrite", False)))
-    print(
-        f"Đã lưu thuật ngữ từ {work.name} -> {res['path']} "
-        f"(+{res['added']} mới, {res['updated']} cập nhật, {res['skipped']} giữ nguyên; tổng {res['total']} mục)."
-    )
-    return 0
-
-
 def cmd_web(args) -> int:
     from dub.web import serve
 
@@ -1028,10 +1016,9 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("--mode", choices=["thuyet_minh", "long_tieng"], help="ghi đè chế độ trộn")
     common.add_argument("--keep-music", action=argparse.BooleanOptionalAction, default=None,
                         help="tách giọng gốc giữ nhạc nền (--keep-music = long_tieng, --no-keep-music = thuyet_minh)")
-    common.add_argument("--topic", help="chủ đề glossary trong glossaries/ (ví dụ: tech, finance, science; cách nhau bằng dấu phẩy)")
     common.add_argument("--style", help="phong cách dịch (auto, technical_explainer, tutorial, ted_talk, podcast, lecture, interview, conference_talk)")
 
-    subcmds = ("check", "voices", "audit-terms", "qc-report", "fix-qc", "publish-pack", "save-terms", "delete", "web",
+    subcmds = ("check", "voices", "audit-terms", "qc-report", "fix-qc", "publish-pack", "delete", "web",
                "prepare-voice", "measure-rate", "export-translate", "import-translate")
     if argv and argv[0] in subcmds:
         p = argparse.ArgumentParser(prog="python -m dub " + argv[0], parents=[common])
@@ -1060,10 +1047,6 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--export-prompt", action="store_true", help="xuất prompt cho ChatGPT/Claude (chế độ manual)")
             p.add_argument("--clip", action="store_true", help="dùng kèm --export-prompt để copy vào clipboard")
             p.add_argument("--apply", action="store_true", help="nhập JSON biên tập xuất bản từ reply vào out/youtube_meta.txt")
-        elif argv[0] == "save-terms":
-            p.add_argument("source", help="link YouTube, file video, hoặc video_id")
-            p.add_argument("--to", help="đường dẫn file CSV đích (mặc định: glossaries/<topic>.csv hoặc glossary.csv)")
-            p.add_argument("--overwrite", action="store_true", help="ghi đè bản dịch đã có trong glossary đích")
         elif argv[0] == "delete":
             p.add_argument("source", help="mã video_id hoặc link YouTube của dự án cần xóa sạch trong work/")
             p.add_argument("-y", "--yes", action="store_true", help="xóa ngay không hỏi xác nhận")
@@ -1081,7 +1064,7 @@ def main(argv: list[str] | None = None) -> int:
         args = p.parse_args(argv[1:])
         return {
             "check": cmd_check, "voices": cmd_voices, "audit-terms": cmd_audit_terms, "qc-report": cmd_qc_report,
-            "fix-qc": cmd_fix_qc, "publish-pack": cmd_publish_pack, "save-terms": cmd_save_terms,
+            "fix-qc": cmd_fix_qc, "publish-pack": cmd_publish_pack,
             "delete": cmd_delete, "web": cmd_web,
             "prepare-voice": cmd_prepare_voice, "measure-rate": cmd_measure_rate,
             "export-translate": cmd_export_translate, "import-translate": cmd_import_translate,

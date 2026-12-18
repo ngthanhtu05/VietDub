@@ -194,14 +194,13 @@ def test_asr_run_uses_human_subtitles_without_whisper(tmp_path, monkeypatch):
     assert len(out["segments"]) == 1
 
 
-def test_build_initial_prompt_includes_title_and_glossary():
+def test_build_initial_prompt_combines_only_title_and_custom_hint():
     prompt = asr.build_initial_prompt(
         {"initial_prompt": "Hello, world.", "hint_from_meta": True},
         meta={"title": "Docker Tutorial"},
-        glossary=[{"en": "Docker"}, {"en": "Stack Overflow"}],
     )
     assert "Docker Tutorial." in prompt
-    assert "Stack Overflow" in prompt
+    assert "Terms:" not in prompt
     assert "Hello, world." in prompt
     assert len(prompt) <= 350
 
@@ -299,30 +298,41 @@ def test_build_mix_filter_and_real_ffmpeg_ducking(tmp_path):
     assert mixed.size > 48000  # chạy mượt, không lỗi bộ lọc stereo/sidechaincompress
 
 
-# ---------------------------------------------------------------- từ điển phát âm, topic glossary, lookahead, QC & mix
+# ---------------------------------------------------------------- từ điển phát âm, lookahead, QC & mix
 
 def test_pronunciation_case_safety_and_priority(tmp_path):
     from dub.textnorm import normalize
-    from dub.translate import load_glossaries, load_tts_readings
+    from dub.translate import load_tts_readings
 
-    # Kiểm tra trực tiếp pronunciation.csv + glossaries/tech.csv của dự án
-    readings = load_tts_readings(cli.ROOT, topic="tech")
+    # Kiểm tra trực tiếp pronunciation.csv của dự án
+    readings = load_tts_readings(cli.ROOT)
     out = normalize("không ai biết AI dùng Docker container và cache", readings)
     assert "không ai biết ây ai" in out
     assert "đóc cơ cơn tây nơ" in out
     assert "két" in out
 
-    # Thứ tự ưu tiên: glossary.csv > glossaries/<topic>.csv > pronunciation.csv
+    # Chỉ cách đọc riêng theo video được ưu tiên hơn pronunciation.csv.
     (tmp_path / "glossaries").mkdir()
     (tmp_path / "glossary.csv").write_text("en,vi,doc_la\nDocker,Docker,đốc cơ riêng\n", encoding="utf-8")
     (tmp_path / "glossaries" / "tech.csv").write_text("en,vi,doc_la\nDocker,Docker,đóc cơ tech\ncache,cache,két tech\n", encoding="utf-8")
     (tmp_path / "pronunciation.csv").write_text("term,doc_la\ncache,két chung\nLinux,li nắc\n", encoding="utf-8")
 
-    merged = load_glossaries(tmp_path, "tech")
-    assert next(r["doc_la"] for r in merged if r["en"] == "Docker") == "đốc cơ riêng"
-    tts_r = load_tts_readings(tmp_path, "tech")
-    norm = normalize("Docker cache Linux", tts_r)
-    assert norm == "đốc cơ riêng két tech li nắc"
+    (tmp_path / "readings.json").write_text('{"cache":"két riêng"}', encoding="utf-8")
+    tts_r = load_tts_readings(tmp_path, work=tmp_path)
+    assert normalize("Docker cache Linux", tts_r) == "Docker két riêng li nắc"
+    assert normalize("cache", load_tts_readings(tmp_path)) == "két chung"
+
+
+def test_old_translation_files_do_not_invalidate_stages(tmp_path):
+    from types import SimpleNamespace
+
+    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace(provider="gemini"))
+    cfg["topic"] = "tech"
+    stages = cli.build_stages("dQw4w9WgXcQ", tmp_path, cfg)
+    for stage in stages:
+        assert "topic" not in stage.fingerprint
+        assert not any(p.name == "glossary.csv" or p.parent.name == "glossaries" for p in stage.inputs)
+    assert "phonemes_en.csv" in {p.name for s in stages if s.name == "tts" for p in s.inputs}
 
 
 def test_translate_lookahead_included_in_prompt(tmp_path):
@@ -332,7 +342,7 @@ def test_translate_lookahead_included_in_prompt(tmp_path):
     sentences = [{"id": i, "start": i * 2.0, "end": i * 2.0 + 1.5, "text": f"Sentence {i}."} for i in range(1, 7)]
     llm = FakeLLM(drop_first=False)
     cfg = {"block_size": 3, "context_sentences": 2, "lookahead_sentences": 2, "edit_pass": False, "provider": "fake"}
-    translate_all(llm, sentences, {"summary": "test"}, [], cfg, tmp_path / "c.json")
+    translate_all(llm, sentences, {"summary": "test"}, cfg, tmp_path / "c.json")
     assert "EN: Sentence 4." in llm.calls[0]
     assert "EN: Sentence 5." in llm.calls[0]
     assert "(đây là cuối video)" in llm.calls[1]
@@ -432,7 +442,7 @@ def test_export_and_import_manual_workflow_with_missing_recovery(tmp_path):
     ]
     (tmp_path / "sentences.json").write_text(json.dumps(sents), encoding="utf-8")
 
-    prompt_p, reply_p = export_manual_prompt(tmp_path, cli.ROOT, topic="tech")
+    prompt_p, reply_p = export_manual_prompt(tmp_path, cli.ROOT)
     prompt_txt = prompt_p.read_text(encoding="utf-8")
     assert "Docker 101" in prompt_txt and "max_syllables" in prompt_txt and "Hi developer." in prompt_txt
     assert reply_p.exists() and reply_p.read_text(encoding="utf-8") == ""
@@ -440,7 +450,7 @@ def test_export_and_import_manual_workflow_with_missing_recovery(tmp_path):
     # ChatGPT trả thiếu câu 2 -> báo thiếu + tạo missing.txt, chưa ghi translated.json
     reply_p.write_text('```json\n[{"id": 1, "vi": "Chào lập trình viên."}, {"id": 3, "vi": "Bắt đầu thôi."}]\n```',
                        encoding="utf-8")
-    res1 = import_manual_reply(tmp_path, cli.ROOT, topic="tech")
+    res1 = import_manual_reply(tmp_path, cli.ROOT)
     assert res1["ok"] is False
     assert res1["missing"] == [2]
     assert res1["missing_file"].exists()
@@ -452,7 +462,7 @@ def test_export_and_import_manual_workflow_with_missing_recovery(tmp_path):
     # Dán nối câu 2 xuống cuối reply.txt -> import thành công, giữ đúng start/end/en
     with open(reply_p, "a", encoding="utf-8") as f:
         f.write('\n[{"id": 2, "vi": "Đây là Docker."}]\n')
-    res2 = import_manual_reply(tmp_path, cli.ROOT, topic="tech")
+    res2 = import_manual_reply(tmp_path, cli.ROOT)
     assert res2["ok"] is True and res2["total"] == 3
     rows = read_json(tmp_path / "translated.json")
     assert [(r["id"], r["start"], r["end"], r["vi"]) for r in rows] == [
@@ -496,7 +506,7 @@ def test_manual_provider_stages_pre_shorten_and_check(tmp_path, monkeypatch, cap
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     try:
-        cli.cmd_check(SimpleNamespace(config=str(cfg_file), mode=None, keep_music=None, topic=None,
+        cli.cmd_check(SimpleNamespace(config=str(cfg_file), mode=None, keep_music=None,
                                       engine="vieneu", provider="manual"))
         printed = capsys.readouterr().out
     finally:
@@ -600,7 +610,7 @@ def test_vieneu_engine_mocked(tmp_path, monkeypatch):
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text("tts:\n  engine: vieneu\n", encoding="utf-8")
     loaded = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=None, engine="vieneu",
-                                                       voice="Trúc Ly", provider=None, topic=None))
+                                                       voice="Trúc Ly", provider=None))
     assert loaded["tts"]["engine"] == "vieneu"
     assert loaded["tts"]["vieneu"]["voice"] == "Trúc Ly"
 
@@ -875,7 +885,7 @@ def test_align_run_two_way_llm_qc_report_and_cli(tmp_path, monkeypatch, capsys):
                         encoding="utf-8")
     try:
         rc = cli.cmd_qc_report(SimpleNamespace(
-            config=str(cfg_file), verbose=False, mode=None, keep_music=None, topic=None,
+            config=str(cfg_file), verbose=False, mode=None, keep_music=None,
             engine=None, voice=None, provider=None, source="dQw4w9WgXcQ", all=False, recompute=True,
         ))
         out = capsys.readouterr().out
@@ -993,14 +1003,14 @@ def test_export_qc_fix_prompt_apply_partial_and_cli_fix_qc(tmp_path):
                         encoding="utf-8")
     try:
         rc1 = cli.cmd_fix_qc(SimpleNamespace(
-            config=str(cfg_file), verbose=False, mode=None, keep_music=None, topic=None,
+            config=str(cfg_file), verbose=False, mode=None, keep_music=None,
             engine=None, voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
             clip=False, apply=False, run=False,
         ))
         assert rc1 == 0 and (work / "manual" / "qc_fix_prompt.txt").exists()
         (work / "manual" / "qc_fix_reply.txt").write_text('[{"id": 3, "vi": "Dùng PyTorch ngay bây giờ nhé."}]', encoding="utf-8")
         rc2 = cli.cmd_fix_qc(SimpleNamespace(
-            config=str(cfg_file), verbose=False, mode=None, keep_music=None, topic=None,
+            config=str(cfg_file), verbose=False, mode=None, keep_music=None,
             engine=None, voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
             clip=False, apply=True, run=False,
         ))

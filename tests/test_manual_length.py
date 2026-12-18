@@ -155,7 +155,8 @@ def test_manual_prompt_lets_llm_choose_terms_instead_of_injecting_glossary(tmp_p
     for engine in ("vieneu", None):
         txt = export_manual_prompt(work, root, align_cfg={}, engine=engine)[0].read_text(encoding="utf-8")
         assert "THUẬT NGỮ BẮT BUỘC" not in txt and "→ học sâu" not in txt  # không chèn glossary.csv
-        assert '"terms"' in txt  # mô hình tự lập bảng thuật ngữ và trả về
+        assert '"terms"' not in txt and '"sentences"' in txt
+        assert ("phonemes" if engine else "readings") in txt
 
 
 REPLY_WITH_TERMS = {
@@ -179,29 +180,34 @@ def _two_sentence_work(tmp_path):
     return work
 
 
-def test_import_reads_terms_listed_before_sentences_and_saves_terms_json(tmp_path):
+def test_legacy_reply_imports_sentences_without_persisting_term_choices(tmp_path):
     work = _two_sentence_work(tmp_path)
     (work / "manual" / "reply.txt").write_text(json.dumps(REPLY_WITH_TERMS, ensure_ascii=False), encoding="utf-8")
     res = import_manual_reply(work, ROOT, align_cfg={}, engine="vieneu")
     assert res["ok"] is True and res["total"] == 2  # "terms" đứng trước không làm mất "sentences"
-    assert json.loads((work / "terms.json").read_text(encoding="utf-8")) == REPLY_WITH_TERMS["terms"]
+    assert not (work / "terms.json").exists()
+    assert json.loads((work / "translated.json").read_text(encoding="utf-8"))[0]["vi"] == "Mình đã huấn luyện mô hình học sâu."
 
 
-def test_follow_up_prompts_reuse_the_terms_the_llm_chose(tmp_path):
+def test_follow_up_prompts_use_sentence_context_and_ignore_legacy_term_files(tmp_path):
     work = _two_sentence_work(tmp_path)
+    legacy = work / "terms.json"
+    legacy.write_text(json.dumps([{"en":"deep learning","vi":"MAPPING_FROM_PAST"}]), encoding="utf-8")
     partial = {**REPLY_WITH_TERMS, "sentences": REPLY_WITH_TERMS["sentences"][:1]}  # thiếu câu 2
     (work / "manual" / "reply.txt").write_text(json.dumps(partial, ensure_ascii=False), encoding="utf-8")
     res = import_manual_reply(work, ROOT, align_cfg={}, engine="vieneu")
     assert res["ok"] is False and res["missing"] == [2]
     miss = res["missing_file"].read_text(encoding="utf-8")
-    assert "deep learning → học sâu" in miss and "Giữ nguyên tiếng Anh: pull request" in miss
+    assert "MAPPING_FROM_PAST" not in miss and "deep learning → học sâu" not in miss
+    assert '"terms"' not in miss and '"id": 2' in miss
 
-    # Câu 1 quá ngắn -> file sửa độ dài cũng nhắc lại bảng thuật ngữ đã chọn
+    # Prompt sửa câu ngắn chỉ dựa vào ngữ cảnh gần.
     full = {**REPLY_WITH_TERMS, "sentences": [{"id": 1, "vi": "Học sâu."}, REPLY_WITH_TERMS["sentences"][1]]}
     (work / "manual" / "reply.txt").write_text(json.dumps(full, ensure_ascii=False), encoding="utf-8")
     res2 = import_manual_reply(work, ROOT, align_cfg={}, engine="vieneu")
     fix = res2["length_fix"]["path"].read_text(encoding="utf-8")
-    assert "deep learning → học sâu" in fix
+    assert "deep learning → học sâu" not in fix and "MAPPING_FROM_PAST" not in fix
+    assert "MAPPING_FROM_PAST" in legacy.read_text(encoding="utf-8")
     # Ngữ cảnh câu kề (next_vi) được đính kèm để sửa độ dài mà không đứt mạch nói
     assert '"next_vi": "Rồi mở một pull request nhé."' in fix
 
@@ -222,9 +228,7 @@ def test_modular_prompts_priority_asr_guardrail_and_semantic_punctuation():
         assert "Thứ tự ưu tiên" in txt
 
 
-def test_style_presets_topic_glossary_filter_and_verified_ipa_hint(tmp_path):
-    from dub.translate import save_terms_to_glossary
-
+def test_style_presets_keep_verified_ipa_hint(tmp_path):
     work = tmp_path / "w"
     work.mkdir()
     (work / "meta.json").write_text(json.dumps({"title": "RabbitMQ Talk", "channel": "TED", "duration": 10.0}),
@@ -243,33 +247,20 @@ def test_style_presets_topic_glossary_filter_and_verified_ipa_hint(tmp_path):
     assert "Từ điển phát âm xác minh của hệ thống đã có sẵn" in txt_ted
     assert "AMQP" in txt_ted and "CLI" in txt_ted and "RabbitMQ" in txt_ted
 
-    # 2. Dict tùy biến phong cách + glossary chủ đề tech chỉ lọc đúng thuật ngữ xuất hiện trong video
+    # 2. Tùy biến phong cách cho hội nghị
     p_custom, _ = export_manual_prompt(
-        work, ROOT, align_cfg={}, topic="tech", engine="vieneu",
+        work, ROOT, align_cfg={}, engine="vieneu",
         style={"video_type": "conference_talk", "formality": "formal", "address": "tôi – quý vị"},
     )
     txt_custom = p_custom.read_text(encoding="utf-8")
     assert "Loại video: conference_talk | Mức độ trang trọng: formal" in txt_custom
     assert "tôi – quý vị" in txt_custom
-    assert "THUẬT NGỮ DÙNG CHUNG TỪ GLOSSARY CHỦ ĐỀ" in txt_custom
+    assert "developer_friendly" not in txt_custom and '"terms"' not in txt_custom
     assert "Docker" in txt_custom and "container" in txt_custom
     assert "Kubernetes" not in txt_custom and "Stack Overflow" not in txt_custom  # không phình prompt
 
-    # 3. Lưu terms.json sang glossary dùng chung mà không ghi đè mục cũ
-    (work / "terms.json").write_text(json.dumps([
-        {"en": "Docker", "vi": "Docker mới"},
-        {"en": "message broker", "vi": "message broker"},
-    ], ensure_ascii=False), encoding="utf-8")
-    dst_csv = tmp_path / "glossaries" / "custom.csv"
-    dst_csv.parent.mkdir()
-    dst_csv.write_text("en,vi,doc_la\nDocker,Docker,đóc cơ\n", encoding="utf-8")
-    saved = save_terms_to_glossary(work, dst_csv, overwrite=False)
-    assert saved["added"] == 1 and saved["skipped"] == 1 and saved["total"] == 2
-    csv_txt = dst_csv.read_text(encoding="utf-8")
-    assert "Docker,Docker,đóc cơ" in csv_txt and "message broker,message broker," in csv_txt
 
-
-def test_python_validator_catches_terms_plurals_format_pronouns_ipa_and_duplicates(tmp_path):
+def test_python_validator_catches_plurals_format_pronouns_ipa_and_duplicates(tmp_path):
     from dub.translate import validate_translation
 
     rows = [
@@ -296,7 +287,6 @@ def test_python_validator_catches_terms_plurals_format_pronouns_ipa_and_duplicat
     }, ensure_ascii=False)
     val = validate_translation(
         rows,
-        terms=[{"en": "queue", "vi": "hàng đợi"}, {"en": "server", "vi": "server"}],
         phonemes={"BadWord": "tiếng việt 123", "file": "faɪl"},
         root=ROOT,
         raw_text=raw,
@@ -304,7 +294,7 @@ def test_python_validator_catches_terms_plurals_format_pronouns_ipa_and_duplicat
     assert val["ok"] is False
     assert val["duplicate_ids"] == [1]
     assert val["unknown_ids"] == [99]
-    assert any(x["id"] == 1 and x["term"] == "queue" for x in val["term_issues"])
+    assert not any(x["id"] == 1 and x["term"] == "queue" for x in val["term_issues"])
     assert any(x["id"] == 1 and "servers" in x["reason"] for x in val["term_issues"])
     assert any(x["id"] == 4 and "APIs" in x["reason"] for x in val["term_issues"])
     assert any(x["id"] == 2 and "markdown" in x["reason"] for x in val["format_issues"])
@@ -317,7 +307,7 @@ def test_python_validator_catches_terms_plurals_format_pronouns_ipa_and_duplicat
     assert any(x["id"] == 1 for x in val["syl_mismatch"])
 
 
-def test_web_regenerate_prompt_save_terms_and_validation(tmp_path):
+def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
     from fastapi.testclient import TestClient
 
     from dub.web import create_app
@@ -331,17 +321,28 @@ def test_web_regenerate_prompt_save_terms_and_validation(tmp_path):
     work = tmp_path / "work" / "dQw4w9WgXcQ"
     work.mkdir(parents=True)
     _write_project(work)
+    (work / "project.json").write_text('{"topic":"tech", "style":"tutorial"}', encoding="utf-8")
+    (work / "manual").mkdir()
+    old = work / "manual/prompt.txt"
+    old.write_text('Object gồm 3 khóa:\n- "terms": bảng thuật ngữ cũ', encoding="utf-8")
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text("work_dir: work\nalign: {}\n", encoding="utf-8")
+    cfg_file.write_text("work_dir: work\nalign: {}\ntopic: tech\n", encoding="utf-8")
     client = TestClient(create_app(config_path=cfg_file, root=tmp_path))
 
     boot = client.get("/api/bootstrap").json()
     assert any(s["id"] == "ted_talk" for s in boot["style_presets"])
-    assert "tech" in boot["topics"]
+    assert "topics" not in boot and "topic" not in boot["config"]
+    proj = client.get("/api/project/dQw4w9WgXcQ").json()
+    assert "terms_count" not in proj and "topic" not in proj["project_config"]
+    assert '"terms"' not in proj["prompt_text"] and "Loại video: tutorial" in proj["prompt_text"]
+    assert '"terms"' in old.read_text(encoding="utf-8")
+    old.write_text("THUẬT NGỮ BẮT BUỘC:\n- queue → hàng đợi", encoding="utf-8")
+    preview = client.get("/api/project/dQw4w9WgXcQ").json()["prompt_text"]
+    assert "queue → hàng đợi" not in preview and "Loại video: tutorial" in preview
 
     regen = client.post("/api/project/dQw4w9WgXcQ/regenerate-prompt",
                         json={"style": "lecture", "topic": "tech"}).json()
-    assert regen["ok"] is True and regen["style"] == "lecture" and regen["topic"] == "tech"
+    assert regen["ok"] is True and regen["style"] == "lecture" and "topic" not in regen
     assert "Loại video: lecture" in regen["prompt_text"]
 
     reply = json.dumps({
@@ -356,5 +357,5 @@ def test_web_regenerate_prompt_save_terms_and_validation(tmp_path):
     imp = client.post("/api/project/dQw4w9WgXcQ/import-reply", json={"reply_text": reply}).json()
     assert imp["ok"] is True and imp["validation"]["ok"] is True
 
-    sv = client.post("/api/project/dQw4w9WgXcQ/save-terms", json={"topic": "tech"}).json()
-    assert sv["ok"] is True and sv["added"] == 1 and "tech.csv" in sv["target"]
+    assert client.post("/api/project/dQw4w9WgXcQ/save-terms", json={}).status_code == 404
+    assert not (work / "terms.json").exists()

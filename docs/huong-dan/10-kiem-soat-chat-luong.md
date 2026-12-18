@@ -10,7 +10,7 @@ Chất lượng được kiểm tra ở ba thời điểm, mỗi lớp nhìn m�
 
 | Lớp | Lúc nào | Nhìn cái gì | Kết quả ở đâu |
 |---|---|---|---|
-| Kiểm tra bản dịch | Khi nhập bản dịch | Thuật ngữ, văn phong, độ dài, nội dung | Màn hình, web, `fix_length.txt` |
+| Kiểm tra bản dịch | Khi nhập bản dịch | Định dạng, văn phong, độ dài, nội dung | Màn hình, web, `fix_length.txt` |
 | Kiểm tra giọng đọc | Sau khi đọc | Đọc vấp, im lặng, nuốt chữ | `tts/index.json` |
 | QC tổng | Sau khi căn giờ | Thời gian, tốc độ, và tổng hợp lỗi đọc | `qc_report.json` |
 

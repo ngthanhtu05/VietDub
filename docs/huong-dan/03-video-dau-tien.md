@@ -73,9 +73,6 @@ Khối JSON trông như sau:
 
 ```json
 {
-  "terms": [
-    {"en": "queue", "vi": "hàng đợi"}
-  ],
   "phonemes": {
     "RabbitMQ": "ɹˈæbɪt ˈɛm kjˈuː"
   },
@@ -89,7 +86,6 @@ Khối JSON trông như sau:
 | Khóa | Ý nghĩa | Bắt buộc |
 |---|---|---|
 | `sentences` | Bản dịch từng câu | Có |
-| `terms` | Các thuật ngữ model đã chọn, để dùng nhất quán | Không |
 | `phonemes` | Cách phát âm các từ hiếm | Không |
 | `syl` | Số âm tiết model tự đếm. Hệ thống tự đếm lại, số này chỉ để đối chiếu | Không |
 | `delivery` | Nhãn ngữ điệu: hỏi, nhấn mạnh, nối câu... | Không |

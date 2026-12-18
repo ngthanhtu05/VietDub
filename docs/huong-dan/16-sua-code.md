@@ -131,7 +131,7 @@ Thêm hàm trong `create_app()`. Luôn lấy thư mục bằng `_safe_work()` đ
 | Khởi tạo | `GET /api/bootstrap`, `POST /api/config` |
 | Dự án | `GET` và `DELETE /api/project/{vid}`, `POST .../config` |
 | Sửa nội dung | `POST .../sentences`, `.../source`, `.../phonemes` |
-| Dịch | `POST .../regenerate-prompt`, `.../import-reply`, `.../save-terms` |
+| Dịch | `POST .../regenerate-prompt`, `.../import-reply` |
 | Sửa QC | `GET .../qc-fix-prompt`, `POST .../apply-partial` |
 | Nghe thử | `POST .../preview-mix` |
 | Xuất bản | `GET .../publish-prompt`, `POST .../apply-publish`, `.../publish-pack` |

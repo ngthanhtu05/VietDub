@@ -478,11 +478,11 @@ def qc_complete(entry: dict, qc: dict) -> bool:
 class Synth:
     """Đọc các câu vào một thư mục, có index để không đọc lại câu không đổi."""
 
-    def __init__(self, cfg: dict, root: Path, work: Path, glossary: list[dict]):
+    def __init__(self, cfg: dict, root: Path, work: Path, readings: list[dict]):
         self.cfg = cfg
         self.root = root
         self.work = work
-        self.glossary = glossary
+        self.readings = readings
         self.engine = make_engine(cfg, root, work)
         self.seed = cfg.get(self.engine.name, {}).get("seed")
         qc = cfg.get("qc", {})
@@ -500,7 +500,7 @@ class Synth:
         if getattr(self.engine, "bilingual", False):
             # VieNeu v3 Turbo tự đọc tiếng Anh song ngữ: giữ nguyên tiếng Anh, sửa các cụm dễ bị sea-g2p Việt hóa sai
             return normalize_bilingual(vi)
-        return normalize(vi, self.glossary, acronyms=bool(self.cfg.get("spell_acronyms", True)),
+        return normalize(vi, self.readings, acronyms=bool(self.cfg.get("spell_acronyms", True)),
                          lowercase=self.engine.lowercase)
 
     def _syllables(self, text: str) -> int:
@@ -784,13 +784,13 @@ def text_hash(text: str) -> str:
 
 
 def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
-        cfg_translate: dict | None = None, topic: str | None = None,
+        cfg_translate: dict | None = None,
         cfg_prosody: dict | None = None) -> None:
     from dub.translate import load_tts_readings
 
     rows = read_json(work / "translated.json")
     shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
-    synth = Synth(cfg, root, work, load_tts_readings(root, topic, work=work))
+    synth = Synth(cfg, root, work, load_tts_readings(root, work=work))
     if cfg_align and cfg_translate:
         from dub.align import pre_shorten
 

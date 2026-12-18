@@ -358,9 +358,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     from dub.mix import WEAK_BACKGROUND_VOLUME
     from dub.prosody import DELIVERY_BIAS, delivery_for, infer_speaker_gender
     from dub.publish import apply_publish_llm, export_publish_prompt, run_publish_pack
-    from dub.translate import (STYLE_PRESETS, apply_partial_reply, available_topics, export_manual_prompt,
-                               export_qc_fix_prompt, import_manual_reply, load_terms, normalize_style_config,
-                               save_rows, save_terms_to_glossary)
+    from dub.translate import (STYLE_PRESETS, apply_partial_reply, build_manual_prompt, export_manual_prompt,
+                               export_qc_fix_prompt, import_manual_reply, normalize_style_config, save_rows)
     from dub.tts import audit_terms, effective_text, list_vieneu_voices_meta
 
     app_root = (root or ROOT).resolve()
@@ -406,11 +405,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "dynamic_timeline": bool((cfg.get("align") or {}).get("dynamic_timeline", True)),
                 "prosody_enabled": bool((cfg.get("prosody") or {}).get("enabled", True)),
                 "style": normalize_style_config((cfg.get("translate") or {}).get("style")).get("preset", "auto"),
-                "topic": str(cfg.get("topic") or ""),
             },
             "voices": voices,
             "style_presets": [{"id": k, "label": v["label"]} for k, v in STYLE_PRESETS.items()],
-            "topics": available_topics(app_root),
             "projects": list_projects(_work_root()),
             "job": jobs.status(),
         }
@@ -527,9 +524,18 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                                             else (cfg.get("mix") or {}).get("weak_background_volume",
                                                                             WEAK_BACKGROUND_VOLUME)),
             "style": normalize_style_config(proj_ov.get("style") or (cfg.get("translate") or {}).get("style")).get("preset", "auto"),
-            "topic": str(proj_ov.get("topic") if proj_ov.get("topic") is not None else (cfg.get("topic") or "")),
             "has_override": bool(proj_ov),
         }
+        prompt_text = prompt_p.read_text(encoding="utf-8") if prompt_p.exists() else ""
+        if '\n- "terms":' in prompt_text or "THUẬT NGỮ BẮT BUỘC:" in prompt_text:
+            # Hiển thị mẫu mới cho dự án cũ, không ghi đè file khi người dùng chỉ xem.
+            prompt_text = ""
+            if sentences and (not mismatch or pending) and (app_root / "prompts/manual_translate.md").is_file():
+                project_cfg = apply_project_config(cfg, work)
+                prompt_text = build_manual_prompt(
+                    work, app_root, sentences, translation_timing(work, project_cfg),
+                    only_ids=pending or None, engine="vieneu", style=(project_cfg.get("translate") or {}).get("style"),
+                )
         med_f0 = (prosody.get("baseline") or {}).get("median_f0_hz") if prosody else None
         disk_bytes, _ = project_disk_usage(work)
         return {
@@ -547,11 +553,10 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "prosody": {"baseline": prosody.get("baseline"), "styles": prosody.get("style_counts")} if prosody else None,
             "speaker_gender": infer_speaker_gender(med_f0),
             "project_config": eff_proj_cfg,
-            "terms_count": len(load_terms(work)),
             "terms_audit": terms,
             "phonemes": phonemes,
             "youtube_meta": yt_meta,
-            "prompt_text": prompt_p.read_text(encoding="utf-8") if prompt_p.exists() else "",
+            "prompt_text": prompt_text,
             "reply_text": reply_text,
             "flags": {
                 "has_dubbed": status["has_dubbed"],
@@ -579,8 +584,6 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                     updates["weak_background_volume"] = round(max(0.0, min(1.5, float(body["weak_background_volume"]))), 2)
                 if "style" in body and body.get("style") is not None:
                     updates["style"] = str(body["style"]).strip()
-                if "topic" in body:
-                    updates["topic"] = str(body.get("topic") or "").strip()
                 saved = save_project_config(work, updates) if updates else load_project_config(work)
                 return {"ok": True, "project_config": saved}
         except WorkLockError as exc:
@@ -689,7 +692,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                     shutil.copyfile(path, work / "sentences.prev.json")
                     write_json(path, sentences)
                 cfg = apply_project_config(_load_cfg(), work)
-                export_manual_prompt(work, app_root, translation_timing(work, cfg), cfg.get("topic"),
+                export_manual_prompt(work, app_root, translation_timing(work, cfg),
                                      engine="vieneu", style=(cfg.get("translate") or {}).get("style"))
                 return {"ok": True}
         except WorkLockError as exc:
@@ -733,50 +736,20 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 updates: dict[str, Any] = {}
                 if "style" in body and body.get("style") is not None:
                     updates["style"] = str(body["style"]).strip() or "auto"
-                if "topic" in body:
-                    updates["topic"] = str(body.get("topic") or "").strip()
                 if updates:
                     proj_ov = save_project_config(work, updates)
                 eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
-                eff_topic = proj_ov.get("topic") if "topic" in proj_ov else (cfg.get("topic") or None)
                 prompt_p, _ = export_manual_prompt(
-                    work, app_root, align_cfg=translation_timing(work, apply_project_config(cfg, work)), topic=eff_topic or None,
+                    work, app_root, align_cfg=translation_timing(work, apply_project_config(cfg, work)),
                     engine="vieneu", style=eff_style,
                 )
                 return {
                     "ok": True,
                     "prompt_text": prompt_p.read_text(encoding="utf-8"),
                     "style": normalize_style_config(eff_style).get("preset", "auto"),
-                    "topic": str(eff_topic or ""),
                 }
         except WorkLockError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/project/{vid}/save-terms")
-    def api_save_terms(vid: str, body: dict = Body(default={})):
-        try:
-            work = _safe_work(_work_root(), vid)
-            if not (work / "terms.json").exists():
-                raise FileNotFoundError("Chưa có terms.json — hãy nhập JSON bản dịch trước.")
-            topic = str(body.get("topic") or "").strip()
-            if topic:
-                safe_name = re.sub(r"[^A-Za-z0-9_-]", "", topic)
-                if not safe_name:
-                    raise ValueError("Tên chủ đề glossary không hợp lệ.")
-                target = app_root / "glossaries" / f"{safe_name}.csv"
-            else:
-                target = app_root / "glossary.csv"
-            res = save_terms_to_glossary(work, target, overwrite=bool(body.get("overwrite", False)))
-            return {
-                "ok": True,
-                "added": res["added"],
-                "updated": res["updated"],
-                "skipped": res["skipped"],
-                "total": res["total"],
-                "target": str(res["path"].relative_to(app_root)),
-            }
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -791,10 +764,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 cfg = _load_cfg()
                 proj_ov = load_project_config(work)
                 eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
-                eff_topic = proj_ov.get("topic") if "topic" in proj_ov else (cfg.get("topic") or None)
                 res = import_manual_reply(
                     work, app_root, reply_path=reply_p,
-                    align_cfg=translation_timing(work, apply_project_config(cfg, work)), topic=eff_topic or None, engine="vieneu",
+                    align_cfg=translation_timing(work, apply_project_config(cfg, work)), engine="vieneu",
                     style=eff_style,
                 )
                 rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if res.get("ok") else None

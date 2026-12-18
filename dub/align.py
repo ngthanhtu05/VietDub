@@ -413,7 +413,7 @@ def pre_shorten(work: Path, rows: list[dict], synth, cfg_align: dict, cfg_transl
 # ---------------------------------------------------------------- khâu căn thời gian
 
 def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: Path,
-        topic: str | None = None, cfg_prosody: dict | None = None) -> None:
+        cfg_prosody: dict | None = None) -> None:
     from dub.tts import Synth, effective_text, text_hash
     from dub.translate import load_tts_readings
 
@@ -432,7 +432,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
     total = float(meta["duration"])
     shortened_path = work / "shortened.json"
     shortened = read_json(shortened_path) if shortened_path.exists() else {}
-    synth = Synth(cfg_tts, root, work, load_tts_readings(root, topic, work=work))
+    synth = Synth(cfg_tts, root, work, load_tts_readings(root, work=work))
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True):
         from dub.prosody import analyze_video_prosody

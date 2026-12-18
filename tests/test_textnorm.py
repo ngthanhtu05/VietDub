@@ -34,13 +34,14 @@ def test_normalize_units_and_currency():
     assert normalize("Đây là lần thứ 4") == "Đây là lần thứ tư"
 
 
-def test_acronyms_and_glossary():
-    glossary = [{"en": "Nvidia", "vi": "Nvidia", "doc_la": "en vi đi a"}]
-    assert normalize("GPU của Nvidia", glossary) == "gi pi diu của en vi đi a"
+def test_acronyms_and_readings():
+    readings = [{"term": "Nvidia", "doc_la": "en vi đi a"}]
+    assert normalize("GPU của Nvidia", readings) == "gi pi diu của en vi đi a"
     assert normalize("AI rất mạnh", acronyms=False) == "AI rất mạnh"
-    assert apply_readings("dùng nvidia", glossary) == "dùng en vi đi a"
+    assert apply_readings("dùng nvidia", readings) == "dùng en vi đi a"
+    assert apply_readings("tác tử", [{"en":"agent", "vi":"tác tử", "doc_la":"ây giừn"}]) == "tác tử"
     # không thay một phần của từ khác
-    assert apply_readings("Nvidiax", glossary) == "Nvidiax"
+    assert apply_readings("Nvidiax", readings) == "Nvidiax"
 
 
 def test_cleanup_and_lowercase():
@@ -54,15 +55,15 @@ def test_count_syllables():
 
 
 def test_camel_case_file_extensions_and_upper_words():
-    glossary = [{"term": "agents", "doc_la": "ây giừn"}, {"term": "electron", "doc_la": "i lếch tron"},
+    readings = [{"term": "agents", "doc_la": "ây giừn"}, {"term": "electron", "doc_la": "i lếch tron"},
                 {"term": "main", "doc_la": "mên"}]
     # AGENTS.md không bị đánh vần từng chữ cái và đọc rõ đuôi .md
-    out = normalize("file AGENTS.md và README.md", glossary, lowercase=True)
+    out = normalize("file AGENTS.md và README.md", readings, lowercase=True)
     assert "ây giừn chấm em đi" in out
     assert "ây gi i en ti ét" not in out
     assert "chấm em đi" in out
     # Tách camelCase/PascalCase trước khi hạ chữ thường và áp dụng từ điển cho từ con
-    assert normalize("thư mục ElectronMain và useEffect", glossary, lowercase=True) == "thư mục i lếch tron mên và use effect"
+    assert normalize("thư mục ElectronMain và useEffect", readings, lowercase=True) == "thư mục i lếch tron mên và use effect"
     # Viết tắt thật sự (không nguyên âm hoặc <=4 chữ) vẫn đánh vần
     assert normalize("giao thức HTTPS và GPU") == "giao thức ếch ti ti pi ét và gi pi diu"
 

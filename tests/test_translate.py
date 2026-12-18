@@ -42,7 +42,7 @@ def test_translate_all_keeps_ids_and_recovers_missing(tmp_path):
     sentences = [{"id": i, "start": i * 2.0, "end": i * 2.0 + 1.5, "text": f"Sentence {i}."} for i in range(1, 8)]
     llm = FakeLLM()
     cfg = {"block_size": 3, "context_sentences": 2, "edit_pass": True, "provider": "fake"}
-    rows = translate_all(llm, sentences, {"summary": "test"}, [{"en": "API", "vi": "API", "doc_la": ""}], cfg,
+    rows = translate_all(llm, sentences, {"summary": "test"}, cfg,
                          tmp_path / "cache.json")
     assert [r["id"] for r in rows] == list(range(1, 8))
     assert all(r["vi_draft"] == f"VI:Sentence {r['id']}." for r in rows)
@@ -51,20 +51,21 @@ def test_translate_all_keeps_ids_and_recovers_missing(tmp_path):
     assert any("EN: Sentence 3." in c for c in llm.calls)
     # chạy lại: dùng bộ nhớ đệm, không gọi thêm
     n = len(llm.calls)
-    translate_all(llm, sentences, {"summary": "test"}, [{"en": "API", "vi": "API", "doc_la": ""}], cfg,
+    translate_all(llm, sentences, {"summary": "test"}, cfg,
                   tmp_path / "cache.json")
     assert len(llm.calls) == n
 
 
-def test_prompt_contains_glossary_and_profile(tmp_path):
+def test_translation_and_edit_use_profile_but_ignore_obsolete_mappings(tmp_path):
     sentences = [{"id": 1, "start": 0, "end": 1, "text": "Hello."}]
     llm = FakeLLM(drop_first=False)
     profile = {"summary": "Video về GPU", "address": {"speaker": "mình", "audience": "các bạn"},
                "glossary": [{"en": "shader", "vi": "shader", "note": "giữ nguyên"}]}
-    translate_all(llm, sentences, profile, [{"en": "GPU", "vi": "GPU", "doc_la": "gi pi diu"}],
-                  {"block_size": 10, "edit_pass": False}, tmp_path / "c.json")
+    translate_all(llm, sentences, profile, {"block_size": 10, "edit_pass": True}, tmp_path / "c.json")
     prompt = llm.calls[0]
-    assert "GPU → GPU" in prompt and "shader → shader (giữ nguyên)" in prompt
+    assert len(llm.calls) == 2
+    assert all("shader" not in p and "THUẬT NGỮ BẮT BUỘC" not in p for p in llm.calls)
+    assert "Video về GPU" in prompt
     assert "speaker: mình" in prompt
     assert re.search(
         r'\{"id": 1, "sec": 1(\.0)?, "min_syllables": \d+, "target_syllables": \d+, "max_syllables": \d+, "en": "Hello\."\}',
@@ -86,8 +87,23 @@ def test_render_single_pass_parse_json_backticks_and_carry_meta(tmp_path):
     # translate_all giữ lại pause_type / pause_after / speaker cho GĐ 6
     sents = [{"id": 1, "start": 0.0, "end": 2.0, "text": "Hello.",
               "pause_after": 1.1, "pause_type": "topic_shift", "speaker": "A"}]
-    rows = translate_all(FakeLLM(drop_first=False), sents, {"summary": "t"}, [],
+    rows = translate_all(FakeLLM(drop_first=False), sents, {"summary": "t"},
                          {"block_size": 10, "edit_pass": False, "provider": "fake"}, tmp_path / "c.json")
     assert rows[0]["pause_type"] == "topic_shift"
     assert rows[0]["pause_after"] == 1.1
     assert rows[0]["speaker"] == "A"
+
+
+def test_profile_ignores_unrequested_mapping_from_model(tmp_path):
+    from dub.translate import ROOT, run_profile
+
+    class ProfileModel:
+        name = "fake"
+
+        def generate(self, prompt):
+            return json.dumps({"tone": "thân mật", "glossary": [{"en": "go", "vi": "đi"}]})
+
+    (tmp_path / "sentences.json").write_text('[{"text":"Go."}]', encoding="utf-8")
+    run_profile(tmp_path, {}, ROOT, client=ProfileModel())
+    profile = json.loads((tmp_path / "profile.json").read_text(encoding="utf-8"))
+    assert profile["tone"] == "thân mật" and "glossary" not in profile

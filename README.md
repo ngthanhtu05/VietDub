@@ -66,7 +66,6 @@ Tùy chọn hay dùng:
 | Tùy chọn | Tác dụng |
 | --- | --- |
 | `--no-keep-music` / `--mode thuyet_minh` | Không tách nhạc nền (bỏ qua Demucs), hạ âm gốc còn 12%. Mặc định `long_tieng`: tách giọng gốc bằng Demucs, giữ nhạc nền stereo và tự hạ nhẹ nhạc khi giọng Việt đang nói |
-| `--topic tech` | Nạp thêm glossary theo chủ đề trong `glossaries/` (`tech`, `finance`, `science`; có thể ghép nhiều chủ đề như `tech,science`) |
 | `--voice "Trúc Ly"` | Chọn giọng VieNeu có sẵn cho lần chạy này (xem danh sách: `python -m dub voices`) |
 | `--provider ollama` | Dịch offline bằng Ollama thay cho Gemini (cài Ollama, `ollama pull qwen2.5:7b`) |
 | `--provider manual` | Dịch thủ công bằng ChatGPT/Claude web (không cần API key), dùng kèm `export-translate` và `import-translate` |
@@ -86,7 +85,7 @@ khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần 
 | 2. Tách nhạc nền | `dub/separate.py` | `stems/vocals.wav`, `stems/no_vocals.wav` (chế độ `long_tieng`, chạy trước ASR để nhận dạng giọng sạch) |
 | 3. Nhận dạng | `dub/asr.py`, `dub/vad.py` | `asr.json`, `vad.json` (tự dùng `subs_en.vtt` bỏ qua Whisper nếu có phụ đề người làm) |
 | 4. Gom câu | `dub/segment.py` | `sentences.json` |
-| 5a. Hồ sơ video | `dub/translate.py` | `profile.json`: tóm tắt, giọng điệu, xưng hô, thuật ngữ |
+| 5a. Hồ sơ video | `dub/translate.py` | `profile.json`: tóm tắt, giọng điệu, xưng hô, đối tượng người xem |
 | 5b. Dịch + biên tập | `dub/translate.py`, `dub/llm.py` | `translated.json`, `out/vi_nhap.srt` để đọc nhanh |
 | 6. Đọc tiếng Việt | `dub/tts.py`, `dub/textnorm.py` | `tts/0001.wav`… (48 kHz) và `tts/index.json` |
 | Căn thời gian & GĐ 6–7 | `dub/align.py`, `dub/timeline.py`, `dub/prosody.py`, `dub/qc.py` | `timeline.json`, `qc_report.json`, `anchors.json`, `prosody.json`, `tts_fit/` (song song + cache) |
@@ -96,12 +95,10 @@ khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần 
 
 - **Sửa bản dịch**: mở `translated.json`, sửa trường `vi` của câu nào đó, chạy lại lệnh cũ. Chỉ những câu đã sửa
   được đọc lại; khâu căn thời gian và trộn chạy lại. Bản cũ được giữ ở `translated.prev.json` khi dịch lại.
-- **Sửa hồ sơ** (xưng hô, thuật ngữ): sửa `profile.json` rồi chạy lại; khâu dịch sẽ làm lại theo hồ sơ mới.
-- **Thuật ngữ dùng cho mọi video**: thêm vào `glossary.csv` (cột `en`, `vi`, `doc_la`). Cột `doc_la` là cách
-  TTS đọc, ví dụ `Nvidia,Nvidia,en vi đi a`. Có sẵn bộ glossary theo chủ đề trong `glossaries/` (dùng qua `--topic`)
-  và từ điển phát âm chung `pronunciation.csv` (tự áp cho TTS; `glossary.csv` luôn có độ ưu tiên cao nhất).
-- **Câu đọc sai, vấp**: xem `tts/index.json`: `heard` là lời Whisper nghe lại, `cer` là tỉ lệ sai, `qc_warning`
-  đánh dấu câu vẫn nghi lỗi sau khi đọc lại. Sửa chữ trong `translated.json` hoặc thêm cách đọc vào glossary.
+- **Cách dịch thuật ngữ** do LLM tự chọn theo ngữ cảnh và người xem của từng video. Bạn có thể sửa lời dịch trong **Lời thoại & QC**.
+- **Hồ sơ video** lưu cách xưng hô và giọng điệu. Sửa `profile.json` rồi chạy lại nếu muốn dịch tự động theo hồ sơ mới.
+- **Kiểm tra phát âm** bằng `python -m dub audit-terms "<video_id>" --preview`. Whisper nghe lại lời đọc và
+  đánh dấu câu vẫn nghi lỗi sau khi đọc lại. Sửa chữ trong `translated.json` hoặc chỉnh IPA trong `phonemes.json` của video.
 - **Câu bị đọc quá nhanh hoặc lệch giờ**: xem `align_log.txt`.
 
 ### Kiểm tra lời gốc và đồng bộ dự án

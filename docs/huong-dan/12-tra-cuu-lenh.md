@@ -24,7 +24,6 @@ Không có lệnh phụ thì chạy cả pipeline. `<nguồn>` là link YouTube,
 | `qc-report` | Xem báo cáo QC | Không |
 | `fix-qc` | Sửa hàng loạt câu trượt QC | Chỉ khi có `--run` |
 | `publish-pack` | Tạo thông tin đăng YouTube | Không |
-| `save-terms` | Lưu thuật ngữ vào glossary chung | Không |
 | `delete` | Xóa một dự án | Không |
 | `prepare-voice` | Chuẩn bị giọng mẫu của bạn | Có |
 | `measure-rate` | Đo tốc độ đọc | Có |
@@ -41,7 +40,6 @@ Mọi lệnh đều nhận các tùy chọn này:
 | `--mode long_tieng` hoặc `--mode thuyet_minh` | Chế độ trộn | Có |
 | `--keep-music` / `--no-keep-music` | Cách viết khác của `long_tieng` / `thuyet_minh` | Có |
 | `--style tutorial` | Phong cách dịch | Có |
-| `--topic tech,science` | Glossary theo chủ đề | Có |
 | `--provider manual` / `gemini` / `ollama` | Cách dịch | Không |
 | `--config <file>` | Dùng file cấu hình khác | Không |
 | `-v` | In nhật ký chi tiết | Không |
@@ -71,7 +69,7 @@ Mã kết thúc: `0` là thành công, `1` là lỗi, `130` là bạn bấm `Ctr
 ## `export-translate`
 
 ```powershell
-.venv\Scripts\python -m dub export-translate "<link>" --clip --style tutorial --topic tech
+.venv\Scripts\python -m dub export-translate "<link>" --clip --style tutorial
 ```
 
 Chạy khâu 1 đến 4, rồi ghi `manual/prompt.txt`. `--clip` sao chép prompt vào bộ nhớ tạm.
@@ -138,14 +136,6 @@ Liệt kê từ tiếng Anh trong bản dịch và cách đọc. Kết quả lư
 | `--llm` | Gọi Gemini hoặc Ollama. Không có tác dụng khi provider là `manual` |
 | `--export-prompt` | Xuất prompt để dán vào ChatGPT, Claude |
 | `--apply` | Nhập câu trả lời từ `manual/publish_reply.txt` |
-
-## `save-terms`
-
-```powershell
-.venv\Scripts\python -m dub save-terms "<id>" --topic tech
-```
-
-Chép `terms.json` của video vào glossary. Có `--topic` thì ghi vào `glossaries/<chủ đề>.csv`, không thì ghi vào `glossary.csv`. `--to <file>` chọn file khác. `--overwrite` cho phép thay bản dịch đã có.
 
 ## `delete`
 

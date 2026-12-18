@@ -162,8 +162,6 @@ VietDub/
 ├── start.bat              nhấp đúp để mở giao diện web
 ├── requirements.txt       danh sách thư viện
 ├── constraints.txt        khóa phiên bản PyTorch và transformers
-├── glossary.csv           thuật ngữ dùng cho mọi video
-├── glossaries/            thuật ngữ theo chủ đề: tech, finance, science
 ├── phonemes_en.csv        cách phát âm (IPA) từ tiếng Anh, dùng cho mọi video
 ├── pronunciation.csv      cách đọc phiên âm kiểu Việt (mặc định không dùng, xem bài 08)
 ├── prompts/               các mẫu prompt gửi cho LLM

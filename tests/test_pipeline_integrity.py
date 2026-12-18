@@ -416,3 +416,32 @@ def test_partial_qc_edits_only_offer_outstanding_lines(tmp_path):
     write_json(tmp_path / "qc_report.json", {"segments":[{"id":i, "manual_review":True} for i in [1,2]]})
     translate.apply_partial_reply(tmp_path, cli.ROOT, '[{"id":1,"vi":"Chào bạn."}]')
     assert translate.export_qc_fix_prompt(tmp_path, cli.ROOT)["flagged_ids"] == [2]
+
+
+@pytest.mark.parametrize("change", ["none", "source", "profile", "redo", "incomplete"])
+def test_old_automatic_translation_reused_only_if_complete_and_current(tmp_path, monkeypatch, change):
+    work = tmp_path / "sample"
+    write_json(work / "sentences.json", [dict(id=1, text="Hi.", start=0, end=2)])
+    write_json(work / "profile.json", {"tone": "casual"})
+    dst = work / "translated.json"
+    write_json(dst, [dict(id=1, en="Hi.", vi="Chào bạn.", start=0, end=2)])
+    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace(provider="gemini"))
+    stage = next(s for s in cli.build_stages("sample", work, cfg) if s.name == "translate")
+    stored = cli._stamp(stage, tmp_path)
+    stored["inputs"]["glossary.csv"] = [40, 123]
+    stored["config"] = "previous"
+    write_json(work / "stages.json", {"translate": stored})
+    if change == "source":
+        write_json(work / "sentences.json", [dict(id=1, text="Bye.", start=0, end=2)])
+    if change == "profile":
+        write_json(work / "profile.json", {"tone": "formal lecture"})
+    if change == "incomplete":
+        write_json(dst, [])
+    stage.run = lambda: write_json(dst, [dict(id=1, vi="Dịch lại.")])
+    monkeypatch.setattr(cli, "build_stages", lambda *a: [stage])
+    monkeypatch.setattr(cli, "setup_logging", lambda *a: None)
+    args = SimpleNamespace(source="sample", verbose=False, redo=["translate"] if change == "redo" else [],
+                           redo_from=None, until="translate")
+    assert cli._run_pipeline_locked(args, cfg, tmp_path, work) == 0
+    assert read_json(dst)[0]["vi"] == ("Chào bạn." if change == "none" else "Dịch lại.")
+    assert read_json(work / "stages.json")["translate"] == cli._stamp(stage, tmp_path)

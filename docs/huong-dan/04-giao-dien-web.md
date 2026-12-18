@@ -180,7 +180,7 @@ Bấm **Lưu lời gốc và tạo prompt**. Mốc thời gian được giữ ng
 
 ### Cột trái: dịch theo ba số
 
-**① Prompt dịch thủ công.** Chọn phong cách và glossary, bấm **Tạo lại Prompt** để áp dụng, rồi **Sao chép prompt**.
+**① Prompt dịch thủ công.** Chọn phong cách dịch, bấm **Tạo lại Prompt** để áp dụng, rồi **Sao chép prompt**.
 
 **② Dán JSON trả về.** Dán vào ô, rồi chọn:
 
@@ -191,7 +191,7 @@ Bấm **Lưu lời gốc và tạo prompt**. Mốc thời gian được giữ ng
 
 Nếu thông báo "Còn thiếu n câu", hãy dán phần bổ sung nối vào cuối ô rồi nhập lại.
 
-**Lưu n thuật ngữ** chép bảng thuật ngữ của video này vào glossary dùng chung, để video sau nhất quán.
+LLM chọn cách dịch theo ngữ cảnh của video. Nếu muốn đổi cách dùng từ, bạn có thể sửa từng câu trong **Lời thoại & QC**.
 
 ### Cột phải: kiểm tra phát âm
 

@@ -8,8 +8,6 @@ ffmpeg: null
 
 # Chế độ trộn: long_tieng (tách giọng gốc bằng Demucs, giữ nhạc nền + tự hạ nhạc khi nói) hoặc thuyet_minh (giữ âm gốc nhỏ 12%)
 mode: long_tieng
-# Chủ đề glossary trong glossaries/ (ví dụ: tech, finance, science; có thể ghi nhiều chủ đề cách nhau bằng dấu phẩy)
-topic: null
 
 download:
   # Ưu tiên H.264 để mp4 mở được ở mọi trình phát
@@ -33,7 +31,7 @@ asr:
   initial_prompt: "Hello, and welcome back. Today, we're going to talk about it. Let's get started!"
   use_human_subtitles: true  # nếu YouTube có phụ đề tiếng Anh do người làm (subs_en.vtt) thì dùng luôn, bỏ qua Whisper
   use_vocals: true           # khi có stems/vocals.wav (tách Demucs trước ASR ở chế độ long_tieng), ưu tiên nhận dạng trên giọng sạch
-  hint_from_meta: true       # ghép tiêu đề video và thuật ngữ trong glossary.csv vào câu mồi cho Whisper
+  hint_from_meta: true       # ghép tiêu đề video vào câu mồi cho Whisper
   vad:
     enabled: true              # dùng Silero VAD lấy timestamp giọng nói thực tế (lưu work/<id>/vad.json)
     threshold: 0.5             # ngưỡng phát hiện giọng nói (0.3–0.7)
