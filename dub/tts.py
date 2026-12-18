@@ -155,8 +155,8 @@ def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list
     from dub.translate import load_ipa_phonemes
 
     v = cfg.get("vieneu", {})
-    if (not v.get("use_ipa_dict", True) or v.get("use_pronunciation_dict") or
-            v.get("mode", "v3turbo") != "v3turbo" or not (work / "translated.json").exists()):
+    if (not v.get("use_ipa_dict", True) or v.get("mode", "v3turbo") != "v3turbo" or
+            not (work / "translated.json").exists()):
         return []
     old = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work)))
     new = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work, overrides=overrides)))
@@ -169,6 +169,15 @@ def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list
         if relevant_ipa(voice_text(text, old), old) != relevant_ipa(voice_text(text, new), new):
             changed.append(row["id"])
     return changed
+
+
+def reference_audio(cfg: dict, root: Path) -> Path | None:
+    """Chỉ dùng file giọng riêng nếu đã bật và chỉ định đường dẫn."""
+    if not cfg.get("vieneu", {}).get("use_ref_audio"):
+        return None
+    if not cfg.get("ref_audio"):
+        raise ValueError("Hãy đặt tts.ref_audio tới tệp ghi âm hoặc tắt tts.vieneu.use_ref_audio.")
+    return root / cfg["ref_audio"]
 
 
 class VieNeuEngine:
@@ -184,13 +193,10 @@ class VieNeuEngine:
         v = cfg.get("vieneu", {})
         self.mode = str(v.get("mode", "v3turbo"))
         self.voice = v.get("voice") or "Hải Đăng"
-        self.use_ref_audio = bool(v.get("use_ref_audio", False))
-        self.ref_audio = root / cfg.get("ref_audio", "voices/ref_vi.wav")
-        if self.use_ref_audio and not self.ref_audio.exists():
-            raise FileNotFoundError(
-                f"Đã bật tts.vieneu.use_ref_audio nhưng không thấy giọng mẫu {self.ref_audio}. "
-                f"Hãy chạy 'python -m dub prepare-voice <file>' hoặc đặt use_ref_audio: false để dùng giọng có sẵn."
-            )
+        self.ref_audio = reference_audio(cfg, root)
+        self.use_ref_audio = self.ref_audio is not None
+        if self.ref_audio is not None and not self.ref_audio.is_file():
+            raise FileNotFoundError(f"Không thấy giọng mẫu tại tts.ref_audio: {self.ref_audio}")
         self.device = str(v.get("device", "auto"))
         self.backend = str(v.get("backend", "auto"))
         self.precision = str(v.get("precision", "fp32"))
@@ -198,7 +204,7 @@ class VieNeuEngine:
         self.temperature = float(v.get("temperature", 0.68))
         self.repetition_penalty = float(v.get("repetition_penalty", 1.2))
         self.babble_retries = int(v.get("babble_retries", 2))
-        self.bilingual = (self.mode == "v3turbo") and not bool(v.get("use_pronunciation_dict", False))
+        self.bilingual = self.mode == "v3turbo"
         self.use_ipa_dict = bool(v.get("use_ipa_dict", True)) and self.bilingual
         raw_ipa = load_ipa_phonemes(root, work) if self.use_ipa_dict else {}
         self.raw_phonemes = raw_ipa
@@ -386,13 +392,6 @@ def voice_gender(voice_name: str | None, mode: str = "v3turbo") -> str | None:
     return None
 
 
-def make_engine(cfg: dict, root: Path, work: Path):
-    engine = cfg.get("engine", "vieneu")
-    if engine == "vieneu":
-        return VieNeuEngine(cfg, root, work)
-    raise ValueError(f"tts.engine không hợp lệ: {engine} (chỉ hỗ trợ vieneu)")
-
-
 # ---------------------------------------------------------------- kiểm tra chất lượng
 
 def _plain(text: str) -> str:
@@ -478,12 +477,11 @@ def qc_complete(entry: dict, qc: dict) -> bool:
 class Synth:
     """Đọc các câu vào một thư mục, có index để không đọc lại câu không đổi."""
 
-    def __init__(self, cfg: dict, root: Path, work: Path, readings: list[dict]):
+    def __init__(self, cfg: dict, root: Path, work: Path):
         self.cfg = cfg
         self.root = root
         self.work = work
-        self.readings = readings
-        self.engine = make_engine(cfg, root, work)
+        self.engine = VieNeuEngine(cfg, root, work)
         self.seed = cfg.get(self.engine.name, {}).get("seed")
         qc = cfg.get("qc", {})
         self.qc_key = hashlib.sha256(json.dumps(qc, sort_keys=True).encode()).hexdigest()[:16]
@@ -500,8 +498,7 @@ class Synth:
         if getattr(self.engine, "bilingual", False):
             # VieNeu v3 Turbo tự đọc tiếng Anh song ngữ: giữ nguyên tiếng Anh, sửa các cụm dễ bị sea-g2p Việt hóa sai
             return normalize_bilingual(vi)
-        return normalize(vi, self.readings, acronyms=bool(self.cfg.get("spell_acronyms", True)),
-                         lowercase=self.engine.lowercase)
+        return normalize(vi, lowercase=self.engine.lowercase)
 
     def _syllables(self, text: str) -> int:
         if getattr(self.engine, "bilingual", False):
@@ -786,11 +783,10 @@ def text_hash(text: str) -> str:
 def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
         cfg_translate: dict | None = None,
         cfg_prosody: dict | None = None) -> None:
-    from dub.translate import load_tts_readings
 
     rows = read_json(work / "translated.json")
     shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
-    synth = Synth(cfg, root, work, load_tts_readings(root, work=work))
+    synth = Synth(cfg, root, work)
     if cfg_align and cfg_translate:
         from dub.align import pre_shorten
 
@@ -878,7 +874,7 @@ SAMPLE_SENTENCES = [
 def measure_rate(cfg: dict, root: Path) -> float:
     """Cho TTS đọc 20 câu mẫu rồi chia tổng số âm tiết cho tổng thời gian."""
     work = root / "work" / "_rate"
-    synth = Synth({**cfg, "qc": {"duration_check": False, "whisper": False}}, root, work, [])
+    synth = Synth({**cfg, "qc": {"duration_check": False, "whisper": False}}, root, work)
     jobs = [{"id": i + 1, "text": synth.normalize(s), "speed": 1.0} for i, s in enumerate(SAMPLE_SENTENCES)]
     index = synth.ensure(jobs)
     syl = sum(e["syllables"] for e in index.values())
@@ -923,7 +919,7 @@ def _is_english_term(tok: str, known_lower: set[str]) -> bool:
 def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) -> dict:
     """Quét toàn bộ thuật ngữ tiếng Anh trong translated.json bằng sea-g2p + bảng IPA hiện tại,
     phát hiện từ bị Việt hóa sai, bất nhất quán IPA giữa các câu, hoặc lệch số nhiều/chính tả."""
-    from dub.translate import load_ipa_phonemes, load_video_readings
+    from dub.translate import load_ipa_phonemes
 
     trans_path = work / "translated.json"
     if not trans_path.exists():
@@ -933,8 +929,7 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
     raw_ipa = load_ipa_phonemes(root, work)
     raw_ipa_lower = {k.lower() for k in raw_ipa}
     expanded_ipa = voice_ipa(expand_phoneme_keys(raw_ipa))
-    vid_readings = {r.get("term", "").lower() for r in load_video_readings(work) if r.get("term")}
-    known_lower = raw_ipa_lower | set(expanded_ipa.keys()) | vid_readings
+    known_lower = raw_ipa_lower | set(expanded_ipa)
 
     try:
         from vieneu_utils.phonemize_text import _get_normalizer, phonemize_text_with_emotions
@@ -946,7 +941,7 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
         phonemize_text_with_emotions = None
         has_g2p = False
 
-    # Nhóm theo dạng chữ thường, đồng thời ưu tiên cụm nhiều từ có trong bảng IPA/readings
+    # Nhóm theo dạng chữ thường, đồng thời ưu tiên cụm nhiều từ có trong bảng IPA
     multi_phrases = sorted([k for k in known_lower if " " in k], key=len, reverse=True)
     term_stats: dict[str, dict] = {}
 
@@ -1041,8 +1036,7 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
     if preview and items:
         import numpy as np
 
-        vcfg = {**cfg_tts, "engine": "vieneu"}
-        eng = VieNeuEngine(vcfg, root, work)
+        eng = VieNeuEngine(cfg_tts, root, work)
         try:
             eng.load()
             terms_to_read = [normalize_bilingual(it["term"]) for it in items]
@@ -1067,39 +1061,3 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
     }
     write_json(work / "terms_audit.json", report)
     return report
-
-
-def prepare_voice(src: Path, root: Path, cfg: dict, start: float | None = None, end: float | None = None) -> None:
-    """Đổi file ghi âm thành voices/ref_vi.wav (mono 24 kHz) và nhờ Whisper chép lời vào ref_vi.txt."""
-    from dub.utils import run_ffmpeg
-
-    out_wav = root / cfg.get("ref_audio", "voices/ref_vi.wav")
-    out_txt = root / cfg.get("ref_text", "voices/ref_vi.txt")
-    out_wav.parent.mkdir(parents=True, exist_ok=True)
-    args = []
-    if start is not None:
-        args += ["-ss", f"{start:.3f}"]
-    if end is not None:
-        args += ["-to", f"{end:.3f}"]
-    tmp = out_wav.with_name("ref_tmp.wav")
-    try:
-        run_ffmpeg([*args, "-i", src, "-ac", "1", "-ar", str(SR), "-af", "highpass=f=70,loudnorm=I=-20:TP=-2", tmp],
-                   "chuyển giọng mẫu")
-        wav, sr = read_wav(tmp)
-    finally:
-        tmp.unlink(missing_ok=True)
-    wav = trim_silence(wav, sr, pad=0.15)
-    dur = wav.size / sr
-    if dur > 12:
-        log.warning("Giọng mẫu dài %.1f giây; nên cắt còn 5–10 giây bằng --start/--end, cắt ở chỗ ngắt câu.", dur)
-    elif dur < 3:
-        log.warning("Giọng mẫu chỉ %.1f giây, quá ngắn; nên 5–10 giây.", dur)
-    write_wav(out_wav, wav, sr)
-    listener = Listener(cfg.get("qc", {}).get("whisper_model", "large-v3-turbo"), beam_size=5)
-    try:
-        text = listener.transcribe(out_wav)
-    finally:
-        listener.unload()
-    out_txt.write_text(text.strip() + "\n", encoding="utf-8")
-    log.info("Đã lưu %s (%.1f giây) và %s:\n  \"%s\"\nHãy mở %s, sửa cho đúng từng chữ bạn đã đọc.",
-             out_wav, dur, out_txt, text.strip(), out_txt)

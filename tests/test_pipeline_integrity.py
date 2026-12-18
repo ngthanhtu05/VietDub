@@ -25,7 +25,7 @@ def test_prompt_and_import_respect_spill_and_smart_pause(tmp_path):
     assert [s["max_syllables"] for s in lines] == [11, 2]
     assert lines[1]["min_syllables"] <= lines[1]["target_syllables"] <= 2
     write_json(reply, [{"id": 1, "vi": "Nó chạy."}, {"id": 2, "vi": "Hẹn gặp lần sau!"}])
-    res = translate.import_manual_reply(tmp_path, cli.ROOT, align_cfg=ac, engine="vieneu")
+    res = translate.import_manual_reply(tmp_path, cli.ROOT, align_cfg=ac)
     assert res["length_fix"]["long"] == [2]
     assert res["over_budget"][0]["max_syllables"] == 2
 
@@ -66,7 +66,7 @@ def test_suspect_tail_quarantined_but_normal_repetition_kept(tmp_path):
 def test_ipa_cache_is_scoped_to_words_phrases_and_aliases(tmp_path):
     def keys(ipa):
         write_json(tmp_path / "phonemes.json", ipa)
-        synth = tts.Synth({"vieneu": {}}, tmp_path, tmp_path, [])
+        synth = tts.Synth({"vieneu": {}}, tmp_path, tmp_path)
         return [synth._key(synth.normalize(t), 1.0)
                 for t in ["Carbon!", "Carbonate", "Không thay đổi.", "DeepMind", "Deep Mind."]]
     old = keys({"Carbon": "kˈɑːbən", "DeepMind": "dˈiːp mˈaɪnd"})
@@ -77,7 +77,7 @@ def test_ipa_cache_is_scoped_to_words_phrases_and_aliases(tmp_path):
 
 def test_cached_wave_is_checked_after_interrupted_whisper(tmp_path, monkeypatch):
     cfg = {"qc": {"whisper": True, "duration_check": False, "retries": 0}}
-    synth = tts.Synth(cfg, tmp_path, tmp_path, [])
+    synth = tts.Synth(cfg, tmp_path, tmp_path)
     job = {"id": 1, "text": "Xin chào các bạn"}
     path = tmp_path / "tts" / "0001.wav"
     path.parent.mkdir()
@@ -182,14 +182,14 @@ def test_legacy_cache_can_be_reused_after_ipa_change(tmp_path, monkeypatch):
 
     cfg = {"qc": {"whisper": False, "duration_check": False}}
     write_json(tmp_path / "phonemes.json", {"Carbon": "kˈɑːbən"})
-    original = tts.Synth(cfg, tmp_path, tmp_path, [])
+    original = tts.Synth(cfg, tmp_path, tmp_path)
     text = "Một câu không có từ này."
     key = hashlib.sha256(f"{original.engine.signature()}|{text}|1.000".encode()).hexdigest()[:16]
     write_json(tmp_path / "tts/index.json", {"1": dict(text=text, duration=1, syllables=6, key=key)})
     write_json(tmp_path / "translated.json", [{"id":1, "start":0, "end":1, "en":"Line.", "vi":text}])
     (tmp_path / "tts/0001.wav").write_bytes(b"old")
     translate.apply_partial_reply(tmp_path, tmp_path, '{"phonemes": {"Carbon": "kˈɪbən"}}')
-    synth = tts.Synth(cfg, tmp_path, tmp_path, [])
+    synth = tts.Synth(cfg, tmp_path, tmp_path)
     monkeypatch.setattr(synth, "_gen", lambda *a, **kw: pytest.fail("Reread unchanged line"))
     assert synth.ensure([{"id": 1, "text": text}])["1"]["duration"] == 1
 
@@ -283,12 +283,12 @@ def test_auto_translate_keeps_unaffected_edits_in_same_block(tmp_path):
 
 
 def test_ipa_syllables_and_numbers_used_for_length_and_synthesis(tmp_path):
-    synth = tts.Synth({"vieneu": {}}, cli.ROOT, tmp_path, [])
+    synth = tts.Synth({"vieneu": {}}, cli.ROOT, tmp_path)
     assert synth._syllables(synth.normalize("2 JWT")) == 6  # hai + J + double-u + T
     assert synth._syllables(synth.normalize("CRUD")) == 1
     write_json(tmp_path / "sentences.json", [dict(id=1, start=0, end=1, text="Two JWT.")])
     write_json(tmp_path / "manual/reply.txt", [dict(id=1, vi="2 JWT")])
-    res = translate.import_manual_reply(tmp_path, cli.ROOT, engine="vieneu",
+    res = translate.import_manual_reply(tmp_path, cli.ROOT,
                                         align_cfg={"syllables_per_second": 4.7, "max_spill": 0})
     assert res["length_fix"]["long"] == [1]
 
@@ -300,7 +300,7 @@ def test_automatic_preflight_expands_only_high_risk_sentences(tmp_path):
             return '[{"id":1,"vi":"Hôm nay mình sẽ cùng tìm hiểu cách làm này."}]'
     rows = [dict(id=1, start=0, end=3, en="Today we explore how to do this.", vi="Cách làm."),
             dict(id=2, start=3, end=7, en="Thank you.", vi="Cảm ơn.")]
-    synth = tts.Synth({"vieneu": {}}, tmp_path, tmp_path, [])
+    synth = tts.Synth({"vieneu": {}}, tmp_path, tmp_path)
     res = align.pre_shorten(tmp_path, rows, synth, {}, {"provider":"gemini"}, cli.ROOT, {}, client=Client())
     assert res["1"]["mode"] == "expand" and "2" not in res
 

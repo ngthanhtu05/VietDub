@@ -382,7 +382,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
 
     @app.get("/favicon.ico")
     def favicon():
-        ico = Path(__file__).resolve().parent / "vietdub.ico"
+        ico = Path(__file__).resolve().parent / "assets" / "vietdub.ico"
         if not ico.is_file():
             raise HTTPException(status_code=404, detail="Không tìm thấy favicon")
         return FileResponse(str(ico), media_type="image/x-icon")
@@ -527,14 +527,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "has_override": bool(proj_ov),
         }
         prompt_text = prompt_p.read_text(encoding="utf-8") if prompt_p.exists() else ""
-        if '\n- "terms":' in prompt_text or "THUẬT NGỮ BẮT BUỘC:" in prompt_text:
+        if any(old in prompt_text for old in ('\n- "terms":', '\n- "readings":', "THUẬT NGỮ BẮT BUỘC:")):
             # Hiển thị mẫu mới cho dự án cũ, không ghi đè file khi người dùng chỉ xem.
             prompt_text = ""
             if sentences and (not mismatch or pending) and (app_root / "prompts/manual_translate.md").is_file():
                 project_cfg = apply_project_config(cfg, work)
                 prompt_text = build_manual_prompt(
                     work, app_root, sentences, translation_timing(work, project_cfg),
-                    only_ids=pending or None, engine="vieneu", style=(project_cfg.get("translate") or {}).get("style"),
+                    only_ids=pending or None, style=(project_cfg.get("translate") or {}).get("style"),
                 )
         med_f0 = (prosody.get("baseline") or {}).get("median_f0_hz") if prosody else None
         disk_bytes, _ = project_disk_usage(work)
@@ -693,7 +693,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                     write_json(path, sentences)
                 cfg = apply_project_config(_load_cfg(), work)
                 export_manual_prompt(work, app_root, translation_timing(work, cfg),
-                                     engine="vieneu", style=(cfg.get("translate") or {}).get("style"))
+                                     style=(cfg.get("translate") or {}).get("style"))
                 return {"ok": True}
         except WorkLockError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -741,7 +741,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
                 prompt_p, _ = export_manual_prompt(
                     work, app_root, align_cfg=translation_timing(work, apply_project_config(cfg, work)),
-                    engine="vieneu", style=eff_style,
+                    style=eff_style,
                 )
                 return {
                     "ok": True,
@@ -766,7 +766,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 eff_style = proj_ov.get("style") or (cfg.get("translate") or {}).get("style")
                 res = import_manual_reply(
                     work, app_root, reply_path=reply_p,
-                    align_cfg=translation_timing(work, apply_project_config(cfg, work)), engine="vieneu",
+                    align_cfg=translation_timing(work, apply_project_config(cfg, work)),
                     style=eff_style,
                 )
                 rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if res.get("ok") else None

@@ -20,13 +20,14 @@ from dub.vad import speech_slot, with_pauses
 from dub.utils import log, read_json, write_json
 
 ROOT = Path(__file__).resolve().parent.parent
+IPA_FILE = Path("dub/assets/phonemes_en.csv")
 
 
 # ---------------------------------------------------------------- dữ liệu dùng chung
 
 def verified_ipa_terms_in_sentences(root: Path, sentences: list[dict]) -> list[str]:
     """Trả về các thuật ngữ ASCII đã có trong từ điển phát âm xác minh phonemes_en.csv và xuất hiện trong video."""
-    csv_path = root / "phonemes_en.csv"
+    csv_path = root / IPA_FILE
     if not csv_path.exists() or not sentences:
         return []
     corpus = "\n".join(str(s.get("text") or s.get("en") or "") for s in sentences)
@@ -49,51 +50,6 @@ def verified_ipa_terms_in_sentences(root: Path, sentences: list[dict]) -> list[s
             seen.add(low)
             found.append(m.group(0))
     return found
-
-
-def load_pronunciation(root: Path) -> list[dict]:
-    """Nạp từ điển phát âm pronunciation.csv (cột term, doc_la) dùng riêng cho chuẩn hóa TTS."""
-    path = root / "pronunciation.csv"
-    if not path.exists():
-        return []
-    rows = []
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
-            term = row.get("term") or row.get("en") or ""
-            doc = row.get("doc_la") or ""
-            if term and doc:
-                rows.append({"term": term, "doc_la": doc})
-    return rows
-
-
-def load_video_readings(work: Path | None) -> list[dict]:
-    """Nạp bảng phiên âm riêng của video từ work/<id>/readings.json (ưu tiên cao nhất)."""
-    if not work:
-        return []
-    path = Path(work) / "readings.json"
-    if not path.exists():
-        return []
-    try:
-        data = read_json(path)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Không đọc được %s (%s); bỏ qua.", path, exc)
-        return []
-    rows: list[dict] = []
-    if isinstance(data, dict):
-        for term, doc in data.items():
-            t, d = str(term).strip(), str(doc).strip()
-            if t and d:
-                rows.append({"term": t, "doc_la": d})
-    elif isinstance(data, list):
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            t = str(item.get("term") or item.get("en") or "").strip()
-            d = str(item.get("doc_la") or "").strip()
-            if t and d:
-                rows.append({"term": t, "doc_la": d})
-    return rows
 
 
 def filter_redundant_phonemes(work_ipa: dict[str, str], base_ipa: dict[str, str] | None = None) -> tuple[dict[str, str], list[str]]:
@@ -166,7 +122,7 @@ def load_ipa_phonemes(root: Path, work: Path | None = None, filter_redundant: bo
 
     # Deduplicate không phân biệt hoa/thường nhưng giữ nguyên key gốc để sea-g2p nhận đúng CamelCase/ALLCAPS
     by_low: dict[str, tuple[str, str]] = {}
-    csv_path = root / "phonemes_en.csv"
+    csv_path = root / IPA_FILE
     if csv_path.exists():
         with open(csv_path, encoding="utf-8-sig", newline="") as f:
             lines = [ln for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
@@ -212,11 +168,6 @@ def save_phonemes(work: Path, root: Path, data: dict) -> None:
     if index.exists() and not snapshot.exists() and any("qc_key" not in e for e in read_json(index).values()):
         write_json(snapshot, load_ipa_phonemes(root, work))
     write_json(path, data)
-
-
-def load_tts_readings(root: Path, work: Path | None = None) -> list[dict]:
-    """Ưu tiên cách đọc riêng của video, sau đó dùng pronunciation.csv."""
-    return load_video_readings(work) + load_pronunciation(root)
 
 
 def load_prompt(name: str, prompts_dir: Path | None = None) -> str:
@@ -890,13 +841,13 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None) 
 
 
 def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
-    """Gộp bản sửa JSON từng phần (vd chỉ 15–30 câu trượt QC) vào translated.json + phonemes.json/readings.json hiện có."""
+    """Gộp bản sửa JSON từng phần (vd chỉ 15–30 câu trượt QC) vào translated.json + phonemes.json hiện có."""
     tr_path = work / "translated.json"
     if not tr_path.exists():
         raise FileNotFoundError(f"Chưa thấy {tr_path}. Hãy dịch hoặc import-translate trước.")
     delivery = {}
-    got, readings_map, phonemes_map = parse_manual_full(raw_text, delivery)
-    if not got and not phonemes_map and not readings_map:
+    got, phonemes_map = parse_manual_full(raw_text, delivery)
+    if not got and not phonemes_map:
         raise ValueError("Không đọc được câu dịch hay bảng IPA JSON hợp lệ nào từ nội dung đã dán.")
 
     rows = read_json(tr_path)
@@ -929,14 +880,6 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
         existing_p.update(phonemes_map)
         save_phonemes(work, root, existing_p)
 
-    if readings_map:
-        r_path = work / "readings.json"
-        existing_r = read_json(r_path) if r_path.exists() else {}
-        if not isinstance(existing_r, dict):
-            existing_r = {}
-        existing_r.update(readings_map)
-        write_json(r_path, existing_r)
-
     return {
         "ok": True,
         "updated": len(updated_ids),
@@ -944,28 +887,10 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
         "matched": len(matched_ids),
         "ignored_ids": ignored_ids,
         "phonemes_added": len(phonemes_map),
-        "readings_added": len(readings_map),
     }
 
 
 # ---------------------------------------------------------------- dịch thủ công (1 file prompt -> 1 file reply)
-
-MANUAL_FORMAT_READINGS = """ĐỊNH DẠNG TRẢ VỀ:
-Chỉ trả về MỘT object JSON hợp lệ (không giải thích thêm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy. Object gồm 2 khóa:
-- "readings": từ điển phiên âm tiếng Việt (chữ thường, có dấu thanh, tách từng âm tiết dễ đọc) cho MỌI từ tiếng Anh, tên riêng, tên hàm/file giữ nguyên trong "vi" (ví dụ "GrokBot": "gờ róc bót", "agent": "ây giừn", "codebase": "cốt bây", "useEffect": "diu i phếch", "AGENTS.md": "ây giừn chấm em đi"). Nếu không có từ tiếng Anh nào thì để {}.
-- "sentences": mảng các câu đã dịch đủ mọi "id"; mỗi phần tử gồm "id", "syl" (số âm tiết của "vi" do bạn tự đếm) và "vi" (giữ nguyên chữ tiếng Anh chuẩn đẹp để hiện phụ đề).
-
-Ví dụ định dạng:
-{
-  "readings": {
-    "React": "ri ắc",
-    "useEffect": "diu i phếch"
-  },
-  "sentences": [
-    {"id": 1, "syl": 12, "vi": "..."},
-    {"id": 2, "syl": 9, "vi": "..."}
-  ]
-}"""
 
 MANUAL_FORMAT_PHONEMES = """Chỉ trả về MỘT object JSON hợp lệ (không giải thích thêm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy. Object gồm 2 khóa:
 - "phonemes": từ điển IPA chuẩn espeak/VieNeu (hệ thống ưu tiên: (1) từ điển phát âm xác minh có sẵn -> (2) bộ G2P gốc của VieNeu -> (3) khóa "phonemes" này CHỈ cho từ viết tắt mới, tên ghép hoặc tên sản phẩm/công cụ hiếm dễ bị Việt hóa sai như `RabbitMQ`, `Vite`, `Supabase`, `xAI`, `PyTorch`, `GraphQL`, `kubectl`).
@@ -987,27 +912,6 @@ Ví dụ định dạng:
 }"""
 
 
-def _extract_readings(obj) -> dict[str, str]:
-    """Trích từ điển phiên âm chữ Việt {"term": "doc_la"} từ object JSON trả về bởi ChatGPT (nếu có)."""
-    if not isinstance(obj, dict):
-        return {}
-    raw = obj.get("readings")
-    if not isinstance(raw, dict):
-        reserved = {"id", "vi", "en", "text", "translation", "sentences", "items", "phonemes", "ipa", "terms",
-                    "status", "ok", "error", "message", "note", "summary", "title"}
-        if obj and not (reserved & set(obj.keys())) and all(isinstance(v, str) for v in obj.values()):
-            raw = obj
-        else:
-            return {}
-    out: dict[str, str] = {}
-    for k, v in raw.items():
-        term = str(k).strip()
-        doc = " ".join(str(v).split())
-        if term and doc:
-            out[term] = doc
-    return out
-
-
 def _extract_phonemes(obj) -> dict[str, str]:
     """Trích từ điển phiên âm IPA {"term": "ipa"} từ khóa "phonemes" hoặc "ipa" trong JSON."""
     from dub.textnorm import sanitize_ipa
@@ -1026,20 +930,14 @@ def _extract_phonemes(obj) -> dict[str, str]:
     return out
 
 
-def parse_manual_full(raw: str, delivery: dict | None = None) -> tuple[dict[int, str], dict[str, str], dict[str, str]]:
-    """Tách tất cả khối JSON hợp lệ từ reply.txt thành ({id: vi}, {term: doc_la}, {term: ipa}).
-
-    Hỗ trợ mảng cũ [{"id", "vi"}], object {"readings": ..., "sentences": ...}, object {"phonemes": ..., "sentences": ...},
-    rào ```json, nhiều lượt dán nối tiếp và JSONL. Bản xuất hiện sau cùng sẽ ghi đè bản trước.
-    """
+def parse_manual_full(raw: str, delivery: dict | None = None) -> tuple[dict[int, str], dict[str, str]]:
+    """Đọc lời dịch và IPA từ JSON, JSONL hoặc các khối dán nối. Bản sau cùng được ưu tiên."""
     merged: dict[int, str] = {}
-    readings: dict[str, str] = {}
     phonemes: dict[str, str] = {}
     for obj in _json_blocks(raw):
-        readings.update(_extract_readings(obj))
         phonemes.update(_extract_phonemes(obj))
         merged.update(items_to_map(obj, delivery))
-    return merged, readings, phonemes
+    return merged, phonemes
 
 
 def _json_blocks(raw: str):
@@ -1059,12 +957,6 @@ def _json_blocks(raw: str):
             continue
         yield obj
         pos = end
-
-
-def parse_manual_payload(raw: str) -> tuple[dict[int, str], dict[str, str]]:
-    """Tách tất cả khối JSON hợp lệ từ reply.txt thành ({id: vi}, {term: doc_la})."""
-    got, readings, _ = parse_manual_full(raw)
-    return got, readings
 
 
 def parse_manual_replies(raw: str) -> dict[int, str]:
@@ -1346,7 +1238,7 @@ def sync_manual(work: Path, root: Path, align_cfg: dict | None = None,
         log.info("Đã đồng bộ %d câu gốc và giữ các bản dịch tương thích.", len(sentences))
         return []
     _remember_source(work, sentences, missing)
-    export_manual_prompt(work, root, align_cfg, only_ids=missing, engine="vieneu", style=style)
+    export_manual_prompt(work, root, align_cfg, only_ids=missing, style=style)
     if stop_on_missing:
         raise ValueError(f"Đã giữ {len(kept)} câu. Cần dịch {len(missing)} câu thay đổi trong "
                          f"{work / 'manual/missing.txt'}. Thay nội dung reply.txt bằng JSON mới rồi nhập lại.")
@@ -1354,7 +1246,7 @@ def sync_manual(work: Path, root: Path, align_cfg: dict | None = None,
 
 
 def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None,
-                         only_ids: list[int] | None = None, engine: str | None = None,
+                         only_ids: list[int] | None = None,
                          style: str | dict | None = None) -> tuple[Path, Path]:
     """Xuất 1 file prompt.txt chứa toàn bộ yêu cầu + câu cần dịch (hoặc missing.txt nếu chỉ xuất câu thiếu)."""
     sentences = read_json(work / "sentences.json")
@@ -1363,7 +1255,7 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None,
         if sync_manual(work, root, align_cfg, style, stop_on_missing=False):
             return work / "manual/missing.txt", work / "manual/reply.txt"
         _remember_source(work, sentences, [])
-    prompt = build_manual_prompt(work, root, sentences, align_cfg, only_ids, engine, style)
+    prompt = build_manual_prompt(work, root, sentences, align_cfg, only_ids, style)
     manual_dir = work / "manual"
     manual_dir.mkdir(parents=True, exist_ok=True)
     reply_path = manual_dir / "reply.txt"
@@ -1375,7 +1267,7 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None,
 
 
 def build_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg: dict | None,
-                        only_ids: list[int] | None, engine: str | None, style: str | dict | None) -> str:
+                        only_ids: list[int] | None, style: str | dict | None) -> str:
     """Tạo nội dung để xem trước hoặc xuất file, không thay đổi dữ liệu dự án."""
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
     sentences = with_pauses(work, sentences)
@@ -1393,14 +1285,13 @@ def build_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg
          "min_syllables": ranges[s["id"]][0], "max_syllables": ranges[s["id"]][1], "en": s["text"]}
         for s in subset
     ]
-    fmt_block = MANUAL_FORMAT_PHONEMES if engine == "vieneu" else MANUAL_FORMAT_READINGS
-    if engine == "vieneu":
-        verified = verified_ipa_terms_in_sentences(root, subset)
-        if verified:
-            fmt_block += (
-                "\n\nTừ điển phát âm xác minh của hệ thống đã có sẵn cho các từ sau trong video này "
-                "(KHÔNG cần ghi lại vào \"phonemes\"): " + ", ".join(verified[:25]) + "."
-            )
+    fmt_block = MANUAL_FORMAT_PHONEMES
+    verified = verified_ipa_terms_in_sentences(root, subset)
+    if verified:
+        fmt_block += (
+            "\n\nTừ điển phát âm xác minh của hệ thống đã có sẵn cho các từ sau trong video này "
+            '(KHÔNG cần ghi lại vào "phonemes"): ' + ", ".join(verified[:25]) + "."
+        )
 
     return render(
         load_prompt("manual_translate", root / "prompts"),
@@ -1413,12 +1304,12 @@ def build_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg
 
 
 def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, align_cfg: dict | None = None,
-                        engine: str | None = None,
                         style: str | dict | None = None) -> dict:
     """Đọc reply.txt từ ChatGPT, kiểm tra ràng buộc bằng Python (thiếu/trùng ID, số liệu, văn phong, IPA, độ dài),
-    rồi ghi translated.json + readings.json/phonemes.json + out/vi_nhap.srt."""
+    rồi ghi translated.json + phonemes.json + out/vi_nhap.srt."""
     from dub.align import classify
-    from dub.textnorm import count_syllables, count_syllables_bilingual, normalize, normalize_bilingual
+    from dub.textnorm import count_syllables_bilingual, normalize_bilingual
+    from dub.tts import expand_phoneme_keys, voice_ipa
 
     sentences = read_json(work / "sentences.json")
     meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
@@ -1431,7 +1322,7 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     if state and (state["source"] != sync.digest(sentences) or state.get("stale_reply") == sync.digest(raw)):
         raise ValueError("Lời gốc đã thay đổi. Hãy tạo lại prompt và dán phản hồi mới.")
     delivery = {}
-    got, readings_map, phonemes_map = parse_manual_full(raw, delivery)
+    got, phonemes_map = parse_manual_full(raw, delivery)
     dst = work / "translated.json"
     old = read_json(dst) if dst.exists() else []
     kept = {}
@@ -1446,7 +1337,7 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     missing = [s["id"] for s in sentences if s["id"] not in got]
     if missing:
         miss_path, _ = export_manual_prompt(work, root, align_cfg=align_cfg,
-                                            only_ids=missing, engine=engine, style=style)
+                                            only_ids=missing, style=style)
         return {"ok": False, "missing": missing, "missing_file": miss_path,
                 "found": len(sentences) - len(missing), "total": len(sentences)}
 
@@ -1456,11 +1347,6 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
                 delivery.setdefault(str(row["id"]), row["delivery"])
     rows = _translated_rows(sentences, kept, got, delivery)
     save_rows(work, rows)
-    readings_path = work / "readings.json"
-    if readings_map:
-        if kept and readings_path.exists():
-            readings_map = {**read_json(readings_path), **readings_map}
-        write_json(readings_path, readings_map)
     phonemes_path = work / "phonemes.json"
     if phonemes_map:
         if kept and phonemes_path.exists():
@@ -1473,21 +1359,15 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
             (work / "manual/partial_reply.txt").write_text(raw, encoding="utf-8")
             write_json(work / "manual/reply.txt", {"phonemes": phonemes_map,
                        "sentences": [{k: r[k] for k in ("id", "vi", "delivery") if k in r} for r in rows]})
-        export_manual_prompt(work, root, align_cfg, engine=engine, style=style)
+        export_manual_prompt(work, root, align_cfg, style=style)
     (work / "manual/missing.txt").unlink(missing_ok=True)
 
     # Ước lượng nhanh những câu còn dài hơn khung 1,25x để người dùng nắm trước
     ac = align_cfg or {}
     rate = float(ac.get("syllables_per_second") or 4.7)
     total_dur = float(meta.get("duration") or 0.0) or (max((r["end"] for r in rows), default=0.0) + 1.0)
-    if engine == "vieneu":
-        from dub.tts import expand_phoneme_keys, voice_ipa
-
-        ipa = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work)))
-        est_durs = {r["id"]: count_syllables_bilingual(normalize_bilingual(r["vi"]), ipa) / rate for r in rows}
-    else:
-        readings = load_tts_readings(root, work=work)
-        est_durs = {r["id"]: count_syllables(normalize(r["vi"], readings)) / rate for r in rows}
+    ipa = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work)))
+    est_durs = {r["id"]: count_syllables_bilingual(normalize_bilingual(r["vi"]), ipa) / rate for r in rows}
     syl_map = {r["id"]: round(est_durs[r["id"]] * rate) for r in rows}
     budgets = _syllable_budgets(sentences, total=total_dur, align_cfg=ac)
     decisions = classify(sorted(rows, key=lambda r: r["start"]), est_durs, total_dur, ac)
@@ -1502,7 +1382,6 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     )
     return {
         "ok": True, "total": len(rows), "over_budget": over, "translated_path": dst,
-        "readings_count": len(readings_map), "readings_path": readings_path if readings_map else None,
         "phonemes_count": len(phonemes_map), "phonemes_path": phonemes_path if phonemes_map else None,
         "length_fix": length_fix,
         "validation": validation,

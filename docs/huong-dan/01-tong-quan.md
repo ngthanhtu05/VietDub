@@ -162,11 +162,9 @@ VietDub/
 ├── start.bat              nhấp đúp để mở giao diện web
 ├── requirements.txt       danh sách thư viện
 ├── constraints.txt        khóa phiên bản PyTorch và transformers
-├── phonemes_en.csv        cách phát âm (IPA) từ tiếng Anh, dùng cho mọi video
-├── pronunciation.csv      cách đọc phiên âm kiểu Việt (mặc định không dùng, xem bài 08)
 ├── prompts/               các mẫu prompt gửi cho LLM
-├── voices/                giọng mẫu của riêng bạn
 ├── dub/                   toàn bộ code
+│   ├── assets/            bảng IPA phonemes_en.csv và biểu tượng ứng dụng
 │   ├── cli.py             điều phối các khâu và các lệnh
 │   ├── download.py        khâu 1
 │   ├── separate.py        khâu 2

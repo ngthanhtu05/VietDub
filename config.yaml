@@ -75,9 +75,7 @@ translate:
     preset: auto
 
 tts:
-  engine: vieneu          # VieNeu-TTS (48 kHz, đọc song ngữ Việt–Anh tự nhiên); F5-TTS và Edge-TTS đã gỡ
-  ref_audio: voices/ref_vi.wav
-  ref_text: voices/ref_vi.txt
+  # ref_audio: D:/Audio/giong-rieng.wav  # Chỉ cần nếu bật use_ref_audio.
   vieneu:
     # VieNeu-TTS v3 Turbo (Apache 2.0, 48 kHz, ~0.33s/câu trên RTX 3050, <500 MB VRAM, đọc song ngữ Việt–Anh tự nhiên)
     mode: v3turbo           # v3turbo (48 kHz, đọc tiếng Anh rất tốt) | v3nano (nhẹ cho CPU yếu)
@@ -90,9 +88,7 @@ tts:
     temperature: 0.68       # 0.65–0.70 giúp ngữ điệu đằm và ổn định hơn giữa các câu
     repetition_penalty: 1.2
     babble_retries: 2
-    use_ipa_dict: true             # dùng bảng IPA phonemes_en.csv sửa các từ sea-g2p hay Việt hóa sai (xAI, Next.js, CLI, PyTorch...)
-    use_pronunciation_dict: false  # tắt để v3turbo tự đọc tiếng Anh chuẩn gốc; bật true nếu muốn ép đọc phiên âm tiếng Việt
-  spell_acronyms: true    # GPU -> "gi pi diu" (không áp cho VieNeu v3turbo song ngữ)
+    use_ipa_dict: true             # dùng bảng IPA dub/assets/phonemes_en.csv sửa các từ sea-g2p hay Việt hóa sai (xAI, Next.js, CLI, PyTorch...)
   qc:
     duration_check: true  # đọc lại nếu độ dài bất thường so với số âm tiết
     max_internal_silence: 1.2  # đọc lại nếu bị ngập ngừng/im lặng giữa câu quá số giây này

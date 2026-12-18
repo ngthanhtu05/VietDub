@@ -114,34 +114,6 @@ def read_number(token: str) -> str:
 
 # ---------------------------------------------------------------- chuẩn hóa
 
-def _sub_term(text: str, term: str, repl: str) -> str:
-    """Thay cụm từ theo ranh giới từ. Viết tắt in hoa ngắn (<=4 chữ như AI, OS, RAM) khớp phân biệt
-    hoa/thường để không đụng nhầm từ tiếng Việt (ví dụ "ai", "ram")."""
-    pattern = r"(?<![\w])" + re.escape(term) + r"(?![\w])"
-    flags = 0 if (term.isupper() and term.isascii() and len(term) <= 4) else re.IGNORECASE
-    return re.sub(pattern, lambda _m: repl, text, flags=flags)
-
-
-def apply_readings(text: str, readings: list[dict]) -> str:
-    """Thay tên riêng, thuật ngữ bằng cột "đọc là" trong từ điển phát âm (cụm dài thay trước)."""
-    pairs = []
-    seen = set()
-    for row in readings:
-        reading = (row.get("doc_la") or "").strip()
-        if not reading:
-            continue
-        term = (row.get("term") or "").strip()
-        if not term:
-            continue
-        key = term if term.isupper() and term.isascii() and len(term) <= 4 else term.lower()
-        if key not in seen:
-            seen.add(key)
-            pairs.append((term, reading))
-    for term, reading in sorted(pairs, key=lambda p: -len(p[0])):
-        text = _sub_term(text, term, reading)
-    return text
-
-
 # Các từ tiếng Anh phổ biến có thể viết IN HOA toàn bộ (ví dụ AGENTS.md, README.md, CODE): không đánh vần từng chữ
 UPPER_WORDS = {
     "CODE", "DOCS", "FILE", "DATA", "TEST", "MAIN", "TRUE", "INFO", "WARN", "HELP", "OPEN", "USER",
@@ -271,18 +243,13 @@ SYMBOLS = {"&": " và ", "+": " cộng ", "=": " bằng ", "@": " a còng ", "%"
            "*": " ", "_": " ", "~": " ", "|": " ", "/": " ", "\\": " "}
 
 
-def normalize(text: str, readings: list[dict] | None = None, acronyms: bool = True,
-              lowercase: bool = False) -> str:
+def normalize(text: str, *, acronyms: bool = True, lowercase: bool = False) -> str:
     text = text.replace("…", "...").replace("“", "").replace("”", "").replace('"', "")
     text = re.sub(r"[«»\[\]{}()]", ",", text)
-    if readings:
-        text = apply_readings(text, readings)
     if acronyms:
         text = expand_file_extensions(text)
-    if readings or lowercase:
-        split_text = split_camel_case(text)
-        if split_text != text:
-            text = apply_readings(split_text, readings) if readings else split_text
+    if lowercase:
+        text = split_camel_case(text)
     text = expand_numbers(text)
     # Ngôn ngữ lập trình C++, C#, F# (xử lý trước khi SYMBOLS xóa '#' hoặc tách '+')
     text = re.sub(r"(?<![\w])([Cc])\+\+(?![\w+])", r"\1 cộng cộng", text)
@@ -378,7 +345,7 @@ def normalize_bilingual(text: str) -> str:
         masked = re.sub(pat, rep, masked, flags=re.IGNORECASE)
     masked = _fix_bilingual_extensions(masked)
     masked = _fix_bilingual_allcaps(masked)
-    out = split_camel_case(normalize(masked, None, acronyms=False, lowercase=False))
+    out = split_camel_case(normalize(masked, acronyms=False))
     for i, cue in enumerate(cues):
         out = re.sub(rf"\b{_tag(i)}\b", cue, out)
     return re.sub(r"\s+", " ", out).strip()

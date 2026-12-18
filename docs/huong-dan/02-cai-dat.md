@@ -146,13 +146,9 @@ Nên chọn giọng cùng giới tính với người nói trong video. Đổi g
 
 ### Dùng giọng của chính bạn (tùy chọn)
 
-1. Ghi âm 5 đến 10 giây trong phòng yên tĩnh.
-2. Chạy lệnh chuẩn bị giọng mẫu. Thêm `--start` và `--end` nếu muốn cắt lấy đoạn đẹp.
-   ```powershell
-   .venv\Scripts\python -m dub prepare-voice "C:\ghi-am.m4a" --start 1.2 --end 9.5
-   ```
-3. Mở `voices/ref_vi.txt` và sửa cho đúng từng chữ bạn đã đọc. File này do Whisper chép lời nên có thể sai.
-4. Đặt `tts.vieneu.use_ref_audio: true` trong `config.yaml`.
+1. Chuẩn bị một tệp WAV có khoảng 5 đến 10 giây giọng nói rõ, ít tạp âm.
+2. Trong `config.yaml`, đặt `tts.ref_audio` thành đường dẫn tới tệp, ví dụ `D:/Audio/giong-rieng.wav`.
+3. Bật `tts.vieneu.use_ref_audio`. Khi dùng giọng riêng qua dòng lệnh, bỏ tùy chọn `--voice` và kiểm tra xem dự án đã lưu giọng có sẵn hay chưa.
 
 Chỉ dùng giọng của chính bạn, hoặc giọng mà bạn được phép dùng.
 

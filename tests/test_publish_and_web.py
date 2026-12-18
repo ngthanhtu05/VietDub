@@ -23,7 +23,7 @@ def test_separate_runs_before_asr_and_asr_prefers_vocals(tmp_path, monkeypatch):
     (tmp_path / "stems" / "vocals.wav").write_bytes(b"RIFF")
     cfg = {
         "mode": "long_tieng", "download": {}, "asr": {"use_vocals": True}, "segment": {},
-        "translate": {"provider": "manual"}, "tts": {"engine": "vieneu"},
+        "translate": {"provider": "manual"}, "tts": {},
         "align": {}, "prosody": {}, "separate": {}, "mix": {},
     }
     stages = cli.build_stages("https://youtu.be/dQw4w9WgXcQ", tmp_path, cfg)
@@ -114,7 +114,7 @@ def test_web_ui_endpoints_and_preview_mix(tmp_path):
 
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text(
-        f"work_dir: work\nmode: thuyet_minh\ntts:\n  engine: vieneu\n  vieneu:\n    voice: Hải Đăng\nmix:\n  original_volume: 0.25\n",
+        f"work_dir: work\nmode: thuyet_minh\ntts:\n  vieneu:\n    voice: Hải Đăng\nmix:\n  original_volume: 0.25\n",
         encoding="utf-8",
     )
 

@@ -79,7 +79,7 @@ Hai khâu bị tắt theo điều kiện:
 | Bạn đổi | Chạy lại | Ghi chú |
 |---|---|---|
 | Trường `vi` trong `translated.json` | `tts`, `align`, `mix` | Chỉ đọc lại câu đã sửa |
-| `phonemes.json` hoặc `phonemes_en.csv` | `tts`, và `align`, `mix` nếu có câu được đọc lại | Chỉ đọc lại câu chứa từ đó |
+| `phonemes.json` hoặc `dub/assets/phonemes_en.csv` | `tts`, và `align`, `mix` nếu có câu được đọc lại | Chỉ đọc lại câu chứa từ đó |
 | Giọng đọc, `temperature` | `tts`, `align`, `mix` | Đọc lại mọi câu |
 | Khóa trong `align` | `align`, `mix` | Không đọc lại. Khi dịch tự động, khâu này có thể gọi LLM và đọc lại vài câu |
 | Khóa trong `mix` | `mix` | Nhanh nhất |
@@ -166,7 +166,7 @@ Khóa chỉ bảo vệ **từng video**. Nó không ngăn bạn chạy hai video
 Trên web, bạn thấy nhãn này khi MP4 trên đĩa không còn phản ánh nội dung hiện tại. Hệ thống kết luận như vậy khi có một trong các dấu hiệu:
 
 - Có câu bạn đã sửa mà chưa đọc lại. Danh sách nằm trong `pending_render.json`.
-- `translated.json`, `readings.json`, `shortened.json`, `phonemes.json` hoặc `tts/index.json` mới hơn `timeline.json`.
+- `translated.json`, `shortened.json`, `phonemes.json` hoặc `tts/index.json` mới hơn `timeline.json`.
 - Câu gốc và bản dịch không còn khớp.
 
 Khâu `mix` cũng kiểm tra điều này trước khi trộn. Nếu dữ liệu lệch, nó dừng và báo lỗi thay vì xuất ra một video sai.

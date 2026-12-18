@@ -26,7 +26,7 @@ def test_build_stages_all_providers(tmp_path, provider):
         "asr": {},
         "segment": {},
         "translate": {"provider": provider, provider: {"model": "test-model"}},
-        "tts": {"engine": "vieneu"},
+        "tts": {},
         "align": {},
         "separate": {},
         "mix": {},
@@ -41,7 +41,7 @@ def test_build_stages_all_providers(tmp_path, provider):
 _VID = "dQw4w9WgXcQ"
 _DL_CFG = {
     "mode": "thuyet_minh", "download": {}, "asr": {}, "segment": {},
-    "translate": {"provider": "manual"}, "tts": {"engine": "vieneu"},
+    "translate": {"provider": "manual"}, "tts": {},
     "align": {}, "prosody": {}, "separate": {}, "mix": {},
 }
 
@@ -108,10 +108,10 @@ def test_cmd_check_google_api_key_message(tmp_path, monkeypatch, capsys):
     from dub.utils import log
 
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text("translate:\n  provider: gemini\ntts:\n  engine: vieneu\n", encoding="utf-8")
+    cfg_file.write_text("translate:\n  provider: gemini\ntts: {}\n", encoding="utf-8")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("GOOGLE_API_KEY", "dummy-key")
-    args = SimpleNamespace(config=str(cfg_file), mode=None, engine="vieneu", provider="gemini")
+    args = SimpleNamespace(config=str(cfg_file), mode=None, provider="gemini")
     try:
         cli.cmd_check(args)
         out = capsys.readouterr().out
@@ -254,9 +254,9 @@ def test_pre_shorten_runs_before_tts(tmp_path):
 def test_keep_music_cli_flags_and_mix_outputs(tmp_path):
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text("mode: thuyet_minh\nmix:\n  export_background: true\n", encoding="utf-8")
-    c_keep = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=True, engine=None, provider=None))
+    c_keep = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=True, provider=None))
     assert c_keep["mode"] == "long_tieng"
-    c_no = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=False, engine=None, provider=None))
+    c_no = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=False, provider=None))
     assert c_no["mode"] == "thuyet_minh"
 
     stages = cli.build_stages("https://youtu.be/dQw4w9WgXcQ", tmp_path, c_keep)
@@ -300,27 +300,48 @@ def test_build_mix_filter_and_real_ffmpeg_ducking(tmp_path):
 
 # ---------------------------------------------------------------- từ điển phát âm, lookahead, QC & mix
 
-def test_pronunciation_case_safety_and_priority(tmp_path):
-    from dub.textnorm import normalize
-    from dub.translate import load_tts_readings
+def test_tts_uses_only_bundled_and_per_video_ipa(tmp_path):
+    from dub.translate import load_ipa_phonemes
 
-    # Kiểm tra trực tiếp pronunciation.csv của dự án
-    readings = load_tts_readings(cli.ROOT)
-    out = normalize("không ai biết AI dùng Docker container và cache", readings)
-    assert "không ai biết ây ai" in out
-    assert "đóc cơ cơn tây nơ" in out
-    assert "két" in out
+    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace())
+    stage = next(s for s in cli.build_stages("demo", tmp_path, cfg) if s.name == "tts")
+    assert cli.ROOT / "dub/assets/phonemes_en.csv" in stage.inputs
+    assert tmp_path / "phonemes.json" in stage.inputs
+    assert not {"pronunciation.csv", "readings.json", "ref_vi.wav"} & {p.name for p in stage.inputs}
+    assert load_ipa_phonemes(cli.ROOT)["py torch"] == "pˈaɪ tˈɔːɹtʃ"
 
-    # Chỉ cách đọc riêng theo video được ưu tiên hơn pronunciation.csv.
-    (tmp_path / "glossaries").mkdir()
-    (tmp_path / "glossary.csv").write_text("en,vi,doc_la\nDocker,Docker,đốc cơ riêng\n", encoding="utf-8")
-    (tmp_path / "glossaries" / "tech.csv").write_text("en,vi,doc_la\nDocker,Docker,đóc cơ tech\ncache,cache,két tech\n", encoding="utf-8")
-    (tmp_path / "pronunciation.csv").write_text("term,doc_la\ncache,két chung\nLinux,li nắc\n", encoding="utf-8")
 
-    (tmp_path / "readings.json").write_text('{"cache":"két riêng"}', encoding="utf-8")
-    tts_r = load_tts_readings(tmp_path, work=tmp_path)
-    assert normalize("Docker cache Linux", tts_r) == "Docker két riêng li nắc"
-    assert normalize("cache", load_tts_readings(tmp_path)) == "két chung"
+def test_removed_tts_options_and_voice_preparation_are_not_advertised(capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--help"])
+    assert stop.value.code == 0
+    output = capsys.readouterr().out
+    assert "--voice" in output and "--engine" not in output and "prepare-voice" not in output
+
+
+def test_legacy_pronunciation_settings_do_not_disable_turbo_ipa(tmp_path):
+    from dub.tts import VieNeuEngine
+
+    cfg = {"vieneu": {"mode": "v3turbo", "use_pronunciation_dict": True}}
+    voice = VieNeuEngine(cfg, cli.ROOT, tmp_path)
+    assert voice.bilingual and "py torch" in voice.phoneme_dict
+
+
+def test_explicit_voice_reference_works_without_a_sample_folder(tmp_path):
+    from dub.tts import VieNeuEngine
+
+    cfg = {"ref_audio": "sample.wav", "vieneu": {"use_ref_audio": True}}
+    ref = tmp_path / "sample.wav"
+    ref.write_bytes(b"custom voice")
+    assert VieNeuEngine(cfg, tmp_path)._infer_kwargs()["ref_audio"] == str(ref)
+    with pytest.raises(ValueError, match="ref_audio"):
+        VieNeuEngine({"vieneu": {"use_ref_audio": True}}, tmp_path)
+
+
+def test_pipeline_reports_missing_voice_setting(tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(_DL_CFG, "tts", {"vieneu": {"use_ref_audio": True}})
+    assert _run_until_download(tmp_path, _VID) == 1
+    assert "tts.ref_audio" in capsys.readouterr().out
 
 
 def test_old_translation_files_do_not_invalidate_stages(tmp_path):
@@ -357,8 +378,8 @@ def test_max_internal_silence_and_qc_flag(tmp_path):
     assert max_internal_silence(with_gap, sr) == pytest.approx(1.5, abs=0.05)
     assert max_internal_silence(continuous, sr) == 0.0
 
-    cfg = {"engine": "vieneu", "qc": {"duration_check": True, "max_internal_silence": 1.2, "whisper": False}}
-    synth = Synth(cfg, tmp_path, tmp_path, [])
+    cfg = {"qc": {"duration_check": True, "max_internal_silence": 1.2, "whisper": False}}
+    synth = Synth(cfg, tmp_path, tmp_path)
     assert synth._is_bad({"syllables": 8, "duration": 2.0, "max_gap": 1.45}, rate=4.5) is True
     assert synth._is_bad({"syllables": 8, "duration": 2.0, "max_gap": 0.4}, rate=4.5) is False
     assert synth._score({"max_gap": 1.6}, None) > synth._score({"max_gap": 0.3}, None)
@@ -479,7 +500,7 @@ def test_manual_provider_stages_pre_shorten_and_check(tmp_path, monkeypatch, cap
 
     cfg = {
         "mode": "long_tieng", "download": {}, "asr": {}, "segment": {},
-        "translate": {"provider": "manual"}, "tts": {"engine": "vieneu"},
+        "translate": {"provider": "manual"}, "tts": {},
         "align": {"pre_shorten": True}, "separate": {}, "mix": {},
     }
     stages = cli.build_stages("https://youtu.be/dQw4w9WgXcQ", tmp_path, cfg)
@@ -502,24 +523,23 @@ def test_manual_provider_stages_pre_shorten_and_check(tmp_path, monkeypatch, cap
 
     # dub check với --provider manual không cần GEMINI_API_KEY
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text("translate:\n  provider: manual\ntts:\n  engine: vieneu\n", encoding="utf-8")
+    cfg_file.write_text("translate:\n  provider: manual\ntts: {}\n", encoding="utf-8")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     try:
         cli.cmd_check(SimpleNamespace(config=str(cfg_file), mode=None, keep_music=None,
-                                      engine="vieneu", provider="manual"))
+                                      provider="manual"))
         printed = capsys.readouterr().out
     finally:
         log.handlers.clear()
     assert "[OK] Dịch thuật: thủ công" in printed
 
 
-# ---------------------------------------------------------------- per-video readings & VieNeuEngine
+# ---------------------------------------------------------------- Import JSON và VieNeuEngine
 
-def test_manual_readings_json_and_syllable_ranges(tmp_path):
+def test_legacy_readings_ignored_without_losing_sentences_or_syllable_ranges(tmp_path):
     import json
-    from dub.textnorm import normalize
-    from dub.translate import export_manual_prompt, import_manual_reply, load_tts_readings
+    from dub.translate import export_manual_prompt, import_manual_reply
 
     (tmp_path / "meta.json").write_text(json.dumps({"title": "AI Talk", "channel": "Dev", "duration": 15.0}),
                                         encoding="utf-8")
@@ -532,7 +552,7 @@ def test_manual_readings_json_and_syllable_ranges(tmp_path):
 
     prompt_p, reply_p = export_manual_prompt(tmp_path, cli.ROOT)
     txt = prompt_p.read_text(encoding="utf-8")
-    assert '"min_syllables"' in txt and '"readings"' in txt
+    assert '"min_syllables"' in txt and '"phonemes"' in txt and '"readings"' not in txt
     body_lines = [json.loads(line) for line in txt.split("DANH SÁCH CÂU CẦN DỊCH:", 1)[1].strip().splitlines()]
     # Câu 1 (5s, 18 từ EN) phải yêu cầu min_syllables >= 14; câu 2 (5s, chỉ 2 từ EN) không bắt kéo dài vô lý
     assert body_lines[0]["min_syllables"] >= 14
@@ -547,13 +567,8 @@ def test_manual_readings_json_and_syllable_ranges(tmp_path):
     }
     reply_p.write_text("```json\n" + json.dumps(reply_payload, ensure_ascii=False) + "\n```", encoding="utf-8")
     res = import_manual_reply(tmp_path, cli.ROOT)
-    assert res["ok"] is True and res["readings_count"] == 2
-    assert (tmp_path / "readings.json").exists()
-
-    # readings.json riêng của video được ưu tiên cao nhất
-    readings = load_tts_readings(cli.ROOT, work=tmp_path)
-    norm = normalize("GrokBot và useEffect", readings, lowercase=True)
-    assert norm == "gờ róc bót riêng và diu i phếch"
+    assert res["ok"] is True and not (tmp_path / "readings.json").exists()
+    assert read_json(tmp_path / "translated.json")[0]["vi"] == reply_payload["sentences"][0]["vi"]
 
 
 def test_vieneu_engine_mocked(tmp_path, monkeypatch):
@@ -566,11 +581,10 @@ def test_vieneu_engine_mocked(tmp_path, monkeypatch):
 
     # Kiểm thử VieNeuEngine: resample 48k -> 24k, batch + OOM tự chia đôi, giữ nguyên tiếng Anh + tách camelCase
     cfg = {
-        "engine": "vieneu",
-        "vieneu": {"mode": "v3turbo", "voice": "Trúc Ly", "batch_size": 4, "use_pronunciation_dict": False},
+        "vieneu": {"mode": "v3turbo", "voice": "Trúc Ly", "batch_size": 4},
         "qc": {"duration_check": False, "whisper": False},
     }
-    synth = Synth(cfg, tmp_path, tmp_path, [{"term": "React", "doc_la": "ri ắc"}])
+    synth = Synth(cfg, tmp_path, tmp_path)
     assert isinstance(synth.engine, VieNeuEngine)
     assert synth.engine.bilingual is True
     assert synth.normalize("Dùng useEffect trong React với 3.000 pull request") == (
@@ -606,12 +620,11 @@ def test_vieneu_engine_mocked(tmp_path, monkeypatch):
     assert len(batches_seen[0]) == 4 and len(batches_seen[1]) == 2 and len(batches_seen[2]) == 2
     assert idx["1"]["duration"] == pytest.approx(0.5, abs=0.05)  # 48kHz 0.5s -> resampled 24kHz 0.5s
 
-    # Kiểm tra CLI --engine vieneu --voice
+    # Kiểm tra CLI --voice
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text("tts:\n  engine: vieneu\n", encoding="utf-8")
-    loaded = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=None, engine="vieneu",
+    cfg_file.write_text("tts: {}\n", encoding="utf-8")
+    loaded = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=None,
                                                        voice="Trúc Ly", provider=None))
-    assert loaded["tts"]["engine"] == "vieneu"
     assert loaded["tts"]["vieneu"]["voice"] == "Trúc Ly"
 
 
@@ -662,8 +675,8 @@ def test_manual_phonemes_ipa_expand_keys_and_audit_terms(tmp_path):
     ]
     (tmp_path / "sentences.json").write_text(json.dumps(sents), encoding="utf-8")
 
-    # Khi engine=vieneu, export_manual_prompt yêu cầu khóa "phonemes" (IPA)
-    prompt_p, reply_p = export_manual_prompt(tmp_path, cli.ROOT, engine="vieneu")
+    # Prompt yêu cầu IPA cho các từ cần chỉnh cách đọc.
+    prompt_p, reply_p = export_manual_prompt(tmp_path, cli.ROOT)
     ptxt = prompt_p.read_text(encoding="utf-8")
     assert '"phonemes"' in ptxt and "IPA" in ptxt
 
@@ -681,7 +694,7 @@ def test_manual_phonemes_ipa_expand_keys_and_audit_terms(tmp_path):
         ],
     }
     reply_p.write_text("```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```", encoding="utf-8")
-    res = import_manual_reply(tmp_path, cli.ROOT, engine="vieneu")
+    res = import_manual_reply(tmp_path, cli.ROOT)
     assert res["ok"] is True and res["phonemes_count"] == 4
     saved = read_json(tmp_path / "phonemes.json")
     assert saved["YouTube"] == "juːˈtuːb"
@@ -695,7 +708,7 @@ def test_manual_phonemes_ipa_expand_keys_and_audit_terms(tmp_path):
     assert expanded.get("u rờ lờ") == "jˌuːˌɑːɹˈɛl"
 
     # audit_terms chạy nhanh không cần nạp model TTS và ghi terms_audit.json
-    rep = audit_terms(tmp_path, cli.ROOT, {"engine": "vieneu", "vieneu": {"mode": "v3turbo"}}, preview=False)
+    rep = audit_terms(tmp_path, cli.ROOT, {"vieneu": {"mode": "v3turbo"}}, preview=False)
     assert rep["total_terms"] >= 4
     assert (tmp_path / "terms_audit.json").exists()
     by_term = {it["term"].lower(): it for it in rep["items"]}
@@ -826,7 +839,7 @@ def test_align_run_two_way_llm_qc_report_and_cli(tmp_path, monkeypatch, capsys):
 
     # Mock Synth: tạo wav thật có thời lượng tỷ lệ theo số từ (0.35s/từ)
     class FakeSynth:
-        def __init__(self, cfg_tts, root, work, readings):
+        def __init__(self, cfg_tts, root, work):
             self.work = work
 
         def normalize(self, text):
@@ -870,7 +883,7 @@ def test_align_run_two_way_llm_qc_report_and_cli(tmp_path, monkeypatch, capsys):
         "min_atempo": 0.90, "max_speed": 1.15, "hard_max_speed": 1.45,
         "max_spill": 0.30, "smart_pause": True, "min_gap": 0.18, "qc_retries": 3,
     }
-    align.run(work, cfg_align, {"engine": "vieneu", "qc": {}}, {"provider": "gemini"}, cli.ROOT)
+    align.run(work, cfg_align, {"qc": {}}, {"provider": "gemini"}, cli.ROOT)
 
     assert "expand" in seen_modes and seen_modes.count("shorten") == 2
     assert (work / "qc_report.json").exists()
@@ -881,12 +894,12 @@ def test_align_run_two_way_llm_qc_report_and_cli(tmp_path, monkeypatch, capsys):
 
     # Kiểm thử lệnh CLI qc-report (đọc báo cáo đã lưu và --recompute)
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntranslate:\n  provider: manual\ntts:\n  engine: vieneu\n",
+    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntranslate:\n  provider: manual\ntts: {{}}\n",
                         encoding="utf-8")
     try:
         rc = cli.cmd_qc_report(SimpleNamespace(
             config=str(cfg_file), verbose=False, mode=None, keep_music=None,
-            engine=None, voice=None, provider=None, source="dQw4w9WgXcQ", all=False, recompute=True,
+            voice=None, provider=None, source="dQw4w9WgXcQ", all=False, recompute=True,
         ))
         out = capsys.readouterr().out
     finally:
@@ -915,8 +928,8 @@ def test_whisper_qc_fast_beam_and_skips_ultra_short_utterances(tmp_path):
 
     # Synth._listen bỏ qua câu < 3 âm tiết (vd "Vậy...") để tránh lặp retry CER vô ích
     seen_calls.clear()
-    cfg = {"engine": "vieneu", "qc": {"duration_check": False, "whisper": True, "min_whisper_syllables": 3}}
-    synth = Synth(cfg, cli.ROOT, tmp_path, [])
+    cfg = {"qc": {"duration_check": False, "whisper": True, "min_whisper_syllables": 3}}
+    synth = Synth(cfg, cli.ROOT, tmp_path)
     synth.listener.model = FakeWhisperModel()
     synth.listener.unload = lambda: None
     synth.engine.unload = lambda: None
@@ -999,19 +1012,19 @@ def test_export_qc_fix_prompt_apply_partial_and_cli_fix_qc(tmp_path):
 
     # 3. Kiểm thử lệnh CLI fix-qc (xuất prompt & --apply)
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntranslate:\n  provider: manual\ntts:\n  engine: vieneu\n",
+    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntranslate:\n  provider: manual\ntts: {{}}\n",
                         encoding="utf-8")
     try:
         rc1 = cli.cmd_fix_qc(SimpleNamespace(
             config=str(cfg_file), verbose=False, mode=None, keep_music=None,
-            engine=None, voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
+            voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
             clip=False, apply=False, run=False,
         ))
         assert rc1 == 0 and (work / "manual" / "qc_fix_prompt.txt").exists()
         (work / "manual" / "qc_fix_reply.txt").write_text('[{"id": 3, "vi": "Dùng PyTorch ngay bây giờ nhé."}]', encoding="utf-8")
         rc2 = cli.cmd_fix_qc(SimpleNamespace(
             config=str(cfg_file), verbose=False, mode=None, keep_music=None,
-            engine=None, voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
+            voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
             clip=False, apply=True, run=False,
         ))
         assert rc2 == 0

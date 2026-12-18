@@ -25,7 +25,6 @@ Không có lệnh phụ thì chạy cả pipeline. `<nguồn>` là link YouTube,
 | `fix-qc` | Sửa hàng loạt câu trượt QC | Chỉ khi có `--run` |
 | `publish-pack` | Tạo thông tin đăng YouTube | Không |
 | `delete` | Xóa một dự án | Không |
-| `prepare-voice` | Chuẩn bị giọng mẫu của bạn | Có |
 | `measure-rate` | Đo tốc độ đọc | Có |
 
 "Có" nghĩa là chạy nhanh hơn nhiều với card đồ họa. Không có card thì vẫn chạy bằng CPU.
@@ -159,10 +158,9 @@ Lệnh này nhận cả tên thư mục, nên dùng được cho dự án tạo 
 | `--host` | 127.0.0.1 | Địa chỉ lắng nghe. Đừng đổi, vì giao diện không có mật khẩu |
 | `--no-open` | | Không tự mở trình duyệt |
 
-## `prepare-voice` và `measure-rate`
+## `measure-rate`
 
 ```powershell
-.venv\Scripts\python -m dub prepare-voice "D:\ghi-am.m4a" --start 1.2 --end 9.5
 .venv\Scripts\python -m dub measure-rate
 ```
 

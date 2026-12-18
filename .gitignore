@@ -5,6 +5,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+.playwright-mcp/
 .mypy_cache/
 *.egg-info/
 dist/
@@ -21,11 +22,7 @@ work/
 models/
 logs/
 *.log
-voices/*.wav
-voices/*.mp3
-voices/*.m4a
-voices/*.flac
-voices/*.ogg
+voices/
 
 # OS & editor files
 .DS_Store

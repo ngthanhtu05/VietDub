@@ -252,7 +252,7 @@ Câu đã đọc từ trước có được kiểm tra lại không? Không, vì
 Xếp từ dễ đến khó. Đây đều là những điểm thật trong dự án.
 
 1. **Đơn vị mới.** Cho hệ thống đọc đúng `Mbps`.
-2. **Thuật ngữ chung.** Tìm một từ bị "Việt hóa" trong video của bạn, viết IPA và thêm vào `phonemes_en.csv`.
+2. **Thuật ngữ chung.** Tìm một từ bị "Việt hóa" trong video của bạn, viết IPA và thêm vào `dub/assets/phonemes_en.csv`.
 3. **Bớt báo nhầm điều kiện.** `fidelity.py` coi *"If we look at..."* là câu điều kiện. Hãy bỏ qua mẫu này mà vẫn bắt được *"If it fails, restart it."*
 4. **Bớt báo nhầm xưng hô.** `validate_translation()` đếm cả "chính mình" khi quyết định người nói có xưng "mình" hay không. Hãy sửa.
 5. **Dự án từ file trên máy.** `video_id()` không nhận tên thư mục trong `work/`, nên web không chạy lại được loại dự án này. Hãy đề xuất cách sửa, và nghĩ xem khâu `download` sẽ ra sao khi không còn đường dẫn gốc.

@@ -217,7 +217,7 @@ def test_syllable_ranges_floor_and_target_in_manual_prompt(tmp_path):
 
     (tmp_path / "sentences.json").write_text(json.dumps(sents_data), encoding="utf-8")
     (tmp_path / "meta.json").write_text(json.dumps({"title": "Talk", "channel": "AI", "duration": 10.0}), encoding="utf-8")
-    prompt_p, _ = export_manual_prompt(tmp_path, Path(__file__).resolve().parent.parent, align_cfg={"syllables_per_second": 4.5}, engine="vieneu")
+    prompt_p, _ = export_manual_prompt(tmp_path, Path(__file__).resolve().parent.parent, align_cfg={"syllables_per_second": 4.5})
     txt = prompt_p.read_text(encoding="utf-8")
     assert '"target_syllables":' in txt and 'ưu tiên nhắm sát "target_syllables"' in txt
 
@@ -269,17 +269,17 @@ def test_align_tts_fit_parallel_and_cache_reuses_unchanged(tmp_path, monkeypatch
     root = Path(__file__).resolve().parent.parent
 
     # Lần 1: chạy song song đủ 3 câu và lưu tts_fit/index.json
-    align.run(work, cfg_align, {"engine": "vieneu", "qc": {}}, {"provider": "manual"}, root)
+    align.run(work, cfg_align, {"qc": {}}, {"provider": "manual"}, root)
     assert sorted(stretch_calls) == ["0001.wav", "0002.wav", "0003.wav"]
     assert (work / "tts_fit" / "index.json").exists()
 
     # Lần 2: không đổi gì -> 100% cache hit, 0 lần gọi FFmpeg/time_stretch
     stretch_calls.clear()
-    align.run(work, cfg_align, {"engine": "vieneu", "qc": {}}, {"provider": "manual"}, root)
+    align.run(work, cfg_align, {"qc": {}}, {"provider": "manual"}, root)
     assert stretch_calls == []
 
     # Sửa đúng 1 file câu 2 (đổi kích thước file) -> chỉ xử lý lại đúng câu 2
     write_wav(tts_dir / "0002.wav", tone[:-100], sr)
-    align.run(work, cfg_align, {"engine": "vieneu", "qc": {}}, {"provider": "manual"}, root)
+    align.run(work, cfg_align, {"qc": {}}, {"provider": "manual"}, root)
     assert stretch_calls == ["0002.wav"]
     assert len(read_json(work / "timeline.json")) == 3

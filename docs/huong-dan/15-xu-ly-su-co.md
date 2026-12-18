@@ -64,11 +64,10 @@ Cài lại PyTorch bản CUDA:
 | Triệu chứng | Cách sửa |
 |---|---|
 | Từ tiếng Anh đọc sai | Thêm IPA. [Bài 08, mục 4](08-doc-tieng-viet.md#4-từ-điển-ipa-sửa-từ-đọc-sai) |
-| Sửa `pronunciation.csv` hay `doc_la` mà không thấy khác | Mặc định chúng không được dùng. Dùng IPA |
 | Một câu đọc vấp hoặc lặp từ | Xóa WAV của câu đó rồi chạy lại. [Bài 08, mục 8](08-doc-tieng-viet.md#8-bắt-đọc-lại-một-câu) |
 | Nhiều câu vấp | Giảm `tts.vieneu.temperature` xuống 0,65 |
 | `hết VRAM` | Hệ thống tự chia nhỏ. Đóng game, trình duyệt nhiều tab. Giảm `batch_size` xuống 4 |
-| `không thấy giọng mẫu` | Bật `use_ref_audio` mà chưa chạy `prepare-voice` |
+| `không thấy giọng mẫu` | Kiểm tra đường dẫn `tts.ref_audio` hoặc tắt `tts.vieneu.use_ref_audio` |
 | Đổi giọng trong `config.yaml` mà video vẫn giọng cũ | Video có `project.json` riêng. Đổi trên web hoặc dùng `--voice` |
 
 ## Căn giờ và trộn

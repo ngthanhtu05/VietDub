@@ -37,19 +37,18 @@ def _write_project(tmp_path):
 
 def test_manual_prompt_puts_target_first_and_asks_model_to_count(tmp_path):
     _write_project(tmp_path)
-    for engine in ("vieneu", None):
-        prompt_p, _ = export_manual_prompt(tmp_path, ROOT, align_cfg={}, engine=engine)
-        txt = prompt_p.read_text(encoding="utf-8")
-        row = next(line for line in txt.splitlines() if line.startswith('{"id": 1'))
-        assert list(json.loads(row)) == ["id", "sec", "target_syllables", "min_syllables", "max_syllables", "en"]
-        assert '"syl"' in txt  # yêu cầu mô hình tự đếm âm tiết từng câu
-        assert "không phải mục tiêu" in txt  # min/max chỉ là giới hạn, không nhắm vào sàn
-        assert "```json" in txt and "nút Copy" in txt  # yêu cầu bọc code block để hiện nút Copy trên ChatGPT/Claude
+    prompt_p, _ = export_manual_prompt(tmp_path, ROOT, align_cfg={})
+    txt = prompt_p.read_text(encoding="utf-8")
+    row = next(line for line in txt.splitlines() if line.startswith('{"id": 1'))
+    assert list(json.loads(row)) == ["id", "sec", "target_syllables", "min_syllables", "max_syllables", "en"]
+    assert '"syl"' in txt  # yêu cầu mô hình tự đếm âm tiết từng câu
+    assert "không phải mục tiêu" in txt  # min/max chỉ là giới hạn, không nhắm vào sàn
+    assert "```json" in txt and "nút Copy" in txt  # yêu cầu bọc code block để hiện nút Copy trên ChatGPT/Claude
 
 
 def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
     _write_project(tmp_path)
-    export_manual_prompt(tmp_path, ROOT, align_cfg={}, engine="vieneu")
+    export_manual_prompt(tmp_path, ROOT, align_cfg={})
     reply = tmp_path / "manual" / "reply.txt"
     reply.write_text(json.dumps({"phonemes": {}, "sentences": [
         {"id": 1, "syl": 5, "vi": "Câu này quá ngắn thôi."},
@@ -57,7 +56,7 @@ def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
         {"id": 3, "syl": 10, "vi": "Cảm ơn các bạn đã theo dõi video nhé."},
     ]}, ensure_ascii=False), encoding="utf-8")
 
-    res = import_manual_reply(tmp_path, ROOT, align_cfg={}, engine="vieneu")
+    res = import_manual_reply(tmp_path, ROOT, align_cfg={})
     assert res["ok"] is True
     assert res["length_fix"]["short"] == [1] and res["length_fix"]["long"] == [2]
     fix_path = res["length_fix"]["path"]
@@ -73,7 +72,7 @@ def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
                                        "để tiết kiệm thời gian mỗi ngày."},
             {"id": 2, "syl": 8, "vi": "Ghi chú nhanh một chút nhé các bạn."},
         ], ensure_ascii=False))
-    res2 = import_manual_reply(tmp_path, ROOT, align_cfg={}, engine="vieneu")
+    res2 = import_manual_reply(tmp_path, ROOT, align_cfg={})
     assert res2["length_fix"]["short"] == [] and res2["length_fix"]["long"] == []
     assert res2["length_fix"]["path"] is None and not fix_path.exists()
     rows = {r["id"]: r["vi"] for r in json.loads((tmp_path / "translated.json").read_text(encoding="utf-8"))}
@@ -119,7 +118,7 @@ def test_import_only_flags_clearly_short_sentences(tmp_path):
         {"id": 1, "vi": "Hôm nay mình muốn chia sẻ với các bạn một cách rất hay để tiết kiệm thời gian nhé."},
         {"id": 2, "vi": "Cảm ơn mọi người."},
     ], ensure_ascii=False), encoding="utf-8")
-    res = import_manual_reply(tmp_path, ROOT, align_cfg={}, engine="vieneu")
+    res = import_manual_reply(tmp_path, ROOT, align_cfg={})
     assert res["length_fix"]["short"] == [] and res["length_fix"]["path"] is None
 
 
@@ -127,7 +126,7 @@ def test_manual_prompt_style_rules_from_real_translation_issues(tmp_path):
     # Các lỗi văn phong đo được trên ~630 câu dịch thủ công thật: trộn xưng hô (mình/ta/chúng ta),
     # mở đầu bằng "Nó" cho phần mềm/AI, độn từ nhấn mạnh để đủ độ dài, dịch máy móc "So/And" đầu câu.
     _write_project(tmp_path)
-    prompt_p, _ = export_manual_prompt(tmp_path, ROOT, align_cfg={}, engine="vieneu")
+    prompt_p, _ = export_manual_prompt(tmp_path, ROOT, align_cfg={})
     txt = prompt_p.read_text(encoding="utf-8")
     assert 'KHÔNG chen "ta", "tôi", "chúng tôi"' in txt
     assert 'KHÔNG mở đầu câu bằng "Nó"' in txt
@@ -152,11 +151,10 @@ def test_manual_prompt_lets_llm_choose_terms_instead_of_injecting_glossary(tmp_p
     (work / "sentences.json").write_text(json.dumps([
         {"id": 1, "start": 0.0, "end": 4.0, "text": "We trained a deep learning model on a GPU."},
     ]), encoding="utf-8")
-    for engine in ("vieneu", None):
-        txt = export_manual_prompt(work, root, align_cfg={}, engine=engine)[0].read_text(encoding="utf-8")
-        assert "THUẬT NGỮ BẮT BUỘC" not in txt and "→ học sâu" not in txt  # không chèn glossary.csv
-        assert '"terms"' not in txt and '"sentences"' in txt
-        assert ("phonemes" if engine else "readings") in txt
+    txt = export_manual_prompt(work, root, align_cfg={})[0].read_text(encoding="utf-8")
+    assert "THUẬT NGỮ BẮT BUỘC" not in txt and "→ học sâu" not in txt  # không chèn glossary.csv
+    assert '"terms"' not in txt and '"sentences"' in txt
+    assert '"phonemes"' in txt and '"readings"' not in txt
 
 
 REPLY_WITH_TERMS = {
@@ -183,7 +181,7 @@ def _two_sentence_work(tmp_path):
 def test_legacy_reply_imports_sentences_without_persisting_term_choices(tmp_path):
     work = _two_sentence_work(tmp_path)
     (work / "manual" / "reply.txt").write_text(json.dumps(REPLY_WITH_TERMS, ensure_ascii=False), encoding="utf-8")
-    res = import_manual_reply(work, ROOT, align_cfg={}, engine="vieneu")
+    res = import_manual_reply(work, ROOT, align_cfg={})
     assert res["ok"] is True and res["total"] == 2  # "terms" đứng trước không làm mất "sentences"
     assert not (work / "terms.json").exists()
     assert json.loads((work / "translated.json").read_text(encoding="utf-8"))[0]["vi"] == "Mình đã huấn luyện mô hình học sâu."
@@ -195,7 +193,7 @@ def test_follow_up_prompts_use_sentence_context_and_ignore_legacy_term_files(tmp
     legacy.write_text(json.dumps([{"en":"deep learning","vi":"MAPPING_FROM_PAST"}]), encoding="utf-8")
     partial = {**REPLY_WITH_TERMS, "sentences": REPLY_WITH_TERMS["sentences"][:1]}  # thiếu câu 2
     (work / "manual" / "reply.txt").write_text(json.dumps(partial, ensure_ascii=False), encoding="utf-8")
-    res = import_manual_reply(work, ROOT, align_cfg={}, engine="vieneu")
+    res = import_manual_reply(work, ROOT, align_cfg={})
     assert res["ok"] is False and res["missing"] == [2]
     miss = res["missing_file"].read_text(encoding="utf-8")
     assert "MAPPING_FROM_PAST" not in miss and "deep learning → học sâu" not in miss
@@ -204,7 +202,7 @@ def test_follow_up_prompts_use_sentence_context_and_ignore_legacy_term_files(tmp
     # Prompt sửa câu ngắn chỉ dựa vào ngữ cảnh gần.
     full = {**REPLY_WITH_TERMS, "sentences": [{"id": 1, "vi": "Học sâu."}, REPLY_WITH_TERMS["sentences"][1]]}
     (work / "manual" / "reply.txt").write_text(json.dumps(full, ensure_ascii=False), encoding="utf-8")
-    res2 = import_manual_reply(work, ROOT, align_cfg={}, engine="vieneu")
+    res2 = import_manual_reply(work, ROOT, align_cfg={})
     fix = res2["length_fix"]["path"].read_text(encoding="utf-8")
     assert "deep learning → học sâu" not in fix and "MAPPING_FROM_PAST" not in fix
     assert "MAPPING_FROM_PAST" in legacy.read_text(encoding="utf-8")
@@ -239,7 +237,7 @@ def test_style_presets_keep_verified_ipa_hint(tmp_path):
     ]), encoding="utf-8")
 
     # 1. Preset ted_talk đổi xưng hô sang "tôi" – "các bạn" (không ép "mình")
-    p_ted, _ = export_manual_prompt(work, ROOT, align_cfg={}, engine="vieneu", style="ted_talk")
+    p_ted, _ = export_manual_prompt(work, ROOT, align_cfg={}, style="ted_talk")
     txt_ted = p_ted.read_text(encoding="utf-8")
     assert "Loại video: ted_talk" in txt_ted
     assert 'xưng "tôi"' in txt_ted
@@ -249,7 +247,7 @@ def test_style_presets_keep_verified_ipa_hint(tmp_path):
 
     # 2. Tùy biến phong cách cho hội nghị
     p_custom, _ = export_manual_prompt(
-        work, ROOT, align_cfg={}, engine="vieneu",
+        work, ROOT, align_cfg={},
         style={"video_type": "conference_talk", "formality": "formal", "address": "tôi – quý vị"},
     )
     txt_custom = p_custom.read_text(encoding="utf-8")
@@ -317,7 +315,8 @@ def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
         (ROOT / "prompts" / "manual_translate.md").read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / "glossaries").mkdir()
     (tmp_path / "glossaries" / "tech.csv").write_text("en,vi,doc_la\nDocker,Docker,đóc cơ\n", encoding="utf-8")
-    (tmp_path / "phonemes_en.csv").write_text("term,ipa\ncli,sˈiː ˈɛl ˈaɪ\n", encoding="utf-8")
+    (tmp_path / "dub/assets").mkdir(parents=True)
+    (tmp_path / "dub/assets/phonemes_en.csv").write_text("term,ipa\ncli,sˈiː ˈɛl ˈaɪ\n", encoding="utf-8")
     work = tmp_path / "work" / "dQw4w9WgXcQ"
     work.mkdir(parents=True)
     _write_project(work)
@@ -336,6 +335,9 @@ def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
     assert "terms_count" not in proj and "topic" not in proj["project_config"]
     assert '"terms"' not in proj["prompt_text"] and "Loại video: tutorial" in proj["prompt_text"]
     assert '"terms"' in old.read_text(encoding="utf-8")
+    old.write_text('Yêu cầu cũ\n- "readings": ...', encoding="utf-8")
+    preview = client.get("/api/project/dQw4w9WgXcQ").json()["prompt_text"]
+    assert '"phonemes"' in preview and '"readings"' not in preview
     old.write_text("THUẬT NGỮ BẮT BUỘC:\n- queue → hàng đợi", encoding="utf-8")
     preview = client.get("/api/project/dQw4w9WgXcQ").json()["prompt_text"]
     assert "queue → hàng đợi" not in preview and "Loại video: tutorial" in preview

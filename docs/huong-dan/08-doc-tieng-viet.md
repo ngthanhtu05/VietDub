@@ -69,7 +69,7 @@ Có hai từ đặc biệt khó vì trùng với tiếng Việt: `AI` và từ "
 
 | File | Áp dụng cho | Ví dụ |
 |---|---|---|
-| `phonemes_en.csv` | Mọi video | `vite,vˈiːt` |
+| `dub/assets/phonemes_en.csv` | Mọi video | `vite,vˈiːt` |
 | `work/<id>/phonemes.json` | Một video, được ưu tiên hơn | `{"PDF": "pˈiː dˈiː ˈɛf"}` |
 
 ### Cách làm
@@ -105,18 +105,9 @@ Hệ thống tự dọn vài lỗi nhỏ như dấu `/`, dấu chấm, chữ `g`
 | bất nhất quán IPA | Cùng một từ, đọc khác nhau tùy vị trí | Thêm IPA |
 | lệch dạng viết/số nhiều | Lúc `agent`, lúc `agents` | Thống nhất cách viết trong bản dịch |
 
-## 5. Hai cách sửa phát âm, đừng nhầm
+## 5. Sửa cách đọc mà vẫn giữ nguyên phụ đề
 
-Dự án có hai hệ thống từ điển. Với cấu hình mặc định, **chỉ hệ thống IPA có tác dụng**.
-
-| | IPA | Phiên âm kiểu Việt |
-|---|---|---|
-| Ghi ở đâu | `phonemes_en.csv`, `phonemes.json` | `pronunciation.csv`, `readings.json` |
-| Ví dụ | `dˈɑːkɚ` | đóc cơ |
-| Bật khi | `tts.vieneu.use_ipa_dict: true` (mặc định) | `tts.vieneu.use_pronunciation_dict: true` |
-| Nghe như | Người Việt nói tiếng Anh chuẩn | Người Việt đọc phiên âm |
-
-Nếu bạn sửa `pronunciation.csv` mà không thấy gì thay đổi, đây là lý do. Khi bật phiên âm kiểu Việt, từ điển IPA tự tắt.
+Giữ tên gốc trong `vi`. Nếu chỉ một video cần cách đọc khác, chỉnh `phonemes` trong tab **Dịch & IPA**. Để áp dụng chung, sửa `dub/assets/phonemes_en.csv`. Kiểm tra lại bằng `audit-terms --preview` rồi xuất lại video.
 
 ## 6. Độ biểu cảm
 
@@ -191,7 +182,7 @@ Với card 4 GB, VieNeu và Whisper không nên nằm trong bộ nhớ cùng lú
 
 <details><summary>Đáp án</summary>
 
-1. `phonemes_en.csv`.
+1. `dub/assets/phonemes_en.csv`.
 2. Phụ đề sẽ hiện "ba phẩy năm". Hệ thống đã tự đổi số thành chữ khi đọc.
 3. Chữ và cấu hình không đổi nên WAV cũ được dùng lại. Xóa `tts/0007.wav` rồi chạy lại.
 4. Chưa chắc. Hãy nghe. Whisper hay viết từ tiếng Anh theo âm Việt, làm CER tăng dù đọc đúng.

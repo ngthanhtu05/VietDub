@@ -56,7 +56,7 @@ def test_pure_silence_empty_audio_qc_and_48khz_pipeline(tmp_path):
     assert trim_silence(zeros, 48000).size == 0
     assert max_internal_silence(zeros, 48000) == 0.0
 
-    synth = tts.Synth({"engine": "vieneu", "qc": {"duration_check": True, "whisper": False}}, tmp_path, tmp_path, [])
+    synth = tts.Synth({"qc": {"duration_check": True, "whisper": False}}, tmp_path, tmp_path)
     empty_entry = {"text": "Xin chào các bạn.", "syllables": 4, "duration": 0.0, "speed": 1.0}
     good_entry = {"text": "Xin chào các bạn.", "syllables": 4, "duration": 0.9, "speed": 1.0}
     assert synth._is_bad(empty_entry, rate=4.5) is True

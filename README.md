@@ -30,14 +30,7 @@ Ba việc bạn cần tự làm:
    ```
    Model mặc định là `gemini-3.5-flash-lite`; nếu Google đổi tên model (lỗi 404), lấy ID mới trong AI Studio và sửa
    `translate.gemini.model` trong `config.yaml`.
-2. **Chọn giọng đọc VieNeu-TTS**: nghe danh sách giọng có sẵn bằng `.venv\Scripts\python -m dub voices`, rồi
-   đặt `tts.vieneu.voice` trong `config.yaml` (hoặc thêm `--voice "Tên"` khi chạy). Muốn dùng giọng của chính bạn:
-   thu 5–10 giây ở phòng yên tĩnh, chạy lệnh dưới, rồi đặt `tts.vieneu.use_ref_audio: true`:
-   ```powershell
-   .venv\Scripts\python -m dub prepare-voice "đường\dẫn\file-ghi-âm.m4a"
-   ```
-   Lệnh này tạo `voices/ref_vi.wav` (và nhờ Whisper chép lời vào `voices/ref_vi.txt` để bạn kiểm tra).
-   Dùng `--start 1.2 --end 9.5` để cắt đoạn đẹp.
+2. **Chọn giọng đọc VieNeu-TTS** bằng `.venv\Scripts\python -m dub voices` để xem danh sách. Đặt `tts.vieneu.voice` trong `config.yaml` hoặc dùng `--voice "Tên"` khi chạy. Nếu dùng bản ghi riêng, chỉ định đường dẫn tệp WAV ở `tts.ref_audio` và bật `tts.vieneu.use_ref_audio`.
 3. Kiểm tra:
    ```powershell
    .venv\Scripts\python -m dub check
@@ -188,10 +181,8 @@ Kế hoạch gốc giả định 8 GB VRAM; cấu hình mặc định đã chỉ
 
 ## Model giọng đọc
 
-Chỉ dùng VieNeu-TTS (`tts.engine: vieneu`, giấy phép Apache 2.0): v3 Turbo 48 kHz đọc song ngữ Việt–Anh, có 25 giọng
-Bắc–Trung–Nam (`python -m dub voices`), hoặc nhân bản giọng từ `voices/ref_vi.wav` khi bật `tts.vieneu.use_ref_audio`.
-Từ tiếng Anh bị đọc sai âm thì thêm IPA vào `phonemes_en.csv` (mọi video) hoặc `work/<id>/phonemes.json` (một video).
-F5-TTS và Edge-TTS đã được gỡ khỏi dự án.
+VieNeu-TTS v3 Turbo (Apache 2.0) đọc song ngữ Việt–Anh ở 48 kHz và có 25 giọng Bắc, Trung, Nam.
+Nếu tên riêng bị đọc sai, chỉnh IPA trong [dub/assets/phonemes_en.csv](dub/assets/phonemes_en.csv) cho mọi video hoặc `work/<id>/phonemes.json` cho riêng video đó.
 
 Chỉ dùng giọng của chính bạn làm mẫu và không đăng lại video đã lồng tiếng.
 

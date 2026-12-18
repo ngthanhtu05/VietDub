@@ -2,7 +2,6 @@
 
     python -m dub <link YouTube hoặc file video>    chạy cả pipeline
     python -m dub check                            kiểm tra môi trường
-    python -m dub prepare-voice <file ghi âm>      chuẩn bị giọng mẫu
     python -m dub measure-rate                     đo tốc độ đọc của giọng TTS
 
 Mỗi khâu ghi "dấu vân tay" (cấu hình + file đầu vào) vào work/<id>/stages.json. Chạy lại thì
@@ -145,10 +144,6 @@ def load_config(path: Path, args) -> dict:
         cfg["mode"] = "thuyet_minh"
     if getattr(args, "mode", None):
         cfg["mode"] = args.mode
-    if getattr(args, "engine", None):
-        cfg["tts"]["engine"] = args.engine
-    if cfg["tts"].get("engine", "vieneu") != "vieneu":
-        raise SystemExit(f"tts.engine không hợp lệ: {cfg['tts'].get('engine')} (chỉ còn hỗ trợ vieneu)")
     if getattr(args, "voice", None):
         cfg["tts"].setdefault("vieneu", {})["voice"] = args.voice
         cfg["tts"]["vieneu"]["use_ref_audio"] = False
@@ -264,9 +259,9 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     tr_inputs = [work / "profile.json", prompts / "translate.md", prompts / "edit.md"]
     tr_fp = {**llm_fp, **{k: tr.get(k) for k in ("block_size", "context_sentences", "lookahead_sentences", "edit_pass")}}
     mode = cfg["mode"]
-    tts_dict_files = [ROOT / "pronunciation.csv", ROOT / "phonemes_en.csv",
-                      work / "readings.json", work / "phonemes.json"]
-    tts_ref_files = [ROOT / t.get("ref_audio", "voices/ref_vi.wav")] if t.get("vieneu", {}).get("use_ref_audio") else []
+    tts_dict_files = [ROOT / translate.IPA_FILE, work / "phonemes.json"]
+    ref_audio = tts.reference_audio(t, ROOT)
+    tts_ref_files = [ref_audio] if ref_audio else []
     stems = [work / "stems" / "vocals.wav", work / "stems" / "no_vocals.wav"]
     asr_inputs = [work / "audio.wav"]
     if mode == "long_tieng" and cfg["asr"].get("use_vocals", True) and stems[0].exists():
@@ -383,15 +378,19 @@ def run_pipeline(args) -> int:
 
 def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
     setup_logging(args.verbose, work / "run.log")
-    log.info("Thư mục làm việc: %s | chế độ: %s | TTS: %s | dịch: %s", work, cfg["mode"], cfg["tts"].get("engine"),
-             cfg["translate"].get("provider"))
+    log.info("Thư mục làm việc: %s | chế độ: %s | TTS: VieNeu | dịch: %s",
+             work, cfg["mode"], cfg["translate"].get("provider"))
 
     stamps_path = work / "stages.json"
     stamps = read_json(stamps_path) if stamps_path.exists() else {}
     redo = set(args.redo or [])
     if args.redo_from:
         redo |= set(STAGE_NAMES[STAGE_NAMES.index(args.redo_from):])
-    stages = build_stages(args.source, work, {**cfg, "_redo": redo})
+    try:
+        stages = build_stages(args.source, work, {**cfg, "_redo": redo})
+    except ValueError as exc:
+        log.error("Cấu hình không hợp lệ. %s", exc)
+        return 1
     t0 = time.time()
     for stage in stages:
         if not stage.enabled:
@@ -456,7 +455,7 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
         if fresh:
             log.info("— %s: đã có, bỏ qua", STAGE_HELP[stage.name])
         else:
-            optional_names = {"readings.json", "phonemes.json"}
+            optional_names = {"phonemes.json"}
             missing = [p for p in stage.inputs
                        if not p.exists() and p.suffix not in (".csv", ".vtt") and p.name not in optional_names]
             if missing:
@@ -575,8 +574,13 @@ def cmd_check(args) -> int:
     t = cfg["tts"]
     v = t.get("vieneu", {})
     if v.get("use_ref_audio"):
-        ra = ROOT / t.get("ref_audio", "voices/ref_vi.wav")
-        line("Giọng mẫu VieNeu", ra.exists(), ra.name if ra.exists() else f"chưa có {ra}")
+        from dub.tts import reference_audio
+
+        try:
+            ra = reference_audio(t, ROOT)
+            line("Giọng mẫu VieNeu", ra.is_file(), ra.name if ra.is_file() else f"chưa có {ra}")
+        except ValueError as exc:
+            line("Giọng mẫu VieNeu", False, str(exc))
     else:
         line("Giọng VieNeu", True, f"{v.get('mode', 'v3turbo')} — {v.get('voice') or 'Hải Đăng'} (xem tất cả: python -m dub voices)")
     print("Mọi thứ sẵn sàng." if ok else "Còn mục cần xử lý (đánh dấu !!).")
@@ -591,27 +595,11 @@ def cmd_voices(args) -> int:
     v_mode = cfg["tts"].get("vieneu", {}).get("mode", "v3turbo")
     voices = list_vieneu_voices(v_mode)
     if voices:
-        print(f"VieNeu-TTS ({v_mode}) — {len(voices)} giọng có sẵn (dùng --engine vieneu --voice \"<Tên>\"):")
+        print(f"VieNeu-TTS ({v_mode}) — {len(voices)} giọng có sẵn (dùng --voice \"<Tên>\"):")
         for name, desc in voices:
             print(f"  - {name:<16} {desc}")
     else:
         print("VieNeu-TTS chưa cài hoặc không tìm thấy danh sách giọng.")
-    vdir = ROOT / "voices"
-    wavs = sorted(vdir.glob("*.wav")) if vdir.exists() else []
-    if wavs:
-        print("\nGiọng mẫu riêng trong voices/ (dùng với tts.vieneu.use_ref_audio: true):")
-        for w in wavs:
-            print(f"  - {w.name}")
-    return 0
-
-
-def cmd_prepare_voice(args) -> int:
-    from dub.tts import prepare_voice
-
-    cfg = load_config(Path(args.config), args)
-    setup_env(cfg)
-    setup_logging(args.verbose)
-    prepare_voice(Path(args.audio), ROOT, cfg["tts"], args.start, args.end)
     return 0
 
 
@@ -650,7 +638,7 @@ def cmd_export_translate(args) -> int:
     from dub.translate import export_manual_prompt
 
     prep = argparse.Namespace(
-        config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice, provider="manual",
+        config=args.config, verbose=args.verbose, voice=args.voice, provider="manual",
         mode=args.mode, keep_music=args.keep_music, style=getattr(args, "style", None),
         source=args.source, redo=[], redo_from=None, until="segment",
     )
@@ -660,11 +648,10 @@ def cmd_export_translate(args) -> int:
     cfg = load_config(Path(args.config).resolve(), prep)
     work = (ROOT / cfg.get("work_dir", "work")).resolve() / video_id(args.source)
     apply_project_config(cfg, work, prep)
-    eng = cfg["tts"].get("engine", "vieneu")
     try:
         with work_lock(work):
             prompt_path, reply_path = export_manual_prompt(
-                work, ROOT, align_cfg=translation_timing(work, cfg), engine=eng,
+                work, ROOT, align_cfg=translation_timing(work, cfg),
                 style=cfg["translate"].get("style"),
             )
             pending = read_json(work / "manual/source.json").get("pending", [])
@@ -697,13 +684,12 @@ def cmd_import_translate(args) -> int:
         log.error("Chưa thấy %s. Hãy chạy 'python -m dub export-translate \"%s\"' trước.",
                   work / "sentences.json", args.source)
         return 1
-    eng = cfg["tts"].get("engine", "vieneu")
     try:
         with work_lock(work):
             res = import_manual_reply(
                 work, ROOT,
                 reply_path=Path(args.reply) if args.reply else None,
-                align_cfg=translation_timing(work, cfg), engine=eng,
+                align_cfg=translation_timing(work, cfg),
                 style=cfg["translate"].get("style"),
             )
     except (WorkLockError, FileNotFoundError, ValueError) as exc:
@@ -724,9 +710,6 @@ def cmd_import_translate(args) -> int:
     if res.get("phonemes_count"):
         log.info("Đã lưu %d phiên âm IPA tiếng Anh riêng cho video -> %s.",
                  res["phonemes_count"], res["phonemes_path"])
-    if res.get("readings_count"):
-        log.info("Đã lưu %d phiên âm tiếng Việt riêng cho video -> %s.",
-                 res["readings_count"], res["readings_path"])
     over = res["over_budget"]
     if over:
         max_spd = float(cfg["align"].get("max_speed", 1.15))
@@ -749,7 +732,7 @@ def cmd_import_translate(args) -> int:
             log.warning("  - %s", line)
     if args.run:
         run_args = argparse.Namespace(
-            config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice, provider="manual",
+            config=args.config, verbose=args.verbose, voice=args.voice, provider="manual",
             mode=args.mode, keep_music=args.keep_music,
             source=args.source, redo=[], redo_from=None, until=None,
         )
@@ -785,7 +768,7 @@ def cmd_audit_terms(args) -> int:
     if report.get("preview_path"):
         print(f"File nghe thử thuật ngữ: {report['preview_path']}")
     elif items and report["flagged"]:
-        print(f"Gợi ý: sửa IPA cho các mục [!!] trong {work / 'phonemes.json'} (hoặc phonemes_en.csv), "
+        print(f"Gợi ý: sửa IPA cho các mục [!!] trong {work / 'phonemes.json'} (hoặc dub/assets/phonemes_en.csv), "
               f"hoặc chạy thêm --preview để nghe thử.")
     return 0
 
@@ -873,7 +856,7 @@ def cmd_fix_qc(args) -> int:
             log.warning("Bỏ qua %d ID không có trong dự án: %s", len(res["ignored_ids"]), res["ignored_ids"][:10])
         if args.run:
             run_args = argparse.Namespace(
-                config=args.config, verbose=args.verbose, engine=args.engine, voice=args.voice,
+                config=args.config, verbose=args.verbose, voice=args.voice,
                 provider=cfg["translate"].get("provider", "manual"),
                 mode=args.mode, keep_music=args.keep_music,
                 source=args.source, redo=["tts", "align", "mix"], redo_from=None, until=None,
@@ -1010,7 +993,6 @@ def main(argv: list[str] | None = None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config", default=str(ROOT / "config.yaml"), help="file cấu hình")
     common.add_argument("-v", "--verbose", action="store_true", help="in chi tiết")
-    common.add_argument("--engine", choices=["vieneu"], help="ghi đè tts.engine (chỉ còn vieneu)")
     common.add_argument("--voice", help="chọn giọng VieNeu có sẵn (vd 'Trúc Ly', 'Hải Đăng'; xem: python -m dub voices)")
     common.add_argument("--provider", choices=["gemini", "ollama", "manual"], help="ghi đè translate.provider")
     common.add_argument("--mode", choices=["thuyet_minh", "long_tieng"], help="ghi đè chế độ trộn")
@@ -1019,14 +1001,10 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("--style", help="phong cách dịch (auto, technical_explainer, tutorial, ted_talk, podcast, lecture, interview, conference_talk)")
 
     subcmds = ("check", "voices", "audit-terms", "qc-report", "fix-qc", "publish-pack", "delete", "web",
-               "prepare-voice", "measure-rate", "export-translate", "import-translate")
+               "measure-rate", "export-translate", "import-translate")
     if argv and argv[0] in subcmds:
         p = argparse.ArgumentParser(prog="python -m dub " + argv[0], parents=[common])
-        if argv[0] == "prepare-voice":
-            p.add_argument("audio", help="file ghi âm giọng của bạn (wav, m4a, mp3...)")
-            p.add_argument("--start", type=float, help="cắt từ giây thứ")
-            p.add_argument("--end", type=float, help="cắt đến giây thứ")
-        elif argv[0] == "audit-terms":
+        if argv[0] == "audit-terms":
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")
             p.add_argument("--preview", action="store_true", help="đọc thử danh sách thuật ngữ ra out/terms_preview.wav bằng VieNeu-TTS")
         elif argv[0] == "qc-report":
@@ -1066,13 +1044,13 @@ def main(argv: list[str] | None = None) -> int:
             "check": cmd_check, "voices": cmd_voices, "audit-terms": cmd_audit_terms, "qc-report": cmd_qc_report,
             "fix-qc": cmd_fix_qc, "publish-pack": cmd_publish_pack,
             "delete": cmd_delete, "web": cmd_web,
-            "prepare-voice": cmd_prepare_voice, "measure-rate": cmd_measure_rate,
+            "measure-rate": cmd_measure_rate,
             "export-translate": cmd_export_translate, "import-translate": cmd_import_translate,
         }[argv[0]](args)
 
     p = argparse.ArgumentParser(
         prog="python -m dub", parents=[common],
-        description="Lồng tiếng Việt cho video YouTube tiếng Anh. Lệnh phụ: check, voices, audit-terms, qc-report, fix-qc, publish-pack, delete, web, prepare-voice, measure-rate, export-translate, import-translate.",
+        description="Lồng tiếng Việt cho video YouTube tiếng Anh. Lệnh phụ: check, voices, audit-terms, qc-report, fix-qc, publish-pack, delete, web, measure-rate, export-translate, import-translate.",
     )
     p.add_argument("source", help="link YouTube hoặc đường dẫn file video")
     p.add_argument("--redo", nargs="+", choices=STAGE_NAMES, metavar="KHÂU",

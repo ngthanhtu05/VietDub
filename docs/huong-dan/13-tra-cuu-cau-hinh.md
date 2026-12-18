@@ -114,9 +114,7 @@ Các khóa từ `block_size` đến `max_retries` chỉ có tác dụng với d�
 
 | Khóa | Giá trị | Ý nghĩa |
 |---|---|---|
-| `engine` | `vieneu` | Chỉ còn một lựa chọn |
-| `ref_audio`, `ref_text` | `voices/ref_vi.*` | Giọng mẫu của bạn |
-| `spell_acronyms` | `true` | Đánh vần từ viết tắt theo kiểu Việt. Không có tác dụng với cấu hình mặc định |
+| `ref_audio` | Chưa đặt | Đường dẫn tệp WAV riêng, cần khi bật `vieneu.use_ref_audio` |
 
 ### `tts.vieneu`
 
@@ -133,7 +131,6 @@ Các khóa từ `block_size` đến `max_retries` chỉ có tác dụng với d�
 | `repetition_penalty` | 1,2 | Chống lặp. Tăng nhẹ nếu giọng hay lặp từ |
 | `babble_retries` | 2 | Số lần VieNeu tự đọc lại khi phát hiện nói lảm nhảm |
 | `use_ipa_dict` | `true` | Dùng từ điển IPA |
-| `use_pronunciation_dict` | `false` | Chuyển sang phiên âm kiểu Việt, đồng thời tắt IPA |
 
 ### `tts.qc`
 

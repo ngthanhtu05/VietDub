@@ -21,7 +21,7 @@ work/<id>/
 ├── sentences.json, asr_review.json                  khâu 4
 ├── profile.json, translate_cache.json               khâu 5 (dịch tự động)
 ├── translated.json                                  khâu 5
-├── phonemes.json, readings.json                     nhập từ câu trả lời của LLM
+├── phonemes.json                                    nhập từ câu trả lời của LLM
 ├── manual/                                          prompt và câu trả lời
 ├── shortened.json                                   bản chỉnh độ dài tự động
 ├── tts/0001.wav…, tts/index.json, tts/rate.json     khâu 6
