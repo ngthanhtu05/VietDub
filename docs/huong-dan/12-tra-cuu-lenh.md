@@ -1,6 +1,6 @@
 # Bài 12. Tra cứu lệnh
 
-Bài trước: [11. Trộn, phụ đề, xuất bản](11-tron-va-xuat-ban.md) · [Mục lục](README.md) · Bài sau: [13. Tra cứu cấu hình](13-tra-cuu-cau-hinh.md)
+Bài trước: [11. Trộn âm, phụ đề và xuất MP4](11-tron-va-xuat-mp4.md) · [Mục lục](README.md) · Bài sau: [13. Tra cứu cấu hình](13-tra-cuu-cau-hinh.md)
 
 Mọi lệnh có dạng:
 
@@ -23,7 +23,6 @@ Không có lệnh phụ thì chạy cả pipeline. `<nguồn>` là link YouTube,
 | `audit-terms` | Kiểm tra phát âm từ tiếng Anh | Chỉ khi có `--preview` |
 | `qc-report` | Xem báo cáo QC | Không |
 | `fix-qc` | Sửa hàng loạt câu trượt QC | Chỉ khi có `--run` |
-| `publish-pack` | Tạo thông tin đăng YouTube | Không |
 | `delete` | Xóa một dự án | Không |
 | `measure-rate` | Đo tốc độ đọc | Có |
 
@@ -35,11 +34,10 @@ Mọi lệnh đều nhận các tùy chọn này:
 
 | Tùy chọn | Ý nghĩa | Tự lưu cho video? |
 |---|---|:---:|
-| `--voice "Trúc Ly"` | Chọn giọng có sẵn, đồng thời tắt giọng mẫu riêng | Có |
+| `--voice "Trúc Ly"` | Chọn giọng có sẵn | Có |
 | `--mode long_tieng` hoặc `--mode thuyet_minh` | Chế độ trộn | Có |
 | `--keep-music` / `--no-keep-music` | Cách viết khác của `long_tieng` / `thuyet_minh` | Có |
 | `--style tutorial` | Phong cách dịch | Có |
-| `--provider manual` / `gemini` / `ollama` | Cách dịch | Không |
 | `--config <file>` | Dùng file cấu hình khác | Không |
 | `-v` | In nhật ký chi tiết | Không |
 
@@ -59,7 +57,7 @@ Cột cuối có giá trị khi lệnh xử lý một video cụ thể: chạy p
 | `--redo-from <khâu>` | Ép chạy lại từ khâu này tới hết |
 | `--until <khâu>` | Dừng sau khâu này |
 
-Tên khâu: `download`, `separate`, `asr`, `segment`, `profile`, `translate`, `tts`, `align`, `mix`.
+Tên khâu: `download`, `separate`, `asr`, `segment`, `translate`, `tts`, `align`, `mix`.
 
 Mã kết thúc: `0` là thành công, `1` là lỗi, `130` là bạn bấm `Ctrl+C`.
 
@@ -121,21 +119,6 @@ Liệt kê từ tiếng Anh trong bản dịch và cách đọc. Kết quả lư
 | `--apply` | Gộp câu trả lời từ `manual/qc_fix_reply.txt` |
 | `--run` | Dùng kèm `--apply`: đọc lại câu đã sửa và xuất MP4 |
 
-## `publish-pack`
-
-```powershell
-.venv\Scripts\python -m dub publish-pack "<id>" --chapters 8
-.venv\Scripts\python -m dub publish-pack "<id>" --export-prompt --clip
-.venv\Scripts\python -m dub publish-pack "<id>" --apply
-```
-
-| Tùy chọn | Ý nghĩa |
-|---|---|
-| `--chapters 6` | Số mốc chapters tối đa |
-| `--llm` | Gọi Gemini hoặc Ollama. Không có tác dụng khi provider là `manual` |
-| `--export-prompt` | Xuất prompt để dán vào ChatGPT, Claude |
-| `--apply` | Nhập câu trả lời từ `manual/publish_reply.txt` |
-
 ## `delete`
 
 ```powershell
@@ -174,8 +157,7 @@ Lệnh này nhận cả tên thư mục, nên dùng được cho dự án tạo 
 | Chỉ trộn lại sau khi chỉnh nhạc | `dub "<id>"` (tự nhận ra cấu hình `mix` đã đổi) |
 | Chia lại câu với bộ lọc mới | `dub "<id>" --redo segment --until segment` |
 | Nhận dạng lại từ đầu | `dub "<id>" --redo asr segment --until segment` |
-| Sửa hồ sơ trước khi dịch tự động | `dub "<link>" --provider gemini --until profile` |
 
 Viết `.venv\Scripts\python -m` trước mỗi lệnh trong bảng này.
 
-Bài trước: [11. Trộn, phụ đề, xuất bản](11-tron-va-xuat-ban.md) · [Mục lục](README.md) · Bài sau: [13. Tra cứu cấu hình](13-tra-cuu-cau-hinh.md)
+Bài trước: [11. Trộn âm, phụ đề và xuất MP4](11-tron-va-xuat-mp4.md) · [Mục lục](README.md) · Bài sau: [13. Tra cứu cấu hình](13-tra-cuu-cau-hinh.md)

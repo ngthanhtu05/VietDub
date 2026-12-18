@@ -77,7 +77,7 @@ Toàn bộ khoảng 220 kiểm thử chạy trong khoảng 20 giây. Chúng khô
 | `test_dubbing_quality.py` | Đối chiếu nội dung, nhãn ngữ điệu |
 | `test_pipeline_integrity.py` | Bộ nhớ đệm, đồng bộ, chống xuất dữ liệu cũ |
 | `test_cli_and_io.py` | Dòng lệnh, đọc ghi file, trộn |
-| `test_publish_and_web.py` | Web và gói YouTube |
+| `test_web.py`, `test_manual_pipeline.py` | Web, xử lý dự án cũ và luồng dịch thủ công |
 | `test_misc.py` | Các hàm nhỏ |
 
 ### Viết kiểm thử theo kiểu của dự án
@@ -134,7 +134,6 @@ Thêm hàm trong `create_app()`. Luôn lấy thư mục bằng `_safe_work()` đ
 | Dịch | `POST .../regenerate-prompt`, `.../import-reply` |
 | Sửa QC | `GET .../qc-fix-prompt`, `POST .../apply-partial` |
 | Nghe thử | `POST .../preview-mix` |
-| Xuất bản | `GET .../publish-prompt`, `POST .../apply-publish`, `.../publish-pack` |
 | Tác vụ nền | `POST /api/jobs/run`, `/api/jobs/stop`, `GET /api/jobs/current` |
 | File | `GET /api/media/{vid}/{đường dẫn}`, chỉ cho phép `out/`, `tts/`, `tts_fit/` |
 

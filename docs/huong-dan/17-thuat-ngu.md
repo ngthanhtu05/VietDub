@@ -20,7 +20,6 @@ Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md) · B
 | **Mượn thời gian** | Dời câu sớm hoặc trễ một chút để khỏi phải tua nhanh | [09](09-can-thoi-gian.md#4-mượn-thời-gian-gđ-6) |
 | **Ngân sách âm tiết** | Số âm tiết câu dịch nên có để đọc vừa khung | [07](07-dich-thuat.md#2-ngân-sách-âm-tiết) |
 | **R** | Thời lượng giọng Việt chia cho khung gốc | [09](09-can-thoi-gian.md#2-bước-một-phân-loại-từng-câu) |
-| **Sticky** (dính) | Khâu không tự ghi đè kết quả đã có | [05](05-co-che-pipeline.md#7-khâu-dính-sticky) |
 
 ## Âm thanh
 
@@ -45,13 +44,12 @@ Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md) · B
 
 | Từ | Nghĩa |
 |---|---|
-| **API key** | Chuỗi bí mật để dùng dịch vụ như Gemini. Không chia sẻ, không đưa lên git |
 | **ASR** | Nhận dạng giọng nói thành chữ |
 | **CER** | Tỷ lệ ký tự sai. 0 là giống hệt, có thể vượt 1 |
 | **G2P** | Chuyển chữ thành âm vị |
 | **Hallucination** | AI bịa ra nội dung không có thật |
 | **IPA** | Bảng ký hiệu phiên âm quốc tế |
-| **LLM** | Mô hình ngôn ngữ lớn, như ChatGPT, Claude, Gemini |
+| **LLM** | Mô hình ngôn ngữ lớn, như ChatGPT, Claude |
 | **PAVA** | Thuật toán tìm cách xếp giờ ít lệch nhất mà giữ đúng thứ tự |
 | **Prompt** | Yêu cầu gửi cho LLM |
 | **Temperature** | Mức ngẫu nhiên của AI. Cao thì đa dạng, thấp thì ổn định |
@@ -67,7 +65,6 @@ Bài trước: [16. Sửa code](16-sua-code.md) · [Mục lục](README.md) · B
 | **JSON** | Định dạng dữ liệu `{"khóa": "giá trị"}` |
 | **MP4, track** | File video chứa nhiều dải riêng: hình, âm thanh, phụ đề |
 | **Pipeline** | Dây chuyền xử lý, đầu ra bước này là đầu vào bước sau |
-| **Provider** | Nơi thực hiện việc dịch: `manual`, `gemini`, `ollama` |
 | **SRT, VTT** | Hai định dạng phụ đề |
 | **venv** | Môi trường Python riêng của dự án |
 | **VRAM** | Bộ nhớ của card đồ họa |

@@ -7,12 +7,6 @@ import re
 DIGITS = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
 GROUP_UNITS = ["", "nghìn", "triệu", "tỷ", "nghìn tỷ", "triệu tỷ"]
 
-LETTERS = {
-    "A": "ây", "B": "bi", "C": "xi", "D": "đi", "E": "i", "F": "ép", "G": "gi", "H": "ếch", "I": "ai",
-    "J": "giây", "K": "kây", "L": "eo", "M": "em", "N": "en", "O": "âu", "P": "pi", "Q": "kiu", "R": "a",
-    "S": "ét", "T": "ti", "U": "diu", "V": "vi", "W": "đắp liu", "X": "ích", "Y": "oai", "Z": "dét",
-}
-
 # Đơn vị đứng sau số. Thứ tự: dài trước, ngắn sau.
 UNITS = [
     ("km/h", "ki lô mét trên giờ"), ("m/s", "mét trên giây"), ("mAh", "mi li am pe giờ"),
@@ -129,24 +123,6 @@ UPPER_WORDS = {
     "LINT", "PROD", "DUNE", "GROK", "SLOP",
 }
 
-FILE_EXTENSIONS = {
-    "md": "chấm em đi",
-    "py": "chấm pai",
-    "js": "chấm giây ét",
-    "ts": "chấm ti ét",
-    "tsx": "chấm ti ét ích",
-    "jsx": "chấm giây ét ích",
-    "json": "chấm giây sơn",
-    "yaml": "chấm da mồ",
-    "yml": "chấm da mồ",
-    "csv": "chấm xi ét vi",
-    "txt": "chấm ti ích ti",
-    "html": "chấm ếch ti em eo",
-    "css": "chấm xi ét ét",
-    "sh": "chấm ét ếch",
-    "env": "chấm i en vi",
-}
-
 
 def split_camel_case(text: str) -> str:
     """Tách định danh tiếng Anh camelCase/PascalCase (vd useEffect -> use Effect, ElectronMain -> Electron Main)."""
@@ -159,31 +135,6 @@ def split_camel_case(text: str) -> str:
         return out
 
     return re.sub(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z]*\b", _split, text)
-
-
-def expand_file_extensions(text: str) -> str:
-    """Đọc đuôi tệp phổ biến đứng sau tên file (vd AGENTS.md -> AGENTS chấm em đi)."""
-    ext_re = "|".join(sorted(FILE_EXTENSIONS, key=len, reverse=True))
-    return re.sub(
-        r"(?<=[A-Za-z0-9_-])\.(" + ext_re + r")(?![A-Za-z0-9_])",
-        lambda m: " " + FILE_EXTENSIONS[m.group(1).lower()],
-        text,
-        flags=re.IGNORECASE,
-    )
-
-
-def spell_acronyms(text: str) -> str:
-    """GPU -> "gi pi diu". Chỉ đánh vần viết tắt thực sự, tránh đánh vần từ tiếng Anh viết HOA (vd AGENTS, README)."""
-    def _repl(m: re.Match) -> str:
-        tok = m.group(0)
-        if tok in UPPER_WORDS:
-            return tok
-        # Từ 5–6 chữ HOA có nguyên âm (AGENTS, README, MODEL...) thường là từ tiếng Anh viết hoa chứ không phải viết tắt
-        if len(tok) >= 5 and any(ch in "AEIOU" for ch in tok):
-            return tok
-        return " ".join(LETTERS[ch] for ch in tok)
-
-    return re.sub(r"(?<![\w])[A-Z]{2,6}(?![\w])", _repl, text)
 
 
 def expand_numbers(text: str) -> str:
@@ -243,21 +194,15 @@ SYMBOLS = {"&": " và ", "+": " cộng ", "=": " bằng ", "@": " a còng ", "%"
            "*": " ", "_": " ", "~": " ", "|": " ", "/": " ", "\\": " "}
 
 
-def normalize(text: str, *, acronyms: bool = True, lowercase: bool = False) -> str:
+def _normalize_text(text: str) -> str:
     text = text.replace("…", "...").replace("“", "").replace("”", "").replace('"', "")
     text = re.sub(r"[«»\[\]{}()]", ",", text)
-    if acronyms:
-        text = expand_file_extensions(text)
-    if lowercase:
-        text = split_camel_case(text)
     text = expand_numbers(text)
     # Ngôn ngữ lập trình C++, C#, F# (xử lý trước khi SYMBOLS xóa '#' hoặc tách '+')
     text = re.sub(r"(?<![\w])([Cc])\+\+(?![\w+])", r"\1 cộng cộng", text)
     text = re.sub(r"(?<![\w])([CFcf])#(?![\w#])", r"\1 thăng", text)
     for sym, rep in SYMBOLS.items():
         text = text.replace(sym, rep)
-    if acronyms:
-        text = spell_acronyms(text)
     text = re.sub(r"[\U0001F000-\U0001FAFF☀-➿]", " ", text)  # emoji
     text = re.sub(r"\s+([,.!?;:])", r"\1", text)  # bỏ khoảng trắng trước dấu
     text = re.sub(r"([,;:])(?:\s*[,;:])+", r"\1", text)  # dấu phẩy lặp
@@ -267,8 +212,6 @@ def normalize(text: str, *, acronyms: bool = True, lowercase: bool = False) -> s
     text = re.sub(r"(?<=[A-Za-z0-9_-])\.\s+(?=(?:md|py|js|ts|tsx|jsx|json|ya?ml|html|css|csv|txt|sh|env)\b)", ".", text)
     text = re.sub(r"^[\s,;:.]+", "", text)
     text = re.sub(r"\s+", " ", text).strip()
-    if lowercase:
-        text = text.lower()
     return text
 
 
@@ -345,7 +288,7 @@ def normalize_bilingual(text: str) -> str:
         masked = re.sub(pat, rep, masked, flags=re.IGNORECASE)
     masked = _fix_bilingual_extensions(masked)
     masked = _fix_bilingual_allcaps(masked)
-    out = split_camel_case(normalize(masked, acronyms=False))
+    out = split_camel_case(_normalize_text(masked))
     for i, cue in enumerate(cues):
         out = re.sub(rf"\b{_tag(i)}\b", cue, out)
     return re.sub(r"\s+", " ", out).strip()
@@ -409,11 +352,6 @@ def ipa_skeleton(ipa: str) -> str:
     for src_ch, dst_ch in (("ɾ", "t"), ("ᵻ", "ɪ"), ("ɐ", "ə"), ("ɚ", "ɜ"), ("ɹ̩", "ɜ"), ("z", "s")):
         s = s.replace(src_ch, dst_ch)
     return re.sub(r"(.)\1+", r"\1", s)
-
-
-def count_syllables(text: str) -> int:
-    """Số âm tiết = số tiếng (chữ) sau khi đã chuẩn hóa số thành chữ."""
-    return len(re.findall(r"[^\W\d_]+", text))
 
 
 def _en_word_syllables(word: str) -> int:

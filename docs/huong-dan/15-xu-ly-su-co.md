@@ -19,7 +19,6 @@ Tìm triệu chứng của bạn trong các bảng dưới đây. Nếu không t
 | `start.bat` báo không tìm thấy môi trường ảo | Chưa có `.venv` | Làm [bài 02](02-cai-dat.md) từ bước 1 |
 | `UnicodeEncodeError: 'charmap' codec` | Windows dùng bảng mã cũ khi bạn chuyển kết quả sang file hoặc lệnh khác, hay gặp nhất với `--help` | Chạy `$env:PYTHONUTF8 = "1"` rồi chạy lại trong cùng cửa sổ |
 | Báo lỗi PyTorch sau khi nâng cấp thư viện | `transformers` đã lên bản 5 | Cài lại bằng `-c constraints.txt` |
-| `check` báo Gemini key chưa đặt | `setx` chưa có hiệu lực | Mở cửa sổ PowerShell mới |
 
 Cài lại PyTorch bản CUDA:
 
@@ -55,9 +54,6 @@ Cài lại PyTorch bản CUDA:
 | `Không đọc được câu dịch JSON nào` | `reply.txt` trống hoặc không có JSON | Chép lại toàn bộ khối JSON |
 | `Lời gốc đã thay đổi` | `reply.txt` đang chứa câu trả lời cũ | Tạo lại prompt, **thay** nội dung `reply.txt` |
 | `Bản dịch đã lệch câu gốc` | `translated.json` không khớp `sentences.json` | Chạy `export-translate` để hệ thống đồng bộ và hỏi phần thiếu |
-| `Model '...' không tồn tại` | Google đổi tên model | Sửa `translate.gemini.model` |
-| `Gemini lỗi 429` | Vượt hạn mức | Hệ thống tự chờ. Nếu lặp lại, giảm `requests_per_minute` |
-| `Không gọi được Ollama` | Ollama chưa chạy hoặc chưa tải model | Chạy `ollama serve` và `ollama pull qwen2.5:7b` |
 
 ## Đọc tiếng Việt
 
@@ -67,7 +63,6 @@ Cài lại PyTorch bản CUDA:
 | Một câu đọc vấp hoặc lặp từ | Xóa WAV của câu đó rồi chạy lại. [Bài 08, mục 8](08-doc-tieng-viet.md#8-bắt-đọc-lại-một-câu) |
 | Nhiều câu vấp | Giảm `tts.vieneu.temperature` xuống 0,65 |
 | `hết VRAM` | Hệ thống tự chia nhỏ. Đóng game, trình duyệt nhiều tab. Giảm `batch_size` xuống 4 |
-| `không thấy giọng mẫu` | Kiểm tra đường dẫn `tts.ref_audio` hoặc tắt `tts.vieneu.use_ref_audio` |
 | Đổi giọng trong `config.yaml` mà video vẫn giọng cũ | Video có `project.json` riêng. Đổi trên web hoặc dùng `--voice` |
 
 ## Căn giờ và trộn

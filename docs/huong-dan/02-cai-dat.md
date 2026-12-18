@@ -83,14 +83,13 @@ Python 3.11.9 (...\.venv\Scripts\python.exe)
   [OK] faster_whisper: đã cài
   [OK] vieneu: đã cài
   [OK] demucs: đã cài
-  [OK] google.genai: đã cài
   [OK] fastapi: đã cài
   [OK] uvicorn: đã cài
   [OK] Silero VAD (faster_whisper.vad): sẵn sàng (ONNX)
   [OK] FFmpeg rubberband (GĐ 7 cao độ bảo toàn formant): sẵn sàng
   [OK] deno (yt-dlp cần để tải YouTube): ...\.venv\Scripts\deno.EXE
   [OK] CTranslate2 (Whisper) thấy GPU: 1 GPU, ctranslate2 4.9.3
-  [OK] Dịch thuật: thủ công (manual — dùng export-translate / import-translate, không cần API key)
+  [OK] Dịch thuật: thủ công (export-translate / import-translate)
   [OK] Giọng VieNeu: v3turbo — Hải Đăng (xem tất cả: python -m dub voices)
 Mọi thứ sẵn sàng.
 ```
@@ -144,31 +143,9 @@ Mỗi dòng cho biết giới tính, vùng miền và phong cách. Một vài gi
 
 Nên chọn giọng cùng giới tính với người nói trong video. Đổi giọng mặc định bằng khóa `tts.vieneu.voice` trong `config.yaml`, hoặc chọn trên giao diện web.
 
-### Dùng giọng của chính bạn (tùy chọn)
-
-1. Chuẩn bị một tệp WAV có khoảng 5 đến 10 giây giọng nói rõ, ít tạp âm.
-2. Trong `config.yaml`, đặt `tts.ref_audio` thành đường dẫn tới tệp, ví dụ `D:/Audio/giong-rieng.wav`.
-3. Bật `tts.vieneu.use_ref_audio`. Khi dùng giọng riêng qua dòng lệnh, bỏ tùy chọn `--voice` và kiểm tra xem dự án đã lưu giọng có sẵn hay chưa.
-
-Chỉ dùng giọng của chính bạn, hoặc giọng mà bạn được phép dùng.
-
 ## 5. Chuẩn bị cách dịch
 
-**Dịch thủ công** (mặc định): không cần cài gì thêm. Bạn chỉ cần một tài khoản ChatGPT hoặc Claude trên web.
-
-**Dịch bằng Gemini:** tạo API key tại <https://aistudio.google.com/apikey>, lưu vào biến môi trường, rồi **mở cửa sổ PowerShell mới**.
-
-```powershell
-setx GEMINI_API_KEY "dán-key-vào-đây"
-```
-
-Sau đó đổi `translate.provider` thành `gemini`, hoặc thêm `--provider gemini` vào lệnh chạy. Đừng ghi API key vào `config.yaml`, vì file này được đưa lên git.
-
-**Dịch bằng Ollama:** cài Ollama, tải model, rồi dùng `--provider ollama`.
-
-```powershell
-ollama pull qwen2.5:7b
-```
+**Dịch thủ công**: không cần cài gì thêm. Bạn chỉ cần một tài khoản ChatGPT hoặc Claude trên web.
 
 ## 6. Nếu máy không có card NVIDIA
 
@@ -182,14 +159,12 @@ Theo code, Whisper, Demucs và VieNeu đều tự chuyển sang CPU khi không t
 1. Vì sao phải cài PyTorch trước `requirements.txt`?
 2. `--no-deps` ở bước 4 để làm gì?
 3. Dòng `[--]` trong kết quả `check` có cần sửa ngay không?
-4. Bạn vừa `setx GEMINI_API_KEY` nhưng `check` vẫn báo chưa đặt. Vì sao?
 
 <details><summary>Đáp án</summary>
 
 1. Để có bản CUDA. Nếu `pip` tự chọn, nó có thể cài bản chỉ chạy CPU.
 2. Ngăn `demucs` và `vieneu` kéo theo các thư viện xung đột phiên bản.
 3. Không. Đó là tính năng tùy chọn, hệ thống có cách thay thế.
-4. `setx` chỉ có hiệu lực với cửa sổ mở sau đó. Hãy mở PowerShell mới.
 
 </details>
 

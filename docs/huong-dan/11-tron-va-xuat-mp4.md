@@ -1,8 +1,8 @@
-# Bài 11. Trộn, phụ đề, xuất bản
+# Bài 11. Trộn âm, phụ đề và xuất MP4
 
 Bài trước: [10. Kiểm soát chất lượng](10-kiem-soat-chat-luong.md) · [Mục lục](README.md) · Bài sau: [12. Tra cứu lệnh](12-tra-cuu-lenh.md)
 
-Học xong bài này, bạn hiểu file MP4 được ghép ra sao, chỉnh được nhạc nền, và tạo được gói thông tin để đăng YouTube. Code: [`dub/mix.py`](../../dub/mix.py), [`dub/subtitles.py`](../../dub/subtitles.py), [`dub/publish.py`](../../dub/publish.py).
+Bài này giải thích cách trộn nhạc nền, ghép các track âm thanh và phụ đề vào MP4. Xem [mã trộn âm](../../dub/mix.py) và [mã phụ đề](../../dub/subtitles.py).
 
 ## 1. Các bước của khâu `mix`
 
@@ -98,40 +98,6 @@ Phụ đề là phụ đề mềm, tắt bật được trong trình phát như 
 
 Khi `dubbed.mp4` đang mở ở trình phát khác, bản mới được lưu thành `dubbed_new.mp4`.
 
-## 7. Gói xuất bản YouTube
-
-### Cách nhanh, không dùng AI
-
-```powershell
-.venv\Scripts\python -m dub publish-pack "<id>"
-```
-
-Tiêu đề ghép từ tiêu đề gốc. Chapters lấy từ mô tả gốc nếu có, không thì từ các mốc cố định. Tags lấy từ tên kênh và thuật ngữ.
-
-### Cách hay hơn, nhờ ChatGPT hoặc Claude
-
-```powershell
-.venv\Scripts\python -m dub publish-pack "<id>" --export-prompt --clip
-```
-
-Dán câu trả lời vào `work/<id>/manual/publish_reply.txt`, rồi:
-
-```powershell
-.venv\Scripts\python -m dub publish-pack "<id>" --apply
-```
-
-Nếu dùng Gemini hoặc Ollama thì gộp thành một lệnh với `--llm`. Cờ này chỉ có tác dụng khi `translate.provider` là `gemini` hoặc `ollama`. Ở chế độ `manual`, hệ thống lặng lẽ dùng cách không có AI.
-
-### Kết quả
-
-| File trong `out/` | Nội dung |
-|---|---|
-| `youtube_meta.txt` | Tiêu đề, mô tả, tags, bình luận ghim, sẵn để sao chép |
-| `youtube_meta.json` | Cùng nội dung, dạng dữ liệu |
-| `publish_llm.json` | Bản LLM viết. Còn file này thì mọi lần chạy sau đều ưu tiên dùng nó |
-
-Muốn quay về bản tự động, xóa `publish_llm.json` rồi chạy lại.
-
 ### Bản quyền
 
 Video gốc thuộc về tác giả. Việc đăng lại bản lồng tiếng cần được phép, kể cả khi ghi nguồn. README chính của dự án khuyên không đăng lại video đã lồng tiếng. Hãy xin phép chủ kênh trước khi đăng công khai.
@@ -141,14 +107,12 @@ Video gốc thuộc về tác giả. Việc đăng lại bản lồng tiếng c�
 1. Nhạc gốc đo được −18 dB. Hệ thống làm gì?
 2. Vì sao phải đo độ to hai lượt?
 3. Bạn rút gọn câu bằng `fix-qc`. `vi.srt` hiện câu cũ hay câu mới?
-4. Bạn chạy `publish-pack` sau khi đã áp dụng bản LLM, và vẫn thấy tiêu đề của LLM. Vì sao?
 
 <details><summary>Đáp án</summary>
 
 1. Nhân với khoảng 0,50 để đưa về −24 dB, rồi hạ thêm khi có lời.
 2. Để lượt sau dùng một hệ số cố định, giữ nguyên chỗ to chỗ nhỏ.
 3. Câu mới. Phụ đề tiếng Việt luôn theo bản được đọc.
-4. `publish_llm.json` còn đó nên được ưu tiên.
 
 </details>
 

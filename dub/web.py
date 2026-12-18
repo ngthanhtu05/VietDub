@@ -7,7 +7,6 @@ Tính năng:
   - Xem bảng QC tự động (GĐ 5–6–7), nghe từng câu TTS, sửa trực tiếp lời thoại rồi đọc lại đúng
     các câu đã sửa và xuất mp4.
   - Sao chép prompt dịch thủ công, dán JSON trả về để import, và kiểm toán/chỉnh sửa bảng IPA.
-  - Tạo gói xuất bản YouTube (tiêu đề, mô tả, Chapters, Tags, bình luận ghim) ngay trên web.
 """
 
 from __future__ import annotations
@@ -357,7 +356,6 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     from dub.cli import apply_project_config, load_project_config, save_project_config, translation_timing
     from dub.mix import WEAK_BACKGROUND_VOLUME
     from dub.prosody import DELIVERY_BIAS, delivery_for, infer_speaker_gender
-    from dub.publish import apply_publish_llm, export_publish_prompt, run_publish_pack
     from dub.translate import (STYLE_PRESETS, apply_partial_reply, build_manual_prompt, export_manual_prompt,
                                export_qc_fix_prompt, import_manual_reply, normalize_style_config, save_rows)
     from dub.tts import audit_terms, effective_text, list_vieneu_voices_meta
@@ -390,13 +388,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     @app.get("/api/bootstrap")
     def api_bootstrap():
         cfg = _load_cfg()
-        v_mode = (cfg.get("tts") or {}).get("vieneu", {}).get("mode", "v3turbo")
         voices = [{"name": v["name"], "desc": v["desc"], "gender": v.get("gender")}
-                  for v in list_vieneu_voices_meta(v_mode)]
+                  for v in list_vieneu_voices_meta()]
         return {
             "config": {
                 "mode": cfg.get("mode", "long_tieng"),
-                "provider": (cfg.get("translate") or {}).get("provider", "manual"),
                 "voice": (cfg.get("tts") or {}).get("vieneu", {}).get("voice", "Hải Đăng"),
                 "original_volume": float((cfg.get("mix") or {}).get("original_volume", 0.12)),
                 "background_volume": float((cfg.get("mix") or {}).get("background_volume", 1.0)),
@@ -448,7 +444,6 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         prosody = read_json(work / "prosody.json") if (work / "prosody.json").exists() else None
         terms = read_json(work / "terms_audit.json") if (work / "terms_audit.json").exists() else None
         phonemes = read_json(work / "phonemes.json") if (work / "phonemes.json").exists() else {}
-        yt_meta = read_json(work / "out" / "youtube_meta.json") if (work / "out" / "youtube_meta.json").exists() else None
         prompt_p = work / "manual" / "prompt.txt"
         reply_p = work / "manual" / "reply.txt"
         manifest = work / "manual/source.json"
@@ -555,7 +550,6 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "project_config": eff_proj_cfg,
             "terms_audit": terms,
             "phonemes": phonemes,
-            "youtube_meta": yt_meta,
             "prompt_text": prompt_text,
             "reply_text": reply_text,
             "flags": {
@@ -811,47 +805,6 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 return {**res, "terms_audit": rep}
         except WorkLockError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.get("/api/project/{vid}/publish-prompt")
-    def api_publish_prompt(vid: str, max_chapters: int = 6):
-        try:
-            work = _safe_work(_work_root(), vid)
-            exp = export_publish_prompt(work, root=app_root, max_chapters=int(max_chapters))
-            return {"ok": True, "prompt_text": exp["prompt_text"]}
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/project/{vid}/apply-publish")
-    def api_apply_publish(vid: str, body: dict = Body(...)):
-        try:
-            work = _safe_work(_work_root(), vid)
-            with work_lock(work):
-                raw_text = str(body.get("reply_text") or "")
-                reply_p = work / "manual" / "publish_reply.txt"
-                reply_p.parent.mkdir(parents=True, exist_ok=True)
-                reply_p.write_text(raw_text, encoding="utf-8")
-                res = apply_publish_llm(work, raw_text, max_chapters=int(body.get("max_chapters", 6)))
-                return {"ok": True, "meta": res["meta"]}
-        except WorkLockError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/project/{vid}/publish-pack")
-    def api_publish_pack(vid: str, body: dict = Body(...)):
-        try:
-            work = _safe_work(_work_root(), vid)
-            cfg = _load_cfg()
-            res = run_publish_pack(
-                work,
-                max_chapters=int(body.get("max_chapters", 6)),
-                cfg_translate=cfg.get("translate"),
-                root=app_root,
-                use_llm=bool(body.get("use_llm", False)),
-            )
-            return {"ok": True, "meta": res["meta"]}
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

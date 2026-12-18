@@ -1,6 +1,3 @@
-import json
-from pathlib import Path
-
 import numpy as np
 import pytest
 
@@ -196,7 +193,7 @@ def test_normalize_bilingual_emotion_tags_and_vieneu_per_job_temperature(tmp_pat
 
     # VieNeuEngine.synth_many gom nhóm theo temperature và truyền đúng từng giá trị vào infer_batch/infer
     cfg = {
-        "vieneu": {"mode": "v3turbo", "voice": "Hải Đăng", "batch_size": 4, "temperature": 0.68},
+        "vieneu": {"voice": "Hải Đăng", "batch_size": 4, "temperature": 0.68},
         "qc": {"duration_check": False, "whisper": False},
     }
     synth = Synth(cfg, cli.ROOT, tmp_path)

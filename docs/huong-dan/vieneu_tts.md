@@ -7,7 +7,7 @@ Tài liệu cấu hình engine **VieNeu-TTS v3 Turbo (`vieneu 3.8.7`, Apache 2.0
 ## 1. Điểm nổi bật của `vieneu 3.8.7` (`v3turbo`)
 - **Chạy thẳng PyTorch trên RTX 3050 4 GB VRAM** (~500 MB VRAM, tốc độ batch ~0.33 giây/câu — tự động rơi về ONNX/CPU nếu không có GPU).
 - **Không cần `eSpeak NG` hay `llama-cpp-python`** (dùng `sea-g2p` thuần Python/Rust wheel).
-- **48 kHz xuyên suốt (TTS → align → mix) + 25 giọng preset tự nhiên** (Nam/Nữ, Bắc/Trung/Nam: *Hải Đăng*, *Trúc Ly*, *Thiện Minh*, *Ngọc Huyền*, *Xuân Vĩnh*, *Thục Đoan*...), kèm nhân bản giọng tức thì từ tệp WAV do bạn chỉ định ở `tts.ref_audio`.
+- **48 kHz từ TTS đến khi xuất MP4** và 25 giọng có sẵn từ ba miền, gồm Hải Đăng, Trúc Ly và Ngọc Huyền.
 - **Đọc song ngữ Việt–Anh tự nhiên (*bilingual code-switching*)**: tự đọc chuẩn `React`, `pull request`, `production`, `code`, `Docker`... và hỗ trợ ghi đè IPA qua `dub/assets/phonemes_en.csv` / `work/<id>/phonemes.json`.
 
 ---

@@ -1,4 +1,4 @@
-"""Khâu 5a/5b — dịch tự nhiên: hồ sơ video, dịch theo khối có ngữ cảnh, lượt biên tập, rút gọn.
+"""Khâu 5 — xuất prompt, nhập và kiểm tra bản dịch thủ công.
 
 `sentences.json` và `translated.json` dùng chung khóa `id`; không bao giờ gộp hay tách câu.
 """
@@ -6,14 +6,11 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import re
 import shutil
 from pathlib import Path
-from typing import Callable
 
-from dub.llm import LLMError, parse_json
 from dub import fidelity, sync
 from dub.prosody import DELIVERY_BIAS
 from dub.vad import speech_slot, with_pauses
@@ -310,28 +307,6 @@ def style_profile_text(style: str | dict | None = None) -> str:
     return "\n".join(lines)
 
 
-def profile_text(profile: dict) -> str:
-    addr = profile.get("address")
-    if isinstance(addr, dict):
-        addr = ", ".join(f"{k}: {v}" for k, v in addr.items())
-    parts = [
-        ("Tóm tắt", profile.get("summary")),
-        ("Loại video", profile.get("video_type")),
-        ("Người nói", profile.get("speaker")),
-        ("Người xem", profile.get("audience")),
-        ("Giọng điệu", profile.get("tone")),
-        ("Xưng hô", addr),
-        ("Lưu ý văn phong", profile.get("style_notes")),
-    ]
-    out = []
-    for label, val in parts:
-        if isinstance(val, list):
-            val = "; ".join(map(str, val))
-        if val:
-            out.append(f"{label}: {val}")
-    return "\n".join(out) or "(không có)"
-
-
 DELIVERIES = tuple(DELIVERY_BIAS)
 DELIVERY_GUIDE = """
 Giữ đúng số liệu, đơn vị, phủ định, điều kiện, mức chắc chắn, tên model, phiên bản và lệnh.
@@ -368,114 +343,8 @@ def items_to_map(data, delivery: dict | None = None) -> dict[int, str]:
     return out
 
 
-def ask_items(client, make_prompt: Callable[[list[dict]], str], items: list[dict], rounds: int = 3,
-              delivery: dict | None = None) -> dict[int, str]:
-    """Gửi một khối câu, nhận lại đúng các id. Câu bị thiếu thì hỏi lại riêng phần thiếu."""
-    ids = [it["id"] for it in items]
-    got: dict[int, str] = {}
-    pending = items
-    for _ in range(rounds):
-        text = client.generate(make_prompt(pending))  # lỗi mạng, hết hạn mức... thì dừng hẳn
-        try:
-            tags = {}
-            answer = items_to_map(parse_json(text), tags)
-        except LLMError as exc:
-            log.warning("Câu trả lời lỗi (%s), hỏi lại...", exc)
-            continue
-        for k, v in answer.items():
-            if k in ids and k not in got:
-                got[k] = v
-                if delivery is not None and str(k) in tags:
-                    delivery[str(k)] = tags[str(k)]
-        pending = [it for it in items if it["id"] not in got]
-        if not pending:
-            return got
-        log.warning("Thiếu %d/%d câu trong câu trả lời, hỏi lại phần thiếu...", len(pending), len(items))
-    if len(pending) > 1:  # chia nhỏ phần còn thiếu
-        half = len(pending) // 2
-        got.update(ask_items(client, make_prompt, pending[:half], rounds, delivery))
-        got.update(ask_items(client, make_prompt, pending[half:], rounds, delivery))
-        return got
-    raise LLMError(f"Mô hình không trả về bản dịch cho câu id {pending[0]['id']}")
-
-
 def _jsonl(rows: list[dict]) -> str:
     return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
-
-
-def _hash(*parts) -> str:
-    h = hashlib.sha256()
-    for p in parts:
-        h.update(json.dumps(p, ensure_ascii=False, sort_keys=True).encode("utf-8"))
-    return h.hexdigest()[:16]
-
-
-# ---------------------------------------------------------------- bước hồ sơ
-
-def make_profile(client, sentences: list[dict], meta: dict, cfg: dict,
-                 prompts_dir: Path | None = None) -> dict:
-    transcript = "\n".join(s["text"] for s in sentences)
-    limit = int(cfg.get("profile_max_chars", 60000))
-    if len(transcript) > limit:
-        transcript = transcript[:limit] + "\n[...transcript bị cắt bớt...]"
-    prompt = render(
-        load_prompt("profile", prompts_dir),
-        title=meta.get("title", ""), channel=meta.get("channel", ""),
-        transcript=transcript,
-    )
-    data = parse_json(client.generate(prompt))
-    if isinstance(data, list):
-        data = data[0] if data else {}
-    profile = {
-        "summary": data.get("summary", ""),
-        "video_type": data.get("video_type", ""),
-        "speaker": data.get("speaker", ""),
-        "audience": data.get("audience", ""),
-        "tone": data.get("tone", ""),
-        "address": data.get("address", {}),
-        "style_notes": data.get("style_notes", ""),
-    }
-    return profile
-
-
-def run_profile(work: Path, cfg: dict, root: Path, client=None) -> None:
-    from dub.llm import make_client
-
-    client = client or make_client(cfg)
-    sentences = read_json(work / "sentences.json")
-    meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
-    log.info("Lập hồ sơ video bằng %s...", client.name)
-    profile = make_profile(client, sentences, meta, cfg, root / "prompts")
-    write_json(work / "profile.json", profile)
-    log.info("Hồ sơ: %s | xưng hô: %s. Sửa %s nếu cần rồi chạy lại.",
-             profile.get("tone"), profile.get("address"), work / "profile.json")
-
-
-# ---------------------------------------------------------------- dịch và biên tập
-
-def _run_pass(client, template: str, sentences: list[dict], line: Callable[[dict], dict], fixed: dict,
-              block_size: int, n_ctx: int, results: dict[str, str], context_from: Callable[[dict], str],
-              save: Callable[[], None], label: str, n_lookahead: int = 2, delivery: dict | None = None) -> None:
-    blocks = [sentences[i: i + block_size] for i in range(0, len(sentences), block_size)]
-    for bi, block in enumerate(blocks):
-        if all(str(s["id"]) in results for s in block):
-            continue
-        start = bi * block_size
-        end = start + len(block)
-        prev = sentences[max(0, start - n_ctx): start]
-        nxt = sentences[end: end + n_lookahead] if n_lookahead > 0 else []
-        previous = "\n".join(f"EN: {s['text']}\nVI: {context_from(s)}" for s in prev) or "(đây là đầu video)"
-        upcoming = "\n".join(f"EN: {s['text']}" for s in nxt) or "(đây là cuối video)"
-
-        def make_prompt(subset: list[dict], previous=previous, upcoming=upcoming) -> str:
-            return render(template, previous=previous, upcoming=upcoming,
-                          sentences=_jsonl([line(s) for s in subset]), **fixed)
-
-        pending = [s for s in block if str(s["id"]) not in results]
-        log.info("%s khối %d/%d (%d câu)...", label, bi + 1, len(blocks), len(pending))
-        got = ask_items(client, make_prompt, pending, delivery=delivery)
-        results.update({str(k): v for k, v in got.items()})
-        save()
 
 
 def _syllable_budgets(sentences: list[dict], total: float | None = None, align_cfg: dict | None = None) -> dict[int, int]:
@@ -527,133 +396,13 @@ def _syllable_targets(sentences: list[dict], ranges: dict[int, tuple[int, int]],
     return out
 
 
-def translate_all(client, sentences: list[dict], profile: dict, cfg: dict,
-                  cache_path: Path, prompts_dir: Path | None = None,
-                  total: float | None = None, align_cfg: dict | None = None,
-                  kept: dict | None = None) -> list[dict]:
-    block = int(cfg.get("block_size", 50))
-    n_ctx = int(cfg.get("context_sentences", 5))
-    n_look = int(cfg.get("lookahead_sentences", 2))
-    fixed = {"profile": profile_text(profile)}
-    t_tpl = DELIVERY_GUIDE + load_prompt("translate", prompts_dir)
-    e_tpl = DELIVERY_GUIDE + load_prompt("edit", prompts_dir)
-    ranges = _syllable_ranges(sentences, total=total, align_cfg=align_cfg)
-    targets = _syllable_targets(sentences, ranges, align_cfg=align_cfg)
-    budgets = {sid: mx for sid, (_, mx) in ranges.items()}
-    key = _hash(sentences, fixed, t_tpl, e_tpl, budgets, targets, cfg.get("provider"), cfg.get(cfg.get("provider")))
-    cache = read_json(cache_path) if cache_path.exists() else {}
-    if cache.get("key") != key:
-        cache = {"key": key, "draft": {}, "edited": {}}
-
-    def save() -> None:
-        write_json(cache_path, cache)
-
-    draft, edited = cache["draft"], cache["edited"]
-    draft_tags = cache.setdefault("draft_delivery", {})
-    edited_tags = cache.setdefault("edited_delivery", {})
-    for sid, row in (kept or {}).items():
-        draft[str(sid)] = row.get("vi_draft", row["vi"]) if cfg.get("edit_pass", True) else row["vi"]
-        edited[str(sid)] = row["vi"]
-        if row.get("delivery") in DELIVERIES:
-            edited_tags[str(sid)] = draft_tags[str(sid)] = row["delivery"]
-    _run_pass(client, t_tpl, sentences,
-              lambda s: {"id": s["id"], "sec": round(s["end"] - s["start"], 1),
-                         "min_syllables": ranges[s["id"]][0], "target_syllables": targets[s["id"]],
-                         "max_syllables": budgets[s["id"]], "en": s["text"]},
-              fixed, block, n_ctx, draft, lambda s: draft.get(str(s["id"]), ""), save, "Dịch", n_look, draft_tags)
-    if cfg.get("edit_pass", True):
-        _run_pass(client, e_tpl, sentences,
-                  lambda s: {"id": s["id"], "min_syllables": ranges[s["id"]][0],
-                             "target_syllables": targets[s["id"]], "max_syllables": budgets[s["id"]],
-                             "en": s["text"], "vi": draft[str(s["id"])]},
-                  fixed, block, n_ctx, edited, lambda s: edited.get(str(s["id"]), ""), save, "Biên tập", n_look, edited_tags)
-    rows = []
-    for s in sentences:
-        sid = str(s["id"])
-        vi, tone = draft[sid], draft_tags.get(sid)
-        if cfg.get("edit_pass", True):
-            if s["id"] in (kept or {}) or not fidelity.introduces_error(s["text"], vi, edited[sid]):
-                vi, tone = edited[sid], edited_tags.get(sid, tone)
-            else:
-                log.warning("Giữ bản dịch đầu của câu %s do bản biên tập có thể làm sai nội dung.", sid)
-        rows.append({"id": s["id"], "start": s["start"], "end": s["end"], "en": s["text"],
-                     "vi": vi, "vi_draft": draft[sid], **_carry_meta(s), **({"delivery": tone} if tone else {})})
-    return rows
-
-
-def run_translate(work: Path, cfg: dict, root: Path, client=None, align_cfg: dict | None = None,
-                  reuse: bool = True) -> None:
-    from dub.llm import make_client
-
-    sentences = read_json(work / "sentences.json")
-    sync.validate_rows(sentences, source=True)
-    kept = {}
-    path = work / "translated.json"
-    if reuse and path.exists():
-        old = read_json(path)
-        if not sync.matches_source(sentences, old):
-            kept, missing = sync.match_translations(sentences, old)
-            if not missing:
-                save_rows(work, _translated_rows(sentences, kept, {}))
-                return
-    client = client or make_client(cfg)
-    profile = read_json(work / "profile.json")
-    meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
-    log.info("Dịch %d câu bằng %s...", len(sentences), client.name)
-    rows = translate_all(client, with_pauses(work, sentences), profile, cfg, work / "translate_cache.json", root / "prompts",
-                         total=meta.get("duration"), align_cfg=align_cfg, kept=kept)
-    save_rows(work, rows)
-    log.info("Dịch xong. Xem nhanh bản dịch ở %s; sửa tay %s rồi chạy lại nếu cần.",
-             work / "out" / "vi_nhap.srt", work / "translated.json")
-
-
 def write_srt_preview(work: Path, rows: list[dict]) -> None:
     from dub.subtitles import write_srt
 
     write_srt(work / "out" / "vi_nhap.srt", [(r["start"], r["end"], r["vi"]) for r in rows])
 
 
-# ---------------------------------------------------------------- rút gọn (gọi từ khâu căn thời gian)
-
-LLM_PROVIDERS = ("gemini", "ollama")
-
-
-def uses_llm(cfg: dict) -> bool:
-    """Gemini/Ollama gọi API hoặc model local; manual là người dùng tự dịch ngoài."""
-    return cfg.get("provider", "gemini") in LLM_PROVIDERS
-
-
-def shorten(client, items: list[dict], profile: dict, prompts_dir: Path | None = None,
-            block_size: int = 30) -> dict[int, str]:
-    """items: [{"id", "en", "vi", "max_syllables", ...}] -> {id: câu rút gọn}"""
-    tpl = load_prompt("shorten", prompts_dir)
-    fixed = {"profile": profile_text(profile)}
-    out: dict[int, str] = {}
-    for i in range(0, len(items), block_size):
-        block = items[i: i + block_size]
-
-        def make_prompt(subset: list[dict]) -> str:
-            return render(tpl, sentences=_jsonl(subset), **fixed)
-
-        out.update(ask_items(client, make_prompt, block))
-    return out
-
-
-def expand(client, items: list[dict], profile: dict, prompts_dir: Path | None = None,
-           block_size: int = 30) -> dict[int, str]:
-    """items: [{"id", "en", "vi", "actual_sec", "target_sec", "min_syllables", "max_syllables"}] -> {id: câu đầy đủ hơn}"""
-    tpl = load_prompt("expand", prompts_dir)
-    fixed = {"profile": profile_text(profile)}
-    out: dict[int, str] = {}
-    for i in range(0, len(items), block_size):
-        block = items[i: i + block_size]
-
-        def make_prompt(subset: list[dict]) -> str:
-            return render(tpl, sentences=_jsonl(subset), **fixed)
-
-        out.update(ask_items(client, make_prompt, block))
-    return out
-
+# ---------------------------------------------------------------- gợi ý sửa câu theo thời lượng
 
 def _attach_neighbors(item: dict, ordered_ids: list[int], vi_by_id: dict[int, str], sid: int) -> dict:
     """Gắn ngữ cảnh câu trước/sau (prev_vi / next_vi) để LLM giữ mạch liền lạc khi sửa riêng từng câu."""

@@ -53,10 +53,7 @@ Kiểm tra câu 2: cửa sổ 2,045 giây, đọc nhanh 1,15 lần thì chứa �
 
 ### Sau khi phân loại
 
-- **Dịch tự động:** LLM viết lại các câu `expand` và `shorten`, hệ thống đọc lại và phân loại lại, tối đa 3 vòng.
-- **Dịch thủ công:** hệ thống không tự viết lại được. Nó ghi danh sách vào `manual/retranslate_duration.txt`, rồi cố gắng xếp giờ với những gì đang có.
-
-Phần còn lại của bài dùng trường hợp thủ công.
+VietDub xuất gợi ý rút gọn hoặc viết đầy đủ hơn vào `manual/retranslate_duration.txt` khi có câu cần sửa. Trong lúc đó, khâu căn thời gian tiếp tục dùng lời dịch hiện có.
 
 ## 3. Cách xếp đơn giản
 

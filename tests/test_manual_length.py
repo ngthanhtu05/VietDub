@@ -210,7 +210,7 @@ def test_follow_up_prompts_use_sentence_context_and_ignore_legacy_term_files(tmp
     assert '"next_vi": "Rồi mở một pull request nhé."' in fix
 
 
-def test_modular_prompts_priority_asr_guardrail_and_semantic_punctuation():
+def test_manual_prompt_priority_asr_guardrail_and_semantic_punctuation():
     # Kiểm tra các cải tiến P0/P1/P2 trên toàn bộ bộ prompt (thủ công + tự động)
     manual = (ROOT / "prompts" / "manual_translate.md").read_text(encoding="utf-8")
     assert "## 1. HỒ SƠ VIDEO & PHONG CÁCH" in manual
@@ -219,11 +219,6 @@ def test_modular_prompts_priority_asr_guardrail_and_semantic_punctuation():
     assert "Phân biệt sửa lỗi nhận dạng giọng nói với sửa kiến thức" in manual
     assert "14 chữ" not in manual  # đã bỏ quy tắc chèn dấu phẩy máy móc theo số chữ
     assert "KHÔNG chèn dấu phẩy máy móc" in manual
-
-    for name in ("translate", "edit", "shorten", "expand"):
-        txt = (ROOT / "prompts" / f"{name}.md").read_text(encoding="utf-8")
-        assert "14 chữ" not in txt
-        assert "Thứ tự ưu tiên" in txt
 
 
 def test_style_presets_keep_verified_ipa_hint(tmp_path):

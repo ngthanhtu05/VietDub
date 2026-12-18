@@ -19,11 +19,9 @@ work/<id>/
 ├── stems/vocals.wav, stems/no_vocals.wav            khâu 2
 ├── asr.json, vad.json                               khâu 3
 ├── sentences.json, asr_review.json                  khâu 4
-├── profile.json, translate_cache.json               khâu 5 (dịch tự động)
 ├── translated.json                                  khâu 5
 ├── phonemes.json                                    nhập từ câu trả lời của LLM
 ├── manual/                                          prompt và câu trả lời
-├── shortened.json                                   bản chỉnh độ dài tự động
 ├── tts/0001.wav…, tts/index.json, tts/rate.json     khâu 6
 ├── prosody.json, anchors.json                       phân tích ngữ điệu, mốc cố định
 ├── tts_fit/0001.*.wav, tts_fit/index.json           giọng đã chỉnh tốc độ, cao độ
@@ -39,7 +37,6 @@ work/<id>/
 |---|---|---|
 | `translated.json` | `vi`, `delivery` | Không đụng `id`, `start`, `end`, `en`. Lệch với câu gốc thì hệ thống dừng |
 | `phonemes.json` | Cặp từ và IPA | Nên sửa trên web để thấy số câu bị ảnh hưởng |
-| `profile.json` | Xưng hô, giọng điệu, đối tượng người xem | Chỉ dùng khi dịch tự động. Sửa xong cả video được **dịch lại** |
 | `project.json` | Cài đặt riêng của video | Xóa khóa để quay về cấu hình chung |
 | `manual/reply.txt` | Dán câu trả lời | |
 | `sentences.json` | `text` | Nên sửa trên web. Sửa xong phải dịch lại câu đó |
@@ -85,7 +82,7 @@ Có `id`, `start`, `end` như trên, cộng thêm:
 
 ### `shortened.json`
 
-Bản rút gọn hoặc viết dài do LLM tạo. Mỗi mục có `src` là mã băm của câu `vi` gốc. Câu `vi` đổi thì mã không khớp và mục này hết hiệu lực. Muốn bỏ hết bản chỉnh, xóa file.
+Một số dự án cũ có tệp này. VietDub vẫn đọc các phiên bản câu đã điều chỉnh độ dài để giữ lời đọc trước đây. Mỗi mục có `src` là mã băm của câu `vi` gốc. Câu `vi` đổi thì mã không khớp và mục này hết hiệu lực. Muốn bỏ hết bản chỉnh, xóa file.
 
 ### `tts/index.json`
 
@@ -132,8 +129,6 @@ Phần đầu là tổng kết. `segments` là chi tiết từng câu. `fidelity
 | `reply.txt` | **Bạn** | Câu trả lời dịch |
 | `qc_fix_prompt.txt` | Hệ thống | Prompt sửa câu trượt QC |
 | `qc_fix_reply.txt` | **Bạn** | Câu trả lời của nó |
-| `publish_prompt.txt` | Hệ thống | Prompt viết metadata YouTube |
-| `publish_reply.txt` | **Bạn** | Câu trả lời của nó |
 | `source.json` | Hệ thống | Theo dõi lời gốc đã đổi chưa |
 | `partial_reply.txt` | Hệ thống | Bản lưu câu trả lời bổ sung gần nhất |
 
@@ -141,7 +136,7 @@ Phần đầu là tổng kết. `segments` là chi tiết từng câu. `fidelity
 
 | File | Ý nghĩa |
 |---|---|
-| `stages.json` | Dấu vân tay từng khâu. Xóa thì mọi khâu chạy lại, kể cả tải video, trừ bản dịch thủ công và hồ sơ |
+| `stages.json` | Dấu vân tay từng khâu. Xóa thì mọi khâu chạy lại, kể cả tải video, trừ bản dịch đã nhập |
 | `run.log` | Nhật ký đầy đủ của mọi lần chạy. Mở file này đầu tiên khi có lỗi |
 | `align_log.txt` | Các câu có ghi chú khi căn giờ |
 | `pending_render.json` | Câu đã sửa mà chưa đọc lại. Tự mất sau khi căn giờ xong |

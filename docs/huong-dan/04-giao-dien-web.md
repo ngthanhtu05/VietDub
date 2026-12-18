@@ -24,7 +24,7 @@ Nếu máy chủ đang chạy sẵn, `start.bat` chỉ mở thêm tab trình duy
 ┌──────────────┬──────────────────────────────────────────────┐
 │ VietDub      │ Tên video                  [Sẵn sàng] [Tải MP4]│
 │ [Dự án mới]  ├──────────────────────────────────────────────┤
-│ Thư viện     │ Phòng thu │ Lời thoại & QC │ Dịch & IPA │ Xuất bản │
+│ Thư viện     │ Phòng thu │ Lời thoại & QC │ Dịch & IPA       │
 │ [Tìm dự án]  ├──────────────────────────────────────────────┤
 │  video 1     │                                              │
 │  video 2     │            nội dung của tab đang chọn         │
@@ -56,12 +56,7 @@ Thanh **Nhật ký** ở đáy màn hình chính là những dòng bạn thấy 
 
 ### Dự án mới
 
-Bấm **Dự án mới**, dán link, rồi chọn một trong hai nút:
-
-| Nút | Làm gì | Dùng khi |
-|---|---|---|
-| **Tải và tạo prompt** | Chạy khâu 1 đến 4 rồi tạo prompt | Dịch thủ công |
-| **Chạy toàn bộ** | Chạy hết pipeline | Đã cấu hình Gemini hoặc Ollama, hoặc đã có bản dịch |
+Bấm **Dự án mới**, dán link rồi chọn **Tải và tạo prompt**. VietDub chạy các khâu 1 đến 4 và tạo prompt trong tab **Dịch & IPA**.
 
 Giọng đọc và chế độ trộn đang chọn ở tab Phòng thu được áp dụng cho dự án mới.
 
@@ -205,23 +200,14 @@ LLM chọn cách dịch theo ngữ cảnh của video. Nếu muốn đổi cách
 
 Bấm **Sửa** để đưa từ đó vào khung `phonemes.json`, chỉnh phần IPA, rồi **Lưu & Kiểm tra IPA**. Trong lúc bạn gõ, dòng chữ bên dưới cho biết có bao nhiêu câu sẽ phải đọc lại. [Bài 08](08-doc-tieng-viet.md#4-từ-điển-ipa-sửa-từ-đọc-sai) dạy cách viết IPA.
 
-## 6. Tab Xuất bản
-
-| Nút | Làm gì |
-|---|---|
-| **Tạo Metadata** | Sinh tiêu đề, mô tả, chapters, tags, bình luận ghim bằng quy tắc có sẵn, không cần AI |
-| **Biên tập bằng LLM** | Mở khung tạo prompt và dán JSON, giống cách dịch thủ công |
-
-Nhãn **Sinh tự động** hay **Biên tập LLM** cho biết bản đang hiển thị đến từ đâu. Chữ bạn sửa trực tiếp trong các ô ở tab này **không được lưu**. Hãy sao chép sang YouTube Studio ngay.
-
-## 7. Phím tắt
+## 6. Phím tắt
 
 | Phím | Tab Phòng thu | Tab Lời thoại & QC | Tab Dịch & IPA |
 |---|---|---|---|
 | `Ctrl+S` | Lưu cấu hình | Lưu câu đã sửa | Lưu bảng IPA |
 | `Esc` | Đóng hộp thoại, thu gọn nhật ký | như bên trái | như bên trái |
 
-## 8. Quy trình gợi ý
+## 7. Quy trình gợi ý
 
 ```
 Dự án mới ► Tải và tạo prompt
@@ -242,7 +228,7 @@ Phòng thu ► kiểm tra giọng đọc ► Chạy TTS & Xuất MP4
 Lời thoại & QC ► lọc "Cần xem lại", "Đối chiếu dịch" ► sửa ► Lưu và xuất MP4
       │
       ▼
-Nghe lại cả video ► Xuất bản
+Nghe lại cả video ► Tải MP4
 ```
 
 ## Tự kiểm tra

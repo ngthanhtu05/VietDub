@@ -6,7 +6,6 @@
 yt-dlp[default]
 deno                 # yt-dlp cần một JS runtime để tải YouTube
 faster-whisper
-google-genai
 soundfile
 numpy
 pyyaml

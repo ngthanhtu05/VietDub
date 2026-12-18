@@ -196,7 +196,7 @@ Nhật ký cho thấy hệ thống chỉ làm phần cần thiết:
 — 2. tách nhạc nền: đã có, bỏ qua
 — 3. nhận dạng: đã có, bỏ qua
 — 4. gom câu: đã có, bỏ qua
-— 5b. dịch + biên tập: đã có, bỏ qua
+— 5. kiểm tra bản dịch: đã có, bỏ qua
 ▶ 6. đọc tiếng Việt
 Đọc 1 câu (vieneu)...
 ▶ căn thời gian

@@ -210,7 +210,7 @@ def test_pipeline_does_not_skip_manual_sync_when_translated_exists(tmp_path, mon
     work = tmp_path / "sample"
     write_json(work / "sentences.json", [dict(id=1, text="New.", start=0, end=2)])
     write_json(work / "translated.json", [dict(id=1, en="Old.", vi="Cũ.", start=0, end=2)])
-    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace(provider="manual"))
+    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace())
     args = SimpleNamespace(source="sample", verbose=False, redo=[], redo_from=None, until="translate")
     stages = cli.build_stages("sample", work, cfg)
     monkeypatch.setattr(cli, "build_stages", lambda *a: [s for s in stages if s.name == "translate"])
@@ -266,22 +266,6 @@ def test_web_can_correct_transcript_and_prepare_incremental_prompt(tmp_path):
     assert not any(r["edited"] for r in data["rows"])
 
 
-def test_auto_translate_keeps_unaffected_edits_in_same_block(tmp_path):
-    class Client:
-        name = "test"
-        def generate(self, prompt):
-            asked = [json.loads(s)["id"] for s in prompt.splitlines() if s.startswith('{"id":')]
-            assert asked == [2]
-            return '[{"id":2,"vi":"Mới."}]'
-
-    write_json(tmp_path / "profile.json", {})
-    write_json(tmp_path / "translated.json", [dict(id=1, start=0, end=2, en="Hi.", vi="Chào bạn.")])
-    write_json(tmp_path / "sentences.json", [dict(id=1, start=0, end=2, text="Hi."),
-                                             dict(id=2, start=2, end=3, text="New.")])
-    translate.run_translate(tmp_path, {"provider":"gemini"}, cli.ROOT, client=Client())
-    assert [r["vi"] for r in read_json(tmp_path / "translated.json")] == ["Chào bạn.", "Mới."]
-
-
 def test_ipa_syllables_and_numbers_used_for_length_and_synthesis(tmp_path):
     synth = tts.Synth({"vieneu": {}}, cli.ROOT, tmp_path)
     assert synth._syllables(synth.normalize("2 JWT")) == 6  # hai + J + double-u + T
@@ -291,18 +275,6 @@ def test_ipa_syllables_and_numbers_used_for_length_and_synthesis(tmp_path):
     res = translate.import_manual_reply(tmp_path, cli.ROOT,
                                         align_cfg={"syllables_per_second": 4.7, "max_spill": 0})
     assert res["length_fix"]["long"] == [1]
-
-
-def test_automatic_preflight_expands_only_high_risk_sentences(tmp_path):
-    class Client:
-        name = "test"
-        def generate(self, prompt):
-            return '[{"id":1,"vi":"Hôm nay mình sẽ cùng tìm hiểu cách làm này."}]'
-    rows = [dict(id=1, start=0, end=3, en="Today we explore how to do this.", vi="Cách làm."),
-            dict(id=2, start=3, end=7, en="Thank you.", vi="Cảm ơn.")]
-    synth = tts.Synth({"vieneu": {}}, tmp_path, tmp_path)
-    res = align.pre_shorten(tmp_path, rows, synth, {}, {"provider":"gemini"}, cli.ROOT, {}, client=Client())
-    assert res["1"]["mode"] == "expand" and "2" not in res
 
 
 def test_cached_mix_rejects_stale_legacy_audio_even_with_same_ids(tmp_path):
@@ -398,7 +370,7 @@ def test_cached_stage_rechecks_unfinished_legacy_qc(tmp_path, monkeypatch):
     write_json(work / "translated.json", [dict(id=1, en="Welcome.", vi="Xin chào các bạn.", start=0, end=2)])
     write_json(work / "tts/index.json", {"1": dict(text="Xin chào các bạn.", key="k", syllables=4)})
     (work / "tts/0001.wav").write_bytes(b"old")
-    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace(provider="manual"))
+    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace())
     args = SimpleNamespace(source="sample", verbose=False, redo=[], redo_from=None, until="tts")
     ran = []
     stage = cli.Stage("tts", [work / "translated.json"], [work / "tts/index.json"], {}, lambda: ran.append(1))
@@ -418,14 +390,14 @@ def test_partial_qc_edits_only_offer_outstanding_lines(tmp_path):
     assert translate.export_qc_fix_prompt(tmp_path, cli.ROOT)["flagged_ids"] == [2]
 
 
-@pytest.mark.parametrize("change", ["none", "source", "profile", "redo", "incomplete"])
-def test_old_automatic_translation_reused_only_if_complete_and_current(tmp_path, monkeypatch, change):
+@pytest.mark.parametrize("change", ["none", "source", "redo", "incomplete"])
+def test_pipeline_protects_existing_translation_from_legacy_project(tmp_path, monkeypatch, change):
     work = tmp_path / "sample"
     write_json(work / "sentences.json", [dict(id=1, text="Hi.", start=0, end=2)])
     write_json(work / "profile.json", {"tone": "casual"})
     dst = work / "translated.json"
     write_json(dst, [dict(id=1, en="Hi.", vi="Chào bạn.", start=0, end=2)])
-    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace(provider="gemini"))
+    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace())
     stage = next(s for s in cli.build_stages("sample", work, cfg) if s.name == "translate")
     stored = cli._stamp(stage, tmp_path)
     stored["inputs"]["glossary.csv"] = [40, 123]
@@ -433,15 +405,12 @@ def test_old_automatic_translation_reused_only_if_complete_and_current(tmp_path,
     write_json(work / "stages.json", {"translate": stored})
     if change == "source":
         write_json(work / "sentences.json", [dict(id=1, text="Bye.", start=0, end=2)])
-    if change == "profile":
-        write_json(work / "profile.json", {"tone": "formal lecture"})
     if change == "incomplete":
         write_json(dst, [])
-    stage.run = lambda: write_json(dst, [dict(id=1, vi="Dịch lại.")])
     monkeypatch.setattr(cli, "build_stages", lambda *a: [stage])
     monkeypatch.setattr(cli, "setup_logging", lambda *a: None)
     args = SimpleNamespace(source="sample", verbose=False, redo=["translate"] if change == "redo" else [],
                            redo_from=None, until="translate")
-    assert cli._run_pipeline_locked(args, cfg, tmp_path, work) == 0
-    assert read_json(dst)[0]["vi"] == ("Chào bạn." if change == "none" else "Dịch lại.")
-    assert read_json(work / "stages.json")["translate"] == cli._stamp(stage, tmp_path)
+    rc = cli._run_pipeline_locked(args, cfg, tmp_path, work)
+    assert rc == (1 if change in {"source", "incomplete"} else 0)
+    assert read_json(dst) == ([] if change == "incomplete" else [dict(id=1, en="Hi.", vi="Chào bạn.", start=0, end=2)])

@@ -1,6 +1,5 @@
 import json
 import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,9 +7,8 @@ import pytest
 import yaml
 
 from dub import asr, cli
-from dub.publish import extract_chapters, extract_tags, generate_youtube_meta, run_publish_pack
 from dub.utils import read_json, write_wav
-from dub.web import create_app, list_projects, render_mix_preview
+from dub.web import create_app, list_projects
 
 
 # ---------------------------------------------------------------- Phần A.1: separate trước asr + vocals.wav
@@ -23,7 +21,7 @@ def test_separate_runs_before_asr_and_asr_prefers_vocals(tmp_path, monkeypatch):
     (tmp_path / "stems" / "vocals.wav").write_bytes(b"RIFF")
     cfg = {
         "mode": "long_tieng", "download": {}, "asr": {"use_vocals": True}, "segment": {},
-        "translate": {"provider": "manual"}, "tts": {},
+        "translate": {}, "tts": {},
         "align": {}, "prosody": {}, "separate": {}, "mix": {},
     }
     stages = cli.build_stages("https://youtu.be/dQw4w9WgXcQ", tmp_path, cfg)
@@ -49,52 +47,6 @@ def test_separate_runs_before_asr_and_asr_prefers_vocals(tmp_path, monkeypatch):
     saved = read_json(tmp_path / "asr.json")
     assert saved["audio_source"] == "vocals.wav"
 
-
-# ---------------------------------------------------------------- Phần B.1: publish-pack (metadata YouTube)
-
-def test_publish_pack_chapters_tags_and_meta_without_shorts(tmp_path):
-    rows = [
-        {"id": i + 1, "start": i * 10.0, "end": i * 10.0 + 9.2,
-         "en": f"Sentence {i + 1} about AI coding.",
-         "vi": f"Câu số {i + 1}: bí quyết ship 3.000 PR với AI coding mà không ra code rác!"}
-        for i in range(14)
-    ]
-    tl = [{"id": r["id"], "start": r["start"], "duration": 9.0, "speed": 1.0, "is_anchor": (r["id"] in (1, 5, 10))}
-          for r in rows]
-    meta = {
-        "title": "All Code Is Slop", "channel": "AI Engineer",
-        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "duration": 140.0,
-    }
-    (tmp_path / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-    (tmp_path / "translated.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    (tmp_path / "timeline.json").write_text(json.dumps(tl), encoding="utf-8")
-    (tmp_path / "anchors.json").write_text(json.dumps({"scene_times": [40.0, 90.0], "anchor_ids": [1, 5, 10]}), encoding="utf-8")
-    (tmp_path / "phonemes.json").write_text(json.dumps({"AI": "ˌeɪˈaɪ", "GrokBot": "ɡɹˈɑːk bˈɑːt"}), encoding="utf-8")
-
-    chaps = extract_chapters(tl, rows, anchors={"anchor_ids": [1, 5, 10]}, meta=meta, max_chapters=6)
-    assert chaps[0]["timestamp"] == "00:00"
-    assert len(chaps) >= 3
-    assert all(b["time"] - a["time"] >= 10.0 for a, b in zip(chaps, chaps[1:]))
-
-    tags = extract_tags(meta, rows, phonemes={"GrokBot": "x"})
-    assert len(", ".join(tags)) <= 460
-    assert any("GrokBot" == t for t in tags)
-
-    pack = generate_youtube_meta(tmp_path, max_chapters=6)
-    assert (tmp_path / "out" / "youtube_meta.txt").exists()
-    assert (tmp_path / "out" / "youtube_meta.json").exists()
-    assert "00:00" in pack["description"] and "AI Engineer" in pack["description"]
-
-    # Đã bỏ tính năng cắt YouTube Shorts: có sẵn dubbed.mp4 cũng chỉ xuất metadata
-    (tmp_path / "out" / "dubbed.mp4").write_bytes(b"x")
-    res = run_publish_pack(tmp_path, max_chapters=6)
-    assert set(res) == {"meta"}
-    assert not (tmp_path / "out" / "shorts").exists()
-    with pytest.raises(SystemExit):
-        cli.main(["publish-pack", str(tmp_path), "--shorts", "2"])
-
-
-# ---------------------------------------------------------------- Phần B.3: Local Web UI (FastAPI + preview-mix)
 
 def test_web_ui_endpoints_and_preview_mix(tmp_path):
     from fastapi.testclient import TestClient
@@ -146,13 +98,6 @@ def test_web_ui_endpoints_and_preview_mix(tmp_path):
     r_prev = client.post(f"/api/project/{vid}/preview-mix", json={"start": 0, "duration": 3, "mode": "thuyet_minh", "original_volume": 0.4})
     assert r_prev.status_code == 200 and r_prev.json()["ok"] is True
     assert (w / "out" / "preview_mix.mp3").exists()
-
-    # Tạo metadata publish-pack qua API (chạy ngay, không còn cắt Shorts ở nền)
-    r_pub = client.post(f"/api/project/{vid}/publish-pack", json={"max_chapters": 5})
-    assert r_pub.status_code == 200 and (w / "out" / "youtube_meta.txt").exists()
-    assert "shorts" not in r_pub.json() and "async" not in r_pub.json()
-    assert "shorts" not in client.get(f"/api/project/{vid}").json()
-    assert "shorts_count" not in list_projects(work_root)[0]
 
 
 def test_web_save_config_keeps_comments(tmp_path):
@@ -307,78 +252,6 @@ def test_web_qc_fix_prompt_and_apply_partial_endpoints(tmp_path):
     assert read_json(w / "phonemes.json")["Claude"] == "klˈɔːd"
 
 
-def test_publish_llm_prompt_apply_api_and_web(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
-    from dub import llm
-    from dub.publish import export_publish_prompt, parse_publish_llm_payload
-
-    work_root = tmp_path / "work"
-    vid = "pub_llm01"
-    w = work_root / vid
-    (w / "out").mkdir(parents=True)
-    (w / "meta.json").write_text(json.dumps({
-        "title": "All Code Is Slop", "channel": "AI Engineer", "duration": 200.0,
-        "description": "00:00 Intro\n01:00 Pyramid\n02:00 Architecture\n",
-    }), encoding="utf-8")
-    rows = [
-        {"id": 1, "start": 0.0, "end": 5.0, "en": "Intro talk.", "vi": "Chào các bạn, hôm nay bàn về AI coding."},
-        {"id": 2, "start": 60.0, "end": 68.0, "en": "Trust pyramid.", "vi": "Đây là mô hình kim tự tháp niềm tin."},
-        {"id": 3, "start": 120.0, "end": 128.0, "en": "Architecture.", "vi": "Kiến trúc kiểm chứng tự động giúp code sạch."},
-    ]
-    (w / "translated.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    (w / "timeline.json").write_text(json.dumps([{"id": r["id"], "start": r["start"], "duration": 4.5} for r in rows]),
-                                     encoding="utf-8")
-
-    # 1. export_publish_prompt tạo manual/publish_prompt.txt kèm transcript & Chapters gốc
-    exp = export_publish_prompt(w, root=cli.ROOT, max_chapters=5)
-    assert exp["prompt_path"].exists()
-    assert "All Code Is Slop" in exp["prompt_text"] and "kim tự tháp niềm tin" in exp["prompt_text"]
-
-    # 2. parse_publish_llm_payload chấp nhận cả số giây lẫn MM:SS, ép 00:00 ở mốc đầu
-    llm_reply = json.dumps({
-        "titles": ["Đừng để AI biến codebase thành rác!", "3 quy tắc giữ code sạch khi dùng AI"],
-        "summary": "Video phân tích cách đội ngũ SpaceX giữ chất lượng mã nguồn khi dùng hàng trăm AI agent.",
-        "chapters": [
-            {"time": "00:02", "title": "Mở đầu — Thực trạng code AI"},
-            {"time": "01:00", "title": "Kim tự tháp niềm tin trong codebase"},
-            {"time": 120, "title": "Kiến trúc tự động kiểm chứng"},
-        ],
-        "tags": ["việt hóa", "AI coding", "codebase", "AI Engineer"],
-        "pinned_comment": "Đội của bạn đang kiểm soát chất lượng code do AI viết bằng cách nào?",
-    }, ensure_ascii=False)
-    parsed = parse_publish_llm_payload(llm_reply, total_dur=200.0, max_chapters=5)
-    assert parsed["chapters"][0]["timestamp"] == "00:00"
-    assert len(parsed["chapters"]) == 3 and parsed["chapters"][1]["time"] == 60.0
-
-    # 3. Web UI endpoints: /publish-prompt và /apply-publish
-    cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text("work_dir: work\nmode: long_tieng\n", encoding="utf-8")
-    client = TestClient(create_app(config_path=cfg_file, root=tmp_path))
-    r_pr = client.get(f"/api/project/{vid}/publish-prompt?max_chapters=5")
-    assert r_pr.status_code == 200 and "kim tự tháp niềm tin" in r_pr.json()["prompt_text"]
-
-    r_ap = client.post(f"/api/project/{vid}/apply-publish", json={"reply_text": llm_reply, "max_chapters": 5})
-    assert r_ap.status_code == 200
-    meta = r_ap.json()["meta"]
-    assert meta["source"] == "llm"
-    assert meta["titles"][0] == "Đừng để AI biến codebase thành rác!"
-    txt = (w / "out" / "youtube_meta.txt").read_text(encoding="utf-8")
-    assert "Kim tự tháp niềm tin trong codebase" in txt
-
-    # 4. API mode: run_publish_pack(..., use_llm=True) gọi LLM client
-    (w / "out" / "publish_llm.json").unlink()
-
-    class FakePubLLM:
-        name = "fake-pub-llm"
-
-        def generate(self, prompt: str) -> str:
-            return llm_reply
-
-    monkeypatch.setattr(llm, "make_client", lambda _cfg: FakePubLLM())
-    res_api = run_publish_pack(w, max_chapters=5, cfg_translate={"provider": "gemini"}, root=cli.ROOT, use_llm=True)
-    assert res_api["meta"]["source"] == "llm" and (w / "out" / "publish_llm.json").exists()
-
-
 def test_per_project_config_cli_web_and_speaker_gender_detection(tmp_path):
     from types import SimpleNamespace
     from fastapi.testclient import TestClient
@@ -406,14 +279,14 @@ def test_per_project_config_cli_web_and_speaker_gender_detection(tmp_path):
     }), encoding="utf-8")
 
     cli.save_project_config(w, {"voice": "Trúc Ly", "mode": "long_tieng", "weak_background_volume": 0.35})
-    cfg_base = {"mode": "thuyet_minh", "tts": {"vieneu": {"voice": "Hải Đăng", "use_ref_audio": False}}, "mix": {}}
+    cfg_base = {"mode": "thuyet_minh", "tts": {"vieneu": {"voice": "Hải Đăng"}}, "mix": {}}
     cli.apply_project_config(cfg_base, w, SimpleNamespace(mode=None, keep_music=None, voice=None))
     assert cfg_base["mode"] == "long_tieng"
     assert cfg_base["tts"]["vieneu"]["voice"] == "Trúc Ly"
     assert cfg_base["mix"]["weak_background_volume"] == 0.35
 
     # Cờ CLI --voice ghi đè và tự lưu vào project.json
-    cfg_cli = {"mode": "thuyet_minh", "tts": {"vieneu": {"voice": "Ngọc Huyền", "use_ref_audio": False}}, "mix": {}}
+    cfg_cli = {"mode": "thuyet_minh", "tts": {"vieneu": {"voice": "Ngọc Huyền"}}, "mix": {}}
     cli.apply_project_config(cfg_cli, w, SimpleNamespace(mode=None, keep_music=None, voice="Ngọc Huyền"))
     assert cli.load_project_config(w)["voice"] == "Ngọc Huyền"
 

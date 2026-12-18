@@ -55,8 +55,6 @@ Với dịch thủ công, từ đầu tới cuối là **hai tác vụ** chạy 
  CÓ out/dubbed.mp4
 ```
 
-Dịch bằng Gemini hoặc Ollama thì chỉ có **một** tác vụ chạy thẳng từ đầu tới cuối. Xem [mục 7](#7-khi-dịch-tự-động).
-
 ## 3. Tác vụ 1: từ lúc bấm nút tới khi có prompt
 
 ### 3.1. Ngay sau khi bấm
@@ -75,7 +73,7 @@ Web chạy lệnh trong một tiến trình riêng. Nhờ vậy khi tác vụ k�
 ### 3.2. Mở dự án
 
 ```
-22:28:53 Thư mục làm việc: ...\work\<id> | chế độ: long_tieng | TTS: vieneu | dịch: manual
+22:28:53 Thư mục làm việc: ...\work\<id> | chế độ: long_tieng | TTS: VieNeu | dịch: thủ công
 ```
 
 Lúc này hệ thống đã đọc `config.yaml`, lấy mã video từ link, tạo thư mục `work/<id>/`, khóa thư mục đó, và lưu giọng cùng chế độ trộn bạn chọn vào `project.json`.
@@ -196,12 +194,12 @@ File mới: `translated.json`, `phonemes.json`, `out/vi_nhap.srt`, có thể th�
 ### 5.1. Lướt qua các khâu đã xong
 
 ```
-22:35:40 Thư mục làm việc: ...\work\<id> | chế độ: long_tieng | TTS: vieneu | dịch: manual
+22:35:40 Thư mục làm việc: ...\work\<id> | chế độ: long_tieng | TTS: VieNeu | dịch: thủ công
 22:35:40 — 1. tải video: đã có, bỏ qua
 22:35:40 — 2. tách nhạc nền: đã có, bỏ qua
 22:35:40 — 3. nhận dạng: đã có, bỏ qua
 22:35:40 — 4. gom câu: đã có, bỏ qua
-22:35:40 — 5b. dịch + biên tập: đã có, bỏ qua
+22:35:40 — 5. kiểm tra bản dịch: đã có, bỏ qua
 ```
 
 Năm dòng này hiện gần như cùng lúc. Nếu một khâu bạn tưởng đã xong lại hiện `▶`, tức là đầu vào hoặc cấu hình của nó đã đổi. [Bài 05, mục 4](05-co-che-pipeline.md#4-đổi-cái-gì-thì-chạy-lại-cái-gì) giúp bạn tìm lý do.
@@ -337,40 +335,10 @@ Hai điều rút ra:
 - 11 câu được đọc lại nhưng 13 câu được xử lý lại. Câu đứng cạnh cũng có thể phải dời giờ theo.
 - Khâu trộn luôn làm lại cả video, nên dù sửa 1 câu hay 20 câu cũng mất chừng đó. Hãy gom các câu cần sửa rồi xuất một lần.
 
-## 7. Khi dịch tự động
-
-Bấm **Chạy toàn bộ** với Gemini hoặc Ollama thì không dừng sau khâu 4. Giữa khâu 4 và khâu 6 có thêm các dòng sau, lấy từ một video 76 câu:
+## 7. Khi chạy lệnh lồng tiếng trước khi nhập bản dịch
 
 ```
-▶ 5a. hồ sơ video
-Lập hồ sơ video bằng Gemini gemini-3.5-flash-lite...
-Gemini lỗi 503, thử lại sau 5 giây (lần 1/6)...
-Hồ sơ: <giọng điệu> | xưng hô: {'speaker': 'mình', 'audience': 'các bạn'}. Sửa ...\profile.json nếu cần rồi chạy lại.
-▶ 5b. dịch + biên tập
-Dịch 76 câu bằng Gemini gemini-3.5-flash-lite...
-Dịch khối 1/2 (50 câu)...
-Dịch khối 2/2 (26 câu)...
-Biên tập khối 1/2 (50 câu)...
-Biên tập khối 2/2 (26 câu)...
-Dịch xong. Xem nhanh bản dịch ở ...\out\vi_nhap.srt; ...
-```
-
-Mỗi khối 50 câu đi qua hai lượt: dịch rồi biên tập. Dòng `thử lại` xuất hiện nhiều lần vẫn là bình thường, miễn là số lần chưa tới 6/6.
-
-Ở khâu đọc và khâu căn giờ có thể có thêm:
-
-```
-Chỉnh độ dài trước TTS (shorten): 3 câu, ước lượng 4.80 âm tiết/giây.
-Rút gọn 5 câu quá dài (vòng 1/3) bằng Gemini gemini-3.5-flash-lite...
-Viết đầy đủ hơn cho 4 câu quá ngắn R<0.75 (vòng 1/3) bằng Gemini gemini-3.5-flash-lite...
-```
-
-Sau mỗi vòng chỉnh, các câu vừa đổi được đọc và nghe kiểm tra lại, nên bạn sẽ thấy các dòng của khâu 6 lặp lại **bên trong** khâu căn thời gian.
-
-### Bấm "Chạy toàn bộ" khi đang dịch thủ công
-
-```
-▶ 5b. dịch + biên tập
+▶ 5. kiểm tra bản dịch
 Khâu translate lỗi: Chưa có bản dịch thủ công ở ...\translated.json.
   1) Xuất prompt: python -m dub export-translate "<id>" --clip
   2) Dán sang ChatGPT rồi dán JSON trả về vào ...\manual\reply.txt
@@ -379,7 +347,7 @@ Sửa lỗi rồi chạy lại cùng lệnh; các khâu đã xong sẽ được 
 --- Kết thúc (mã 1) sau ... ---
 ```
 
-Web hiện "Có lỗi", nhưng không có gì hỏng. Khâu 1 đến 4 đã xong, hệ thống chỉ đang chờ bản dịch. Vào tab **Dịch & IPA**, bấm **Tạo lại Prompt** rồi dịch như thường.
+Khâu 1 đến 4 đã xong. Hãy tạo prompt, dịch và nhập JSON theo hướng dẫn trong log. Bạn cũng có thể mở dự án trên web và chuyển sang **Dịch & IPA**.
 
 ## 8. Log đứng yên: khi nào là bình thường
 
@@ -406,7 +374,6 @@ Nghi ngờ bị treo thì mở Task Manager. Còn thấy `python` hoặc `ffmpeg
 
 | Dòng | Nghĩa |
 |---|---|
-| `Gemini lỗi 503, thử lại sau ...` | Máy chủ Gemini bận, hệ thống tự chờ |
 | `Thiếu n/m câu trong câu trả lời, hỏi lại phần thiếu...` | LLM bỏ sót, hệ thống tự hỏi lại |
 | `VieNeu-TTS hết VRAM ở batch 8; tự chia đôi batch.` | Thiếu bộ nhớ card, tự đọc ít câu hơn mỗi lượt |
 | `Hết VRAM ở đoạn 7.0s; thử lại trên GPU với đoạn 3.5s...` | Như trên, ở khâu tách nhạc |

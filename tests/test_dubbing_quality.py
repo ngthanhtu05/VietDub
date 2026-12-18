@@ -52,18 +52,6 @@ def test_fidelity_allows_equivalent_localization(en, vi):
     assert translate.validate_translation([row(en, vi)])["fidelity_issues"] == []
 
 
-def test_spoken_copy_rejects_new_factual_error(tmp_path):
-    class Model:
-        name = "fake"
-        def generate(self, prompt):
-            return '[{"id": 1, "vi": "Giảm 50%."}]'
-    src = row("Cut costs by 15%.", "Chúng ta sẽ cùng nhau cắt giảm chi phí hoạt động xuống 15%.", end=1.7)
-    synth = tts.Synth({"vieneu": {}}, tmp_path, tmp_path)
-    result = align.pre_shorten(tmp_path, [src], synth, {"max_spill": 0}, {"provider": "gemini"},
-                               cli.ROOT, {}, client=Model())
-    assert result == {}
-
-
 def test_manual_delivery_roundtrip_and_incremental_edit(tmp_path):
     write_json(tmp_path / "sentences.json", [dict(id=1, start=0, end=3, text="Is that all?"),
                                             dict(id=2, start=3, end=5, text="Exactly.")])
@@ -81,22 +69,6 @@ def test_manual_delivery_roundtrip_and_incremental_edit(tmp_path):
     translate.import_manual_reply(tmp_path, cli.ROOT)
     assert [r["delivery"] for r in read_json(tmp_path / "translated.json")] == ["rhetorical", "calm"]
     assert json.loads(reply.read_text(encoding="utf8"))["sentences"][0]["delivery"] == "rhetorical"
-
-
-def test_auto_edit_cache_keeps_delivery_and_safe_draft(tmp_path):
-    class Model:
-        calls = 0
-        def generate(self, prompt):
-            assert "delivery" in prompt
-            self.calls += 1
-            return json.dumps([dict(id=1, vi="Giảm 15%." if self.calls == 1 else "Giảm 50%.",
-                                    delivery="emphatic" if self.calls == 1 else "calm")])
-    model = Model()
-    for _ in range(2):
-        rows = translate.translate_all(model, [dict(id=1, start=0, end=2, text="Down 15%.")], {},
-                                       {}, tmp_path / "cache.json", cli.ROOT / "prompts")
-        assert rows[0]["vi"] == "Giảm 15%." and rows[0]["delivery"] == "emphatic"
-    assert model.calls == 2
 
 
 def test_quantity_words_are_not_units_or_decades():
@@ -297,7 +269,7 @@ def test_model_variants_and_case_sensitive_switches():
 def test_pause_evidence_in_stage_inputs(tmp_path):
     from types import SimpleNamespace
     write_json(tmp_path / "vad.json", {"speech_segments": []})
-    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace(provider="manual"))
+    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace())
     stages = cli.build_stages("example", tmp_path, cfg)
     for stage in stages:
         if stage.name in ("tts", "align"):

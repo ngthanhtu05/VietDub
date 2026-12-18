@@ -1,4 +1,4 @@
-"""Khâu 6 — đọc tiếng Việt bằng VieNeu-TTS (v3 Turbo song ngữ 48 kHz, giọng có sẵn hoặc nhân bản từ giọng mẫu).
+"""Khâu 6 — đọc tiếng Việt bằng giọng có sẵn của VieNeu-TTS v3 Turbo song ngữ 48 kHz.
 
 Mỗi câu một file wav đã cắt khoảng lặng hai đầu. File chỉ được đọc lại khi văn bản, tốc độ hoặc
 cấu hình giọng thay đổi, nên sửa tay `translated.json` rồi chạy lại chỉ đọc lại những câu đã sửa.
@@ -18,17 +18,11 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-from dub.textnorm import (count_syllables, count_syllables_bilingual, expand_numbers, normalize,
-                          normalize_bilingual, sanitize_ipa)
-from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, read_wav, trim_silence,
+from dub.textnorm import count_syllables_bilingual, expand_numbers, normalize_bilingual, sanitize_ipa
+from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, trim_silence,
                        write_json, write_wav)
 
 SR = 48000
-
-def _file_hash(path: Path) -> str:
-    if not path.exists():
-        return "-"
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
 
 
 # ---------------------------------------------------------------- engine
@@ -155,8 +149,7 @@ def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list
     from dub.translate import load_ipa_phonemes
 
     v = cfg.get("vieneu", {})
-    if (not v.get("use_ipa_dict", True) or v.get("mode", "v3turbo") != "v3turbo" or
-            not (work / "translated.json").exists()):
+    if not v.get("use_ipa_dict", True) or not (work / "translated.json").exists():
         return []
     old = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work)))
     new = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work, overrides=overrides)))
@@ -171,32 +164,18 @@ def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list
     return changed
 
 
-def reference_audio(cfg: dict, root: Path) -> Path | None:
-    """Chỉ dùng file giọng riêng nếu đã bật và chỉ định đường dẫn."""
-    if not cfg.get("vieneu", {}).get("use_ref_audio"):
-        return None
-    if not cfg.get("ref_audio"):
-        raise ValueError("Hãy đặt tts.ref_audio tới tệp ghi âm hoặc tắt tts.vieneu.use_ref_audio.")
-    return root / cfg["ref_audio"]
-
-
 class VieNeuEngine:
-    """VieNeu-TTS v3 Turbo / Nano (Apache 2.0, 48 kHz, đọc song ngữ Việt–Anh tự nhiên)."""
+    """VieNeu-TTS v3 Turbo (Apache 2.0, 48 kHz, đọc song ngữ Việt–Anh tự nhiên)."""
 
     name = "vieneu"
-    lowercase = False
+    mode = "v3turbo"
 
     def __init__(self, cfg: dict, root: Path, work: Path | None = None):
         from dub.translate import load_ipa_phonemes
 
         self.cfg = cfg
         v = cfg.get("vieneu", {})
-        self.mode = str(v.get("mode", "v3turbo"))
         self.voice = v.get("voice") or "Hải Đăng"
-        self.ref_audio = reference_audio(cfg, root)
-        self.use_ref_audio = self.ref_audio is not None
-        if self.ref_audio is not None and not self.ref_audio.is_file():
-            raise FileNotFoundError(f"Không thấy giọng mẫu tại tts.ref_audio: {self.ref_audio}")
         self.device = str(v.get("device", "auto"))
         self.backend = str(v.get("backend", "auto"))
         self.precision = str(v.get("precision", "fp32"))
@@ -204,8 +183,7 @@ class VieNeuEngine:
         self.temperature = float(v.get("temperature", 0.68))
         self.repetition_penalty = float(v.get("repetition_penalty", 1.2))
         self.babble_retries = int(v.get("babble_retries", 2))
-        self.bilingual = self.mode == "v3turbo"
-        self.use_ipa_dict = bool(v.get("use_ipa_dict", True)) and self.bilingual
+        self.use_ipa_dict = bool(v.get("use_ipa_dict", True))
         raw_ipa = load_ipa_phonemes(root, work) if self.use_ipa_dict else {}
         self.raw_phonemes = raw_ipa
         self.legacy_dict = expand_phoneme_keys(raw_ipa)
@@ -225,9 +203,8 @@ class VieNeuEngine:
             ) from exc
 
         t0 = time.perf_counter()
-        target_label = self.ref_audio.name if self.use_ref_audio else self.voice
         log.info("Nạp VieNeu-TTS %s (device=%s, backend=%s, giọng=%s)...",
-                 self.mode, self.device, self.backend, target_label)
+                 self.mode, self.device, self.backend, self.voice)
         kwargs = {
             "mode": self.mode,
             "device": self.device,
@@ -236,8 +213,6 @@ class VieNeuEngine:
             "max_batch_size": self.batch_size,
             "babble_retries": self.babble_retries,
         }
-        if self.mode == "v3nano":
-            kwargs = {"mode": self.mode, "precision": self.precision}
         self.tts = Vieneu(**kwargs)
         backend_used = getattr(self.tts, "backend", self.backend)
         log.info("Đã nạp xong VieNeu-TTS %s (backend=%s, %d Hz) sau %.1fs.",
@@ -271,10 +246,7 @@ class VieNeuEngine:
         }
         if self.phoneme_dict:
             kw["phoneme_dict"] = self.phoneme_dict
-        if self.use_ref_audio:
-            kw["ref_audio"] = str(self.ref_audio)
-        else:
-            kw["voice"] = self.voice
+        kw["voice"] = self.voice
         return kw
 
     def _seed_torch(self, seed: int | None) -> None:
@@ -337,7 +309,7 @@ class VieNeuEngine:
                     on_done(job, wav)
 
     def signature(self, text: str | None = None, dictionary: dict | None = None) -> str:
-        voice_tag = f"ref:{_file_hash(self.ref_audio)}" if self.use_ref_audio else f"voice:{self.voice}"
+        voice_tag = f"voice:{self.voice}"
         ipa = self.legacy_dict if dictionary is None else dictionary
         if text is not None:
             ipa = relevant_ipa(voice_text(text, self.phoneme_dict), self.phoneme_dict)
@@ -345,10 +317,10 @@ class VieNeuEngine:
             "|".join(f"{k}={v}" for k, v in sorted(ipa.items())).encode("utf-8")
         ).hexdigest()[:10] if ipa else "-"
         return "|".join(map(str, ["vieneu", self.mode, voice_tag, self.temperature, self.repetition_penalty,
-                                  self.bilingual, ipa_hash, f"sr={SR}"]))
+                                  True, ipa_hash, f"sr={SR}"]))  # Giữ khóa cache song ngữ cũ.
 
 
-def list_vieneu_voices_meta(mode: str = "v3turbo") -> list[dict]:
+def list_vieneu_voices_meta() -> list[dict]:
     """Đọc danh sách giọng preset có sẵn kèm giới tính/vùng miền (không cần tải model)."""
     import json
 
@@ -356,8 +328,7 @@ def list_vieneu_voices_meta(mode: str = "v3turbo") -> list[dict]:
         import vieneu
     except ImportError:
         return []
-    fname = "voices_v3_nano.json" if mode == "v3nano" else "voices_v3_turbo.json"
-    path = Path(vieneu.__file__).parent / "assets" / fname
+    path = Path(vieneu.__file__).parent / "assets" / "voices_v3_turbo.json"
     if not path.exists():
         return []
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -375,17 +346,17 @@ def list_vieneu_voices_meta(mode: str = "v3turbo") -> list[dict]:
     ]
 
 
-def list_vieneu_voices(mode: str = "v3turbo") -> list[tuple[str, str]]:
+def list_vieneu_voices() -> list[tuple[str, str]]:
     """Đọc danh sách giọng preset có sẵn trong gói vieneu (không cần tải model)."""
-    return [(v["name"], v["desc"]) for v in list_vieneu_voices_meta(mode)]
+    return [(v["name"], v["desc"]) for v in list_vieneu_voices_meta()]
 
 
-def voice_gender(voice_name: str | None, mode: str = "v3turbo") -> str | None:
+def voice_gender(voice_name: str | None) -> str | None:
     """Tra cứu giới tính ('male' | 'female' | None) của một giọng preset VieNeu."""
     target = (voice_name or "").strip().lower()
     if not target:
         return None
-    for v in list_vieneu_voices_meta(mode):
+    for v in list_vieneu_voices_meta():
         names = [v["name"].lower(), *(str(a).lower() for a in v.get("aliases") or [])]
         if target in names:
             return v.get("gender")
@@ -495,15 +466,10 @@ class Synth:
         self.listener = Listener(qc.get("whisper_model", "large-v3-turbo"), beam_size=whisper_beam) if self.qc_whisper else None
 
     def normalize(self, vi: str) -> str:
-        if getattr(self.engine, "bilingual", False):
-            # VieNeu v3 Turbo tự đọc tiếng Anh song ngữ: giữ nguyên tiếng Anh, sửa các cụm dễ bị sea-g2p Việt hóa sai
-            return normalize_bilingual(vi)
-        return normalize(vi, lowercase=self.engine.lowercase)
+        return normalize_bilingual(vi)
 
     def _syllables(self, text: str) -> int:
-        if getattr(self.engine, "bilingual", False):
-            return count_syllables_bilingual(text, self.engine.phoneme_dict)
-        return count_syllables(text)
+        return count_syllables_bilingual(text, self.engine.phoneme_dict)
 
     def _key(self, text: str, speed: float, temperature: float | None = None,
              legacy_signature: str | None = None) -> str:
@@ -780,17 +746,10 @@ def text_hash(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:12]
 
 
-def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
-        cfg_translate: dict | None = None,
-        cfg_prosody: dict | None = None) -> None:
-
+def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> None:
     rows = read_json(work / "translated.json")
     shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
     synth = Synth(cfg, root, work)
-    if cfg_align and cfg_translate:
-        from dub.align import pre_shorten
-
-        shortened = pre_shorten(work, rows, synth, cfg_align, cfg_translate, root, shortened)
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True) and cfg_prosody.get("adaptive_temperature", True):
         from dub.prosody import analyze_video_prosody, infer_speaker_gender
@@ -798,21 +757,19 @@ def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
         pdata = analyze_video_prosody(work, rows, cfg_prosody,
                                       base_temperature=float(getattr(synth.engine, "temperature", 0.68)))
         prosody_segs = pdata.get("segments") or {}
-        if not getattr(synth.engine, "use_ref_audio", False):
-            med_f0 = (pdata.get("baseline") or {}).get("median_f0_hz")
-            spk_gender = infer_speaker_gender(med_f0)
-            v_name = getattr(synth.engine, "voice", None)
-            v_mode = getattr(synth.engine, "mode", "v3turbo")
-            v_gender = voice_gender(v_name, v_mode)
-            if spk_gender and v_gender and spk_gender != v_gender:
-                spk_lbl = "nữ" if spk_gender == "female" else "nam"
-                v_lbl = "nữ" if v_gender == "female" else "nam"
-                rec = "Trúc Ly / Ngọc Huyền" if spk_gender == "female" else "Hải Đăng / Thiện Minh"
-                log.warning(
-                    "Cảnh báo lệch giới tính giọng: diễn giả gốc giọng %s (F0=%.0f Hz), "
-                    "nhưng đang chọn giọng %s '%s'. Gợi ý đổi sang %s (--voice hoặc trên Web UI).",
-                    spk_lbl, float(med_f0 or 0.0), v_lbl, v_name, rec,
-                )
+        med_f0 = (pdata.get("baseline") or {}).get("median_f0_hz")
+        spk_gender = infer_speaker_gender(med_f0)
+        v_name = getattr(synth.engine, "voice", None)
+        v_gender = voice_gender(v_name)
+        if spk_gender and v_gender and spk_gender != v_gender:
+            spk_lbl = "nữ" if spk_gender == "female" else "nam"
+            v_lbl = "nữ" if v_gender == "female" else "nam"
+            rec = "Trúc Ly / Ngọc Huyền" if spk_gender == "female" else "Hải Đăng / Thiện Minh"
+            log.warning(
+                "Cảnh báo lệch giới tính giọng: diễn giả gốc giọng %s (F0=%.0f Hz), "
+                "nhưng đang chọn giọng %s '%s'. Gợi ý đổi sang %s (--voice hoặc trên Web UI).",
+                spk_lbl, float(med_f0 or 0.0), v_lbl, v_name, rec,
+            )
     jobs = []
     for r in rows:
         norm_text = synth.normalize(effective_text(r, shortened))
@@ -835,7 +792,7 @@ def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
               and e.get("duration", 0) > 0}
     rate = synth._rate(sample)
     rate_path = work / "tts" / "rate.json"
-    if rate and not synth.engine.use_ref_audio and len(sample) >= 10:
+    if rate and len(sample) >= 10:
         write_json(rate_path, {"voice": synth.engine.voice, "mode": synth.engine.mode,
                                "rate": round(rate, 3), "samples": len(sample)})
     else:
@@ -845,7 +802,7 @@ def run(work: Path, cfg: dict, root: Path, cfg_align: dict | None = None,
              f", {warn} câu cần nghe lại" if warn else "")
 
 
-# ---------------------------------------------------------------- tiện ích: đo tốc độ, chuẩn bị giọng mẫu
+# ---------------------------------------------------------------- tiện ích: đo tốc độ
 
 SAMPLE_SENTENCES = [
     "Xin chào các bạn, hôm nay mình sẽ giới thiệu một công cụ rất thú vị.",

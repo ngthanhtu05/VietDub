@@ -120,14 +120,3 @@ def check(en: str, vi: str) -> list[dict]:
 
 def review(rows: list[dict]) -> list[dict]:
     return [{"id": r["id"], **issue} for r in rows for issue in check(r.get("en") or "", r.get("vi") or "")]
-
-
-def introduces_error(en: str, before: str, after: str) -> bool:
-    """Chỉ từ chối thay đổi tự động khi phát sinh cảnh báo mới."""
-    if before == after:
-        return False
-    new = check(en, after)
-    if not new:
-        return False
-    old = check(en, before)
-    return any(issue not in old for issue in new)

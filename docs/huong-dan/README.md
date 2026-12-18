@@ -10,10 +10,10 @@ Tài liệu viết theo code ngày 18/12/2026. Các ví dụ số trong bài đ�
 
 | Bài | Nội dung | Học xong bạn làm được |
 |---|---|---|
-| [01. Tổng quan](01-tong-quan.md) | Bài toán lồng tiếng, 9 khâu, các công cụ | Giải thích được một câu nói đi qua hệ thống thế nào |
+| [01. Tổng quan](01-tong-quan.md) | Bài toán lồng tiếng, 8 khâu, các công cụ | Giải thích được một câu nói đi qua hệ thống thế nào |
 | [02. Cài đặt](02-cai-dat.md) | Cài từng bước, ý nghĩa từng lệnh | Chạy `check` và thấy "Mọi thứ sẵn sàng." |
 | [03. Video đầu tiên](03-video-dau-tien.md) | Thực hành từ link YouTube tới file MP4 | Tự lồng tiếng một video |
-| [04. Giao diện Web](04-giao-dien-web.md) | 4 tab, từng nút, từng trạng thái | Làm toàn bộ công việc trên trình duyệt |
+| [04. Giao diện Web](04-giao-dien-web.md) | 3 tab, từng nút, từng trạng thái | Làm toàn bộ công việc trên trình duyệt |
 
 ### Phần B. Hiểu được
 
@@ -21,11 +21,11 @@ Tài liệu viết theo code ngày 18/12/2026. Các ví dụ số trong bài đ�
 |---|---|---|
 | [05. Cơ chế pipeline](05-co-che-pipeline.md) | Dấu vân tay, bỏ qua, chạy lại, khóa | Vì sao khâu này chạy lại còn khâu kia thì không? |
 | [06. Tải, tách, nhận dạng, gom câu](06-tai-tach-nhan-dang.md) | Khâu 1 đến 4 | Câu tiếng Anh và mốc giờ từ đâu ra? |
-| [07. Dịch](07-dich-thuat.md) | Khâu 5a, 5b, dịch thủ công và tự động | Vì sao prompt lại đòi số âm tiết? |
+| [07. Dịch](07-dich-thuat.md) | Khâu 5, dịch thủ công | Vì sao prompt lại đòi số âm tiết? |
 | [08. Đọc tiếng Việt](08-doc-tieng-viet.md) | Khâu 6, VieNeu-TTS, IPA, Whisper nghe lại | Sửa một từ đọc sai ở đâu? |
 | [09. Căn thời gian](09-can-thoi-gian.md) | Khâu align, mượn giờ, ngữ điệu | Câu dài hơn khung thì hệ thống xử lý thế nào? |
 | [10. Kiểm soát chất lượng](10-kiem-soat-chat-luong.md) | Các chỉ số QC, vòng sửa câu lỗi | QC 100% có nghĩa là video hoàn hảo không? |
-| [11. Trộn, phụ đề, xuất bản](11-tron-va-xuat-ban.md) | Khâu 7 và gói YouTube | File MP4 có những track nào? |
+| [11. Trộn âm, phụ đề và xuất MP4](11-tron-va-xuat-mp4.md) | Khâu 7 và xuất MP4 | File MP4 có những track nào? |
 
 ### Phần C. Tra cứu và phát triển
 

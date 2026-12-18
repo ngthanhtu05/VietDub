@@ -17,7 +17,7 @@ hoặc file video trên máy             vi.srt         phụ đề tiếng Vi�
                                      nhac_nen.m4a   nhạc nền đã bỏ giọng gốc
 ```
 
-Mọi khâu nặng chạy trên máy của bạn. Chỉ có hai việc cần mạng: tải video từ YouTube, và dịch lời thoại (trừ khi bạn dịch bằng Ollama chạy trên máy).
+Các khâu xử lý âm thanh và video chạy trên máy. Bạn cần mạng khi tải video, tải mô hình lần đầu hoặc dùng công cụ dịch trực tuyến.
 
 ## 2. Vì sao lồng tiếng tự động lại khó
 
@@ -30,7 +30,7 @@ Thử tự lồng một câu bằng tay, bạn sẽ gặp bốn vấn đề. M�
 
 Vấn đề số 4 chi phối thiết kế của cả hệ thống. Nó bắt đầu từ khâu dịch (prompt yêu cầu số âm tiết), kéo dài qua khâu đọc, và được giải quyết ở khâu căn thời gian.
 
-## 3. Dây chuyền 9 khâu
+## 3. Dây chuyền 8 khâu
 
 Người viết code gọi cả dây chuyền là **pipeline**, mỗi bước là một **khâu** (stage). Tên tiếng Anh trong cột đầu là tên bạn gõ khi dùng `--redo` hay `--until`.
 
@@ -50,10 +50,7 @@ Người viết code gọi cả dây chuyền là **pipeline**, mỗi bước l�
  4  segment ───► sentences.json  các từ được gom thành câu
      │
      ▼
- 5a profile ───► profile.json    hồ sơ video (chỉ khi dịch tự động)
-     │
-     ▼
- 5b translate ─► translated.json câu tiếng Việt
+ 5  translate ─► translated.json câu tiếng Việt
      │
      ▼
  6  tts ───────► tts/0001.wav…   mỗi câu một file giọng đọc
@@ -76,11 +73,10 @@ Khâu `align` không có số vì trong nhật ký nó hiện là "căn thời g
 | `separate` | Đâu là giọng người, đâu là nhạc? | Demucs | [06](06-tai-tach-nhan-dang.md) |
 | `asr` | Người ta nói gì, lúc nào? | Whisper, Silero VAD | [06](06-tai-tach-nhan-dang.md) |
 | `segment` | Câu bắt đầu và kết thúc ở đâu? | Quy tắc tự viết | [06](06-tai-tach-nhan-dang.md) |
-| `profile` | Video này thuộc loại gì, xưng hô thế nào? | Gemini hoặc Ollama | [07](07-dich-thuat.md) |
-| `translate` | Nói câu đó bằng tiếng Việt thế nào? | ChatGPT/Claude, Gemini hoặc Ollama | [07](07-dich-thuat.md) |
+| `translate` | Nói câu đó bằng tiếng Việt thế nào? | ChatGPT hoặc Claude | [07](07-dich-thuat.md) |
 | `tts` | Câu đó nghe ra sao? | VieNeu-TTS, Whisper | [08](08-doc-tieng-viet.md) |
 | `align` | Phát lúc nào, nhanh chậm bao nhiêu? | Thuật toán tự viết, ffmpeg | [09](09-can-thoi-gian.md) |
-| `mix` | Ghép tất cả lại thế nào? | ffmpeg | [11](11-tron-va-xuat-ban.md) |
+| `mix` | Ghép tất cả lại thế nào? | ffmpeg | [11](11-tron-va-xuat-mp4.md) |
 
 ## 4. Hai chế độ trộn
 
@@ -91,13 +87,10 @@ Khâu `align` không có số vì trong nhật ký nó hiện là "căn thời g
 | Khâu `separate` | Có chạy | Bỏ qua, nên nhanh hơn |
 | Hợp với | Video có nhạc, muốn giống phim lồng tiếng | Muốn nghe thấp thoáng giọng gốc, hoặc máy yếu |
 
-## 5. Ba cách dịch
+## 5. Dịch thủ công
 
-| `translate.provider` | Ai dịch | Cần gì | Ưu và nhược điểm |
-|---|---|---|---|
-| `manual` (mặc định) | Bạn dán prompt vào ChatGPT hoặc Claude bản web | Tài khoản web, không cần API key | Không tốn phí API, chất lượng tùy model bạn chọn. Phải sao chép và dán bằng tay |
-| `gemini` | Gemini API | API key | Chạy một mạch. Tự rút gọn hoặc viết dài câu lệch giờ |
-| `ollama` | Model chạy trên máy | Cài Ollama và tải model | Không gửi lời thoại ra ngoài. Cần máy đủ mạnh |
+VietDub tạo prompt gồm lời gốc, phong cách dịch và giới hạn độ dài từng câu. Dán prompt vào ChatGPT hoặc Claude rồi nhập JSON trả về vào tab **Dịch & IPA**.
+Bạn có thể kiểm tra lời dịch trước khi tạo giọng đọc và chỉ yêu cầu sửa các câu bị đánh dấu.
 
 ## 6. Các công cụ bên trong
 
@@ -170,8 +163,7 @@ VietDub/
 │   ├── separate.py        khâu 2
 │   ├── asr.py, vad.py     khâu 3
 │   ├── segment.py         khâu 4
-│   ├── translate.py       khâu 5a, 5b (file lớn nhất)
-│   ├── llm.py             gọi Gemini và Ollama
+│   ├── translate.py       khâu 5, xuất prompt và nhập bản dịch
 │   ├── fidelity.py        đối chiếu bản dịch với câu gốc
 │   ├── tts.py             khâu 6
 │   ├── textnorm.py        đổi số, đơn vị, ký hiệu thành chữ
@@ -181,7 +173,6 @@ VietDub/
 │   ├── qc.py              chấm điểm chất lượng
 │   ├── mix.py             khâu 7
 │   ├── subtitles.py       đọc .vtt, ghi và tách phụ đề .srt
-│   ├── publish.py         gói metadata YouTube
 │   ├── sync.py            giữ câu gốc, bản dịch và video khớp nhau
 │   ├── web.py             máy chủ giao diện web
 │   ├── web_ui.html        giao diện web
@@ -198,8 +189,6 @@ VietDub/
 | Tải video | Yêu cầu tải gửi tới YouTube |
 | Lần chạy đầu tiên | Tải mô hình từ Hugging Face và kho của PyTorch |
 | Dịch `manual` | Bạn tự dán lời thoại vào ChatGPT hoặc Claude |
-| Dịch `gemini` | Tiêu đề video, tên kênh và lời thoại gửi tới Google |
-| Dịch `ollama` | Gửi tới địa chỉ trong `translate.ollama.host`, mặc định là chính máy bạn |
 | Tách nhạc, nhận dạng, đọc, trộn | Không gửi gì |
 
 ## Tự kiểm tra

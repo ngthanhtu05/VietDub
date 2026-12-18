@@ -49,38 +49,15 @@ segment:
   merge_max_gap: 1.5     # khoảng lặng tối đa (giây) khi gộp mảnh cụt
 
 translate:
-  # gemini | ollama: dịch tự động bằng LLM theo khối có ngữ cảnh, hồ sơ video, biên tập và rút gọn
-  # manual: dịch thủ công qua ChatGPT/Claude (dùng export-translate / import-translate, không cần API key)
-  provider: manual
-  gemini:
-    # gemini-flash-latest và gemini-2.5-flash trả 404 với key mới (12/2026); 3.5-flash-lite chạy được ở gói miễn phí.
-    model: gemini-3.5-flash-lite
-    api_key_env: GEMINI_API_KEY
-    temperature: 0.3
-    requests_per_minute: 8   # gói miễn phí cho khoảng 5–15 request/phút
-  ollama:
-    host: http://localhost:11434
-    model: qwen2.5:7b
-    temperature: 0.3
-    num_ctx: 8192
-  block_size: 50          # số câu mỗi request dịch
-  context_sentences: 5    # số câu cuối khối trước gửi kèm làm ngữ cảnh
-  lookahead_sentences: 2  # số câu đầu khối sau gửi kèm để giữ mạch nối câu
-  edit_pass: true         # lượt biên tập
-  profile_max_chars: 60000  # cắt transcript gửi cho bước hồ sơ (Ollama nên để ~15000)
-  max_retries: 6
-  # Phong cách dịch & đối tượng người xem (dùng cho prompt dịch thủ công và hồ sơ video)
+  # Phong cách dịch và đối tượng người xem dùng cho prompt thủ công.
   # preset: auto | technical_explainer | tutorial | ted_talk | podcast | lecture | interview | conference_talk
   style:
     preset: auto
 
 tts:
-  # ref_audio: D:/Audio/giong-rieng.wav  # Chỉ cần nếu bật use_ref_audio.
   vieneu:
     # VieNeu-TTS v3 Turbo (Apache 2.0, 48 kHz, ~0.33s/câu trên RTX 3050, <500 MB VRAM, đọc song ngữ Việt–Anh tự nhiên)
-    mode: v3turbo           # v3turbo (48 kHz, đọc tiếng Anh rất tốt) | v3nano (nhẹ cho CPU yếu)
     voice: "Hải Đăng"       # xem 25 giọng nam/nữ Bắc–Trung–Nam bằng: python -m dub voices (vd: "Trúc Ly", "Ngọc Huyền", "Hải Đăng", "Thiện Minh")
-    use_ref_audio: false    # đặt true để nhân bản giọng từ tts.ref_audio thay vì giọng preset
     device: auto            # auto (ưu tiên GPU CUDA) | cuda | cpu
     backend: auto           # auto (PyTorch trên GPU, ONNX trên CPU) | pytorch | onnx
     precision: fp32         # chỉ áp cho ONNX/CPU: fp32 | int8
@@ -103,8 +80,6 @@ align:
   # Tốc độ đọc (âm tiết/giây) của giọng TTS. Để trống thì đo ngay trên video đang làm;
   # hoặc chạy "python -m dub measure-rate" rồi điền vào đây.
   syllables_per_second: null
-  pre_shorten: true       # rút gọn ước lượng bằng LLM trước khâu TTS để tránh đọc lại câu dài ở align
-  # pre_expand: false    # mặc định bật khi pre_shorten bật và có LLM. Tắt nếu chỉ muốn rút ngắn
   min_syllable_ratio: 0.85     # sàn min_syllables (~85% khung gốc); 0.80 làm câu dịch chạm sàn đọc xong quá sớm -> im lặng dư
   target_syllable_ratio: 0.92  # mục tiêu target_syllables (~92% khung gốc): đo trên 520 câu VieNeu thật, vừa đầy nhịp vẫn còn hơi thở
   length_check_ratio: 0.80     # dịch thủ công: khi import chỉ cảnh báo câu ngắn hơn ~80% khung (xuất manual/fix_length.txt)
@@ -130,7 +105,6 @@ align:
     sentence_min: 0.30
     sentence_max: 0.60
     topic_min: 0.50
-  qc_retries: 3           # số vòng tự động điều chỉnh bản dịch (rút gọn / viết đầy đủ hơn) tối đa mỗi câu
   dsp_workers: 6          # số luồng chạy song song FFmpeg rubberband/atempo (tự cache kết quả ở tts_fit/index.json)
   # Giai đoạn 6 — Đồng bộ dòng thời gian linh hoạt (Dynamic Timeline Alignment)
   dynamic_timeline: true  # cho phép mượn thời gian giữa các câu trong cùng khối nhưng giữ cố định mốc chuyển cảnh/slide

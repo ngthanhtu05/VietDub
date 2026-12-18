@@ -101,7 +101,6 @@
   .proj-del-btn {position:absolute;right:5px;bottom:4px;width:26px;height:26px;background:white;color:var(--err-text);opacity:0}
   .proj-item:hover .proj-del-btn,.proj-del-btn:focus-visible {opacity:1}
   .side-bottom {min-height:49px;border-top:1px solid var(--border);padding:0 19px;gap:9px;font-size:12.5px;color:var(--text-secondary);font-weight:500}
-  #providerPill {margin-left:auto;font-size:12px;color:var(--text-tertiary)}
   /* Workspace */
   main {flex:1}
   header,.tabs-bar,.header-actions {display:flex;align-items:center}
@@ -215,7 +214,7 @@
   button.stat:hover .stat-label {color:var(--accent);text-decoration:underline}
   .stat-val {display:block;font-size:23px;font-weight:650;letter-spacing:-.65px;margin:2px 0 3px}
   .stat-sub {font-size:12px;color:var(--text-tertiary)}
-  /* Transcript, translation and publishing */
+  /* Transcript and translation */
   .grid-2 {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
   #sourceReview {margin-bottom:16px;padding:13px 17px;font-size:13px}
   #sourceReview summary {cursor:pointer;font-weight:600;color:var(--deep)}
@@ -255,10 +254,6 @@
   .en-text {color:var(--text-secondary);padding-top:4px}
   .vi-edit {overflow:hidden;resize:none;padding:6px 8px;font-size:13.5px}
   .vi-edit.is-dirty {border-color:var(--accent)}
-  .title-list {margin-bottom:21px}
-  .title-item,.title-item-left {display:flex;align-items:center;gap:12px;min-width:0;overflow-wrap:anywhere}
-  .title-item {justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border-subtle)}
-  #tab-publish .container {display:grid;gap:18px;max-width:1100px}
   /* Background jobs and dialogs */
   .logdrawer {background:white;border-top:1px solid var(--border);flex:none}
   .logdrawer-bar {height:48px;display:flex;align-items:center;cursor:pointer;gap:16px;padding:0 var(--space)}
@@ -435,7 +430,7 @@
     <div class="side-list" id="projectList"></div>
     <div class="side-bottom">
       <svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>
-      <span>Máy cục bộ</span><span id="providerPill"></span>
+      <span>Máy cục bộ</span>
     </div>
   </aside>
 
@@ -472,7 +467,6 @@
         <svg class="ic" viewBox="0 0 24 24"><path d="M2 5h12M8 2v3M5 8l6 6m-7 0q6-4 8-9m0 16 5-12 5 12m-8-4h6"/></svg>
         Dịch &amp; IPA <span class="tab-badge" id="badgeIPA" style="display:none"></span>
       </button>
-      <button class="tab" data-tab="publish" onclick="switchTab('publish')"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg> Xuất bản</button>
     </nav>
     <div class="content" id="tab-overview">
       <div class="container">
@@ -773,102 +767,6 @@
       </div>
     </div>
 
-    <!-- ============ TAB 4: YOUTUBE PUBLISH PACK ============ -->
-    <div class="content" id="tab-publish" style="display:none">
-      <div class="container">
-        <div class="card">
-          <div class="row-between">
-            <div class="row" style="gap:14px">
-              <div>
-                <div style="font-weight:700;font-size:14.5px">Gói xuất bản YouTube</div>
-                <div class="dim" style="font-size:12px;margin-top:2px">Tự động sinh tiêu đề, mô tả, Chapters, Tags và bình luận ghim.</div>
-              </div>
-            </div>
-
-            <div class="row" style="gap:10px">
-              <div class="row" style="gap:6px">
-                <span class="muted" style="font-size:12px;font-weight:600">Chapters:</span>
-                <select id="chapsCount" style="width:64px;height:32px;padding:4px 8px"><option value="5">5</option><option value="6" selected>6</option><option value="8">8</option></select>
-              </div>
-              <button class="btn btn-accent-soft" onclick="togglePubLlmPanel()" title="Xuất 1 prompt gọn cho ChatGPT/Claude biên tập tiêu đề CTR cao và dịch Chapters sang tiếng Việt">
-                <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/></svg>
-                Biên tập bằng LLM
-              </button>
-              <button class="btn btn-primary" onclick="buildPublish()">Tạo Metadata</button>
-            </div>
-          </div>
-
-          <!-- Collapsible LLM Metadata Drawer -->
-          <div id="pubLlmPanel" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--border-subtle)">
-            <div class="row-between" style="margin-bottom:10px">
-              <div>
-                <div style="font-weight:700;font-size:13px;color:var(--text-primary)">Biên tập Metadata YouTube bằng ChatGPT / Claude (hoặc API)</div>
-                <div class="dim" style="font-size:11.5px;margin-top:2px">1 lượt prompt duy nhất: sinh 4 tiêu đề hút click, tóm tắt mô tả, Chapters tiếng Việt, tags và bình luận ghim.</div>
-              </div>
-              <button class="btn btn-ghost btn-xs" onclick="togglePubLlmPanel(false)">Đóng</button>
-            </div>
-            <div class="grid-2" style="gap:12px">
-              <div>
-                <div class="field-label">
-                  <span>1. Prompt biên tập Xuất bản <span class="dim num" id="pubPromptStats"></span></span>
-                  <button class="btn btn-secondary btn-xs" onclick="loadAndCopyPubPrompt(this)">
-                    <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                    Tạo và sao chép prompt
-                  </button>
-                </div>
-                <textarea id="pubPromptBox" rows="6" readonly class="mono" style="font-size:11.5px" placeholder="Bấm 'Tạo & Sao chép prompt' để tạo prompt xuất bản từ lời thoại Việt..."></textarea>
-              </div>
-              <div>
-                <div class="field-label">
-                  <span>2. Dán JSON trả về từ ChatGPT / Claude</span>
-                  <button class="btn btn-primary btn-xs" onclick="applyPubLlm()">Áp dụng Metadata LLM</button>
-                </div>
-                <textarea id="pubReplyBox" rows="6" class="mono" style="font-size:11.5px" oninput="state.pubReplyDirty=true" placeholder='Dán JSON {"titles": [...], "summary": "...", "chapters": [...], "tags": [...], "pinned_comment": "..."} vào đây...'></textarea>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <!-- Copy-Ready YouTube Kit -->
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">
-                <svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                Gợi ý tiêu đề
-              </h3>
-              <span id="ytMetaSourcePill" class="pill pill-neutral" style="display:none"></span>
-            </div>
-            <div id="ytTitles" class="title-list"></div>
-
-            <div class="field">
-              <div class="field-label">
-                <span>Mô tả &amp; Mốc thời gian (Chapters)</span>
-                <button class="btn btn-secondary btn-xs" onclick="copyText('ytDesc', this)">Sao chép mô tả</button>
-              </div>
-              <textarea id="ytDesc" rows="10" placeholder="Bấm 'Tạo Metadata' để sinh mô tả chuẩn YouTube..."></textarea>
-            </div>
-
-            <div class="field">
-              <div class="field-label">
-                <span>Thẻ Tags SEO</span>
-                <button class="btn btn-secondary btn-xs" onclick="copyText('ytTags', this)">Sao chép thẻ</button>
-              </div>
-              <input id="ytTags" type="text" placeholder="Các từ khóa ngăn cách bằng dấu phẩy..." />
-            </div>
-
-            <div class="field" style="margin-bottom:0">
-              <div class="field-label">
-                <span>Bình luận ghim (Pinned Comment)</span>
-                <button class="btn btn-secondary btn-xs" onclick="copyText('ytPin', this)">Sao chép bình luận</button>
-              </div>
-              <textarea id="ytPin" rows="3"></textarea>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- ============ COLLAPSIBLE TERMINAL LOG DRAWER ============ -->
     <div class="logdrawer collapsed" id="logDrawer">
       <div class="logdrawer-bar" tabindex="0" onkeydown="if(event.target===this && event.key==='Enter')toggleLogDrawer()" onclick="toggleLogDrawer()" title="Nhấn để mở rộng hoặc thu gọn nhật ký chạy nền (Esc để thu gọn)">
@@ -894,13 +792,12 @@
     <h2 class="modal-title" id="newHeading"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg> Dự án YouTube mới</h2>
     <button class="icon-btn" aria-label="Đóng" onclick="byId('newModal').close()"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
-  <p>Chọn “Tải và tạo prompt” để dịch thủ công bằng ChatGPT hoặc Claude. Chọn “Chạy toàn bộ” khi đã có bản dịch hoặc đã cấu hình dịch tự động.</p>
-  <form onsubmit="event.preventDefault();startNew('export-translate')">
+  <p>VietDub sẽ tải video và tạo prompt. Dán prompt vào ChatGPT hoặc Claude, rồi nhập bản dịch ở tab Dịch &amp; IPA.</p>
+  <form onsubmit="event.preventDefault();startNew()">
     <label class="field-label" for="newUrl">Liên kết YouTube</label>
     <div class="new-error" role="alert" style="color:var(--err-text)"></div>
     <input id="newUrl" type="text" required autofocus placeholder="https://www.youtube.com/watch?v=...">
     <div class="modal-foot">
-      <button class="btn btn-secondary" type="button" onclick="startNew('run')"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg> Chạy toàn bộ</button>
       <button class="btn btn-primary" type="submit"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Tải và tạo prompt</button>
     </div>
   </form>
@@ -954,7 +851,6 @@ let state = {
   replyDirty: false,
   phonemesDirty: false,
   qcFixDirty: false,
-  pubReplyDirty: false,
   playingLineId: null,
   deleteTargetId: null,
   ipaItems: [],
@@ -997,7 +893,7 @@ function switchTab(name){
   if(name !== 'sentences') stopLineAudio();
   state.tab = name;
   document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.tab === name));
-  ['overview','sentences','manual','publish'].forEach(t => {
+  ['overview','sentences','manual'].forEach(t => {
     document.getElementById('tab-'+t).style.display = (t === name ? 'block' : 'none');
   });
   if(name === 'sentences'){
@@ -1048,7 +944,7 @@ function setMixMode(mode){
 /* ================= BOOTSTRAP & SIDEBAR ================= */
 function hasUnsavedDrafts(){
   return editedCount() > 0 || Object.keys(state.sourceEdits).length > 0 ||
-    state.replyDirty || state.phonemesDirty || state.qcFixDirty || state.pubReplyDirty;
+    state.replyDirty || state.phonemesDirty || state.qcFixDirty;
 }
 
 async function refreshAll(opts={}){
@@ -1091,7 +987,6 @@ function renderConfig(){
   const sel = document.getElementById('cfgVoice');
   sel.innerHTML = state.voices.map(v => `<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.desc?.replace("Phong cách ",""))}</option>`).join('');
   sel.value = c.voice || 'Hải Đăng';
-  document.getElementById('providerPill').textContent = c.provider === 'manual' ? 'Dịch thủ công' : (c.provider || '');
 
   setMixMode(c.mode || 'long_tieng');
 
@@ -1462,7 +1357,7 @@ async function selectProject(vid, opts={}){
   if(!sameProject){
     byId('sentSearch').value = '';
     state.filter = state.ipaFilter = 'all';
-    byId('pubLlmPanel').style.display = byId('qcFixPanel').style.display = 'none';
+    byId('qcFixPanel').style.display = 'none';
     document.querySelectorAll('.content').forEach(tab => tab.scrollTop = 0);
   }
   state.curId = vid;
@@ -1474,13 +1369,9 @@ async function selectProject(vid, opts={}){
     state.replyDirty = false;
     state.phonemesDirty = false;
     state.qcFixDirty = false;
-    state.pubReplyDirty = false;
     const qfp = document.getElementById('qcFixPromptBox'); if(qfp) qfp.value = '';
     const qfr = document.getElementById('qcFixReplyBox'); if(qfr) qfr.value = '';
     const qfs = document.getElementById('qcFixStats'); if(qfs) qfs.textContent = '';
-    const pp = document.getElementById('pubPromptBox'); if(pp) pp.value = '';
-    const pr = document.getElementById('pubReplyBox'); if(pr) pr.value = '';
-    const ps = document.getElementById('pubPromptStats'); if(ps) ps.textContent = '';
   }
   stopLineAudio();
   updateUnsavedPill();
@@ -1561,7 +1452,6 @@ async function selectProject(vid, opts={}){
   renderNextStepBanner(p);
   renderSentences();
   renderManual({savedReply, savedPhonemes});
-  renderPublish();
 }
 
 function jumpToSentences(flt){
@@ -1946,39 +1836,6 @@ function renderTerms(){
   }).join('');
 }
 
-/* ================= TAB 4: PUBLISH ================= */
-function renderPublish(){
-  const p = state.proj;
-  if(!p) return;
-  const m = p.youtube_meta;
-  const srcPill = document.getElementById('ytMetaSourcePill');
-  if(srcPill){
-    if(m){
-      srcPill.style.display = 'inline-flex';
-      srcPill.textContent = m.source === 'llm' ? 'Biên tập LLM' : 'Sinh tự động';
-      srcPill.className = 'pill ' + (m.source === 'llm' ? 'pill-accent' : 'pill-neutral');
-    } else {
-      srcPill.style.display = 'none';
-    }
-  }
-  const titlesEl = document.getElementById('ytTitles');
-  if(m && m.titles && m.titles.length){
-    titlesEl.innerHTML = m.titles.map((t, i) => `
-      <div class="title-item">
-        <div class="title-item-left">
-          <span class="dim num" style="font-size:12px;flex:none">${i+1}.</span>
-          <span class="title-item-text">${esc(t)}</span>
-        </div>
-        <button class="btn btn-secondary btn-xs" onclick="copyTitle(${i}, this)">Sao chép</button>
-      </div>`).join('');
-  } else {
-    titlesEl.innerHTML = '<div class="dim" style="font-size:12.5px;padding:6px 0">Bấm <b>Tạo Metadata</b> hoặc <b>Biên tập bằng LLM</b> để sinh gợi ý tiêu đề chuẩn SEO.</div>';
-  }
-  document.getElementById('ytDesc').value = m ? (m.description || '') : '';
-  document.getElementById('ytTags').value = m ? (m.tags || []).join(', ') : '';
-  document.getElementById('ytPin').value = m ? (m.pinned_comment || '') : '';
-}
-
 /* ================= ACTIONS & API CALLS ================= */
 function readAudioCfg(){
   return {
@@ -2236,69 +2093,7 @@ async function savePhonemes(){
   }catch(e){ toast('Lỗi JSON/IPA: ' + e.message, false); }
 }
 
-async function buildPublish(){
-  if(!state.curId) return;
-  try{
-    await api(`/api/project/${encodeURIComponent(state.curId)}/publish-pack`, {
-      method:'POST',
-      body:JSON.stringify({max_chapters: Number(document.getElementById('chapsCount').value)}),
-    });
-    toast('Đã tạo Metadata & Chapters!');
-    await selectProject(state.curId, {preserveDrafts: true, force: true});
-  }catch(e){ toast(e.message, false); }
-}
-
-async function togglePubLlmPanel(force){
-  const panel = document.getElementById('pubLlmPanel');
-  if(!panel) return;
-  const show = (typeof force === 'boolean') ? force : (panel.style.display === 'none');
-  panel.style.display = show ? 'block' : 'none';
-  if(show && state.curId){
-    await loadPubPrompt();
-  }
-}
-
-async function loadPubPrompt(){
-  if(!state.curId) return null;
-  try{
-    const ch = Number(document.getElementById('chapsCount').value) || 6;
-    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/publish-prompt?max_chapters=${ch}`);
-    const pt = res.prompt_text || '';
-    document.getElementById('pubPromptBox').value = pt;
-    document.getElementById('pubPromptStats').textContent = pt ? `(${(pt.length/1024).toFixed(1)} KB)` : '';
-    return res;
-  }catch(e){
-    toast(e.message, false);
-    return null;
-  }
-}
-
-async function loadAndCopyPubPrompt(btn){
-  const res = await loadPubPrompt();
-  if(!res || !res.prompt_text) return;
-  copyRaw(res.prompt_text, btn);
-}
-
-async function applyPubLlm(){
-  if(!state.curId) return;
-  const raw = document.getElementById('pubReplyBox').value.trim();
-  if(!raw) return toast('Hãy dán JSON xuất bản từ ChatGPT/Claude vào ô trước!', false);
-  try{
-    await api(`/api/project/${encodeURIComponent(state.curId)}/apply-publish`, {
-      method:'POST',
-      body:JSON.stringify({
-        reply_text: raw,
-        max_chapters: Number(document.getElementById('chapsCount').value) || 6,
-      }),
-    });
-    state.pubReplyDirty = false;
-    document.getElementById('pubReplyBox').value = '';
-    toast('Đã áp dụng Metadata biên tập bằng LLM!');
-    await selectProject(state.curId, {preserveDrafts: true, force: true});
-  }catch(e){ toast(e.message, false); }
-}
-
-async function startNew(action){
+async function startNew(){
   const modal = byId('newModal');
   const url = document.getElementById('newUrl').value.trim();
   if(!url){
@@ -2307,7 +2102,7 @@ async function startNew(action){
   }
   const c = readAudioCfg();
   try{
-    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action, source:url, voice:c.voice, mode:c.mode})});
+    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'export-translate', source:url, voice:c.voice, mode:c.mode})});
     setLogDrawer(true);
     byId('newModal').close();
     byId('newUrl').value = '';
@@ -2330,10 +2125,6 @@ function flashCopied(btn){
 }
 function copyRaw(text, btn){
   navigator.clipboard.writeText(text || '').then(() => { flashCopied(btn); toast('Đã copy vào clipboard'); });
-}
-function copyTitle(idx, btn){
-  const t = state.proj?.youtube_meta?.titles?.[idx] || '';
-  if(t) copyRaw(t, btn);
 }
 function copyText(id, btn){
   const val = document.getElementById(id).value || '';
@@ -2407,7 +2198,6 @@ async function confirmDeleteProject(){
       state.replyDirty = false;
       state.phonemesDirty = false;
       state.qcFixDirty = false;
-      state.pubReplyDirty = false;
       state.curId = null;
       state.proj = null;
       renderProjects();

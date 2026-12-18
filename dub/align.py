@@ -5,8 +5,7 @@ Xử lý theo thứ tự, dừng ở bước đầu tiên vừa:
   1. vừa khung câu gốc            -> đặt nguyên
   2. vừa khi tính cả khoảng lặng  -> lấn vào khoảng lặng
   3. vượt ít (<= max_speed)       -> đọc nhanh lên
-  4. vượt nhiều                   -> rút gọn câu (LLM) rồi đọc lại
-  5. vẫn không vừa                -> đẩy lùi câu sau, giới hạn độ lệch tích lũy, ghi log
+  4. lệch nhiều                   -> xuất gợi ý sửa câu và căn theo giới hạn tốc độ
 """
 
 from __future__ import annotations
@@ -23,7 +22,6 @@ from pathlib import Path
 
 import numpy as np
 
-from dub.fidelity import introduces_error
 from dub.vad import speech_slot, with_pauses
 
 from dub.utils import fmt_time, log, read_json, read_wav, time_stretch, write_json, write_wav
@@ -325,96 +323,11 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
     return round((out_wav.size - wav.size) / sr, 4)
 
 
-# ---------------------------------------------------------------- rút gọn ước lượng trước khi đọc TTS
-
-def pre_shorten(work: Path, rows: list[dict], synth, cfg_align: dict, cfg_translate: dict, root: Path,
-                shortened: dict, client=None) -> dict:
-    """Ước lượng độ dài bằng số âm tiết và nhờ LLM rút gọn những câu vượt khung TRƯỚC khi TTS chạy.
-
-    Giúp tránh phải tổng hợp TTS hai lần cho các câu quá dài ở khâu align.
-    """
-    from dub.textnorm import count_syllables
-    from dub.translate import expand, shorten, uses_llm
-    from dub.tts import effective_text, text_hash
-
-    if not cfg_align.get("pre_shorten", True) or not uses_llm(cfg_translate):
-        return shortened
-    meta_path = work / "meta.json"
-    ordered = sorted(with_pauses(work, rows), key=lambda r: r["start"])
-    if meta_path.exists():
-        total = float(read_json(meta_path).get("duration") or 0.0)
-    else:
-        total = 0.0
-    if total <= 0:
-        total = max((r["end"] for r in ordered), default=0.0) + 1.0
-
-    rate = float(cfg_align.get("syllables_per_second") or 4.7)
-
-    def _count_syl(text: str) -> int:
-        return synth._syllables(text) if hasattr(synth, "_syllables") else count_syllables(text)
-
-    est_durations = {
-        r["id"]: _count_syl(synth.normalize(effective_text(r, shortened))) / rate
-        for r in ordered
-    }
-    decisions = classify(ordered, est_durations, total, cfg_align)
-    by_id = {r["id"]: r for r in ordered}
-
-    def already_short(sid: int) -> bool:
-        s = shortened.get(str(sid))
-        return bool(s) and s.get("src") == text_hash(by_id[sid]["vi"])
-
-    target = float(cfg_align.get("shorten_target_speed", 1.05))
-    groups = {"shorten": [], "expand": []}
-    for d in decisions:
-        sid, action = d["id"], d["action"]
-        if action not in groups or already_short(sid):
-            continue
-        row = by_id[sid]
-        mx = max_syllables(d["window"], rate, target)
-        mn, goal = syllable_goal(d["slot"], mx, row["en"], rate, cfg_align)
-        if action == "expand" and (not cfg_align.get("pre_expand", True) or d["duration"] * rate >= mn
-                                   or len(re.findall(r"[A-Za-z0-9']+", row["en"])) < 6):
-            continue
-        groups[action].append({"id": sid, "en": row["en"], "vi": row["vi"],
-                               "actual_sec": round(d["duration"], 2), "target_sec": round(d["slot"], 2),
-                               "min_syllables": mn, "target_syllables": goal, "max_syllables": mx})
-    if not any(groups.values()):
-        return shortened
-    profile = read_json(work / "profile.json") if (work / "profile.json").exists() else {}
-    try:
-        from dub.llm import make_client
-
-        llm_client = client or make_client(cfg_translate)
-        for action, edit in (("shorten", shorten), ("expand", expand)):
-            items = groups[action]
-            if not items:
-                continue
-            log.info("Chỉnh độ dài trước TTS (%s): %d câu, ước lượng %.2f âm tiết/giây.", action, len(items), rate)
-            updated = edit(llm_client, items, profile, root / "prompts")
-            for item in items:
-                sid = item["id"]
-                text = updated[sid]
-                if introduces_error(item["en"], item["vi"], text):
-                    log.warning("Giữ bản dịch câu %s do bản sửa có thể làm sai nội dung.", sid)
-                    continue
-                n = _count_syl(synth.normalize(text))
-                before = round(est_durations[sid] * rate)
-                if n > item["max_syllables"] or abs(n - item["target_syllables"]) >= abs(before - item["target_syllables"]):
-                    continue
-                shortened[str(sid)] = {"src": text_hash(item["vi"]), "vi": text, "mode": action,
-                                       "max_syllables": item["max_syllables"]}
-            write_json(work / "shortened.json", shortened)
-    except Exception as exc:
-        log.warning("Không chỉnh độ dài trước TTS được (%s), tiếp tục đọc bản dịch hiện tại.", exc)
-    return shortened
-
-
 # ---------------------------------------------------------------- khâu căn thời gian
 
-def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: Path,
+def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         cfg_prosody: dict | None = None) -> None:
-    from dub.tts import Synth, effective_text, text_hash
+    from dub.tts import Synth, effective_text
 
     rows = sorted(with_pauses(work, read_json(work / "translated.json")), key=lambda r: r["start"])
     # Bù metadata nhịp nghỉ / người nói từ sentences.json nếu translated.json cũ chưa mang theo
@@ -457,7 +370,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
     rate = cfg_align.get("syllables_per_second") or measured_rate(index) or 4.7
     log.info("Tốc độ đọc dùng để tính: %.2f âm tiết/giây", rate)
 
-    # Bước 4: Adaptive Duration Matching 2 chiều (rút gọn câu R > trần và viết đầy đủ hơn cho câu R < 0.75)
+    # Phân loại để xuất gợi ý chỉnh thời lượng cho các câu lệch nhiều.
     decisions = classify(rows, durations, total, cfg_align)
     counts = {a: sum(1 for d in decisions if d["action"] == a) for a in ("expand", "slow", "fit", "spill", "speed", "shorten")}
     log.info("Khớp thời lượng: ngắn (<0.75): %d | chậm nhẹ: %d | vừa khung: %d | lấn nghỉ: %d | nhanh nhẹ: %d | cần rút gọn: %d",
@@ -465,124 +378,35 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, cfg_translate: dict, root: P
     by_id = {r["id"]: r for r in rows}
 
     def _en_words(sid: int) -> int:
-        import re
-
         return len(re.findall(r"[A-Za-z0-9']+", str(by_id[sid].get("en") or "")))
 
     def _can_expand(d: dict) -> bool:
         # Không ép viết dài cho câu gốc quá ít từ (vd 2 từ + 4 giây vỗ tay)
         return d["action"] == "expand" and _en_words(d["id"]) >= 6
 
-    from dub.translate import _attach_neighbors, expand, export_duration_retranslate, shorten, uses_llm
+    from dub.translate import _attach_neighbors, export_duration_retranslate
 
     ordered_ids = [r["id"] for r in rows]
+    manual_items = []
+    vi_map = {r["id"]: effective_text(r, shortened) for r in rows}
+    target = float(cfg_align.get("shorten_target_speed", 1.05))
+    for d in decisions:
+        if d["action"] == "shorten" or _can_expand(d):
+            sid = d["id"]
+            mx = max_syllables(d["window"], rate, target)
+            mn, goal = syllable_goal(d["slot"], mx, by_id[sid]["en"], rate, cfg_align)
+            manual_items.append(_attach_neighbors({
+                "id": sid, "action": d["action"], "actual_sec": round(d["duration"], 2),
+                "target_sec": round(d["slot"], 2), "ratio": d["ratio"],
+                "min_syllables": mn, "target_syllables": goal, "max_syllables": mx,
+                "en": by_id[sid]["en"], "vi": vi_map[sid],
+            }, ordered_ids, vi_map, sid))
+    if manual_items:
+        re_path = export_duration_retranslate(work, manual_items)
+        log.info("%d câu lệch thời lượng ngoài [0.75, %.2f] ở chế độ thủ công (manual) -> đã xuất gợi ý chỉnh tại %s.",
+                 len(manual_items), float(cfg_align.get("max_speed", 1.15)), re_path)
 
-    def _vi_map() -> dict[int, str]:
-        return {r["id"]: effective_text(r, shortened) for r in rows}
-
-    max_rounds = max(1, int(cfg_align.get("qc_retries", 3)))
-    if not uses_llm(cfg_translate):
-        manual_items = []
-        vi_map = _vi_map()
-        target = float(cfg_align.get("shorten_target_speed", 1.05))
-        for d in decisions:
-            if d["action"] == "shorten" or _can_expand(d):
-                sid = d["id"]
-                mx = max_syllables(d["window"], rate, target)
-                mn, goal = syllable_goal(d["slot"], mx, by_id[sid]["en"], rate, cfg_align)
-                manual_items.append(_attach_neighbors({
-                    "id": sid, "action": d["action"], "actual_sec": round(d["duration"], 2),
-                    "target_sec": round(d["slot"], 2), "ratio": d["ratio"],
-                    "min_syllables": mn, "target_syllables": goal, "max_syllables": mx,
-                    "en": by_id[sid]["en"], "vi": vi_map[sid],
-                }, ordered_ids, vi_map, sid))
-        if manual_items:
-            re_path = export_duration_retranslate(work, manual_items)
-            log.info("%d câu lệch thời lượng ngoài [0.75, %.2f] ở chế độ thủ công (manual) -> đã xuất gợi ý chỉnh tại %s.",
-                     len(manual_items), float(cfg_align.get("max_speed", 1.15)), re_path)
-    else:
-        from dub.llm import make_client
-
-        profile = read_json(work / "profile.json") if (work / "profile.json").exists() else {}
-        target = float(cfg_align.get("shorten_target_speed", 1.05))
-        attempts: dict[int, int] = {}
-        client = None
-        for rnd in range(1, max_rounds + 1):
-            cur_decisions = classify(rows, durations, total, cfg_align)
-            need_short = [
-                d for d in cur_decisions
-                if d["action"] == "shorten" and attempts.get(d["id"], 0) < max_rounds
-                and not (rnd == 1 and shortened.get(str(d["id"]), {}).get("src") == text_hash(by_id[d["id"]]["vi"])
-                         and shortened.get(str(d["id"]), {}).get("mode") == "shorten")
-            ]
-            need_expand = [
-                d for d in cur_decisions
-                if _can_expand(d) and attempts.get(d["id"], 0) < max_rounds
-                and not (rnd == 1 and shortened.get(str(d["id"]), {}).get("src") == text_hash(by_id[d["id"]]["vi"])
-                         and shortened.get(str(d["id"]), {}).get("mode") == "expand")
-            ]
-            if not need_short and not need_expand:
-                break
-            try:
-                client = client or make_client(cfg_translate)
-                changed = False
-                vi_map = _vi_map()
-                if need_short:
-                    s_items = [
-                        _attach_neighbors(
-                            {"id": d["id"], "en": by_id[d["id"]]["en"], "vi": vi_map[d["id"]],
-                             "actual_sec": round(d["duration"], 2), "target_sec": round(d["window"], 2),
-                             "max_syllables": max_syllables(d["window"], rate, target)},
-                            ordered_ids, vi_map, d["id"],
-                        )
-                        for d in need_short
-                    ]
-                    log.info("Rút gọn %d câu quá dài (vòng %d/%d) bằng %s...", len(s_items), rnd, max_rounds, client.name)
-                    res_s = shorten(client, s_items, profile, root / "prompts")
-                    for sid, text in res_s.items():
-                        attempts[sid] = attempts.get(sid, 0) + 1
-                        if introduces_error(by_id[sid]["en"], vi_map[sid], text):
-                            log.warning("Bỏ bản rút gọn có nguy cơ sai nội dung ở câu %d.", sid)
-                            continue
-                        shortened[str(sid)] = {
-                            "src": text_hash(by_id[sid]["vi"]), "vi": text, "mode": "shorten",
-                            "max_syllables": next(i["max_syllables"] for i in s_items if i["id"] == sid),
-                        }
-                        changed = True
-                if need_expand:
-                    e_items = []
-                    for d in need_expand:
-                        sid = d["id"]
-                        mx = max_syllables(d["window"], rate, target)
-                        mn, goal = syllable_goal(d["slot"], mx, by_id[sid]["en"], rate, cfg_align)
-                        e_items.append(_attach_neighbors({
-                            "id": sid, "en": by_id[sid]["en"], "vi": vi_map[sid],
-                            "actual_sec": round(d["duration"], 2), "target_sec": round(d["slot"], 2),
-                            "min_syllables": mn, "target_syllables": goal, "max_syllables": mx,
-                        }, ordered_ids, vi_map, sid))
-                    log.info("Viết đầy đủ hơn cho %d câu quá ngắn R<0.75 (vòng %d/%d) bằng %s...",
-                             len(e_items), rnd, max_rounds, client.name)
-                    res_e = expand(client, e_items, profile, root / "prompts")
-                    for sid, text in res_e.items():
-                        attempts[sid] = attempts.get(sid, 0) + 1
-                        if introduces_error(by_id[sid]["en"], vi_map[sid], text):
-                            log.warning("Bỏ bản viết dài có nguy cơ sai nội dung ở câu %d.", sid)
-                            continue
-                        shortened[str(sid)] = {
-                            "src": text_hash(by_id[sid]["vi"]), "vi": text, "mode": "expand",
-                            "max_syllables": next(i["max_syllables"] for i in e_items if i["id"] == sid),
-                        }
-                        changed = True
-                if not changed:
-                    break
-                write_json(shortened_path, shortened)
-                index = synth.ensure(base_jobs(rows))
-                durations = {r["id"]: index[str(r["id"])]["duration"] for r in rows}
-            except Exception as exc:  # noqa: BLE001 — không điều chỉnh LLM được thì vẫn căn bằng tốc độ
-                log.warning("Không điều chỉnh thời lượng bằng LLM được (%s); tiếp tục căn bằng tốc độ.", exc)
-                break
-
-    # Bước 3 và 5 (kết hợp Giai đoạn 6: Dynamic Timeline Alignment nếu bật)
+    # Căn thời gian theo mốc chuyển cảnh hoặc tuần tự.
     if cfg_align.get("dynamic_timeline", False):
         from dub.timeline import dynamic_place, run_anchors
 

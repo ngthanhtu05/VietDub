@@ -1,6 +1,6 @@
 # Bài 10. Kiểm soát chất lượng
 
-Bài trước: [09. Căn thời gian](09-can-thoi-gian.md) · [Mục lục](README.md) · Bài sau: [11. Trộn, phụ đề, xuất bản](11-tron-va-xuat-ban.md)
+Bài trước: [09. Căn thời gian](09-can-thoi-gian.md) · [Mục lục](README.md) · Bài sau: [11. Trộn âm, phụ đề và xuất MP4](11-tron-va-xuat-mp4.md)
 
 Học xong bài này, bạn đọc được báo cáo QC, biết câu nào đáng sửa trước, và biết điều gì QC không phát hiện được. Code: [`dub/qc.py`](../../dub/qc.py).
 
@@ -153,4 +153,4 @@ Lệnh này không đọc lại và không xuất lại video.
 
 </details>
 
-Bài trước: [09. Căn thời gian](09-can-thoi-gian.md) · [Mục lục](README.md) · Bài sau: [11. Trộn, phụ đề, xuất bản](11-tron-va-xuat-ban.md)
+Bài trước: [09. Căn thời gian](09-can-thoi-gian.md) · [Mục lục](README.md) · Bài sau: [11. Trộn âm, phụ đề và xuất MP4](11-tron-va-xuat-mp4.md)

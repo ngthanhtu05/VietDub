@@ -52,10 +52,7 @@ Khâu align: timeline còn khớp bản dịch, file âm thanh còn đủ?
 
 Ba câu hỏi cuối là lớp kiểm tra phụ. Nhờ nó, bạn xóa `tts/0012.wav` thì hệ thống tự nhận ra và đọc lại câu 12, dù dấu vân tay không đổi.
 
-Hai khâu bị tắt theo điều kiện:
-
-- `separate` chỉ bật ở chế độ `long_tieng`.
-- `profile` chỉ bật khi dịch bằng `gemini` hoặc `ollama`.
+Khâu `separate` chỉ chạy ở chế độ `long_tieng`.
 
 ## 3. Đầu vào và đầu ra của từng khâu
 
@@ -65,11 +62,9 @@ Hai khâu bị tắt theo điều kiện:
 | `separate` | `audio.wav` | `stems/vocals.wav`, `stems/no_vocals.wav` | `separate` |
 | `asr` | `audio.wav`, `stems/vocals.wav` (chỉ ở `long_tieng`), `subs_en.vtt` (nếu có) | `asr.json`, `vad.json` | `asr`, trừ `device` |
 | `segment` | `asr.json`, `vad.json` | `sentences.json`, `asr_review.json` | `segment` |
-| `profile` | `sentences.json`, `prompts/profile.md` | `profile.json` | provider, model, temperature |
-| `translate` (tự động) | `sentences.json`, `profile.json`, `prompts/translate.md`, `prompts/edit.md` | `translated.json` | provider, model, temperature, kích thước khối |
-| `translate` (thủ công) | `sentences.json` | `translated.json` | provider |
+| `translate` | `sentences.json` | Kiểm tra và đồng bộ `translated.json` | Đối chiếu lời gốc theo câu |
 | `tts` | `translated.json`, các từ điển, `vad.json` | `tts/*.wav`, `tts/index.json` | `tts`, phần nhiệt độ của `prosody` |
-| `align` | `translated.json`, `tts/index.json`, `vad.json`, `prompts/shorten.md`, `prompts/expand.md` | `timeline.json`, `qc_report.json`, `tts_fit/` | `align`, `tts`, `prosody` |
+| `align` | `translated.json`, `tts/index.json`, `vad.json` | `timeline.json`, `qc_report.json`, `tts_fit/` | `align`, `tts`, `prosody` |
 | `mix` | `timeline.json`, `video.mp4`, `audio.wav`, `translated.json`, `no_vocals.wav` | `out/dubbed.mp4`, các file `.srt`, `nhac_nen.m4a` | `mix`, `mode`, phần năng lượng của `prosody` |
 
 ## 4. Đổi cái gì thì chạy lại cái gì
@@ -81,15 +76,13 @@ Hai khâu bị tắt theo điều kiện:
 | Trường `vi` trong `translated.json` | `tts`, `align`, `mix` | Chỉ đọc lại câu đã sửa |
 | `phonemes.json` hoặc `dub/assets/phonemes_en.csv` | `tts`, và `align`, `mix` nếu có câu được đọc lại | Chỉ đọc lại câu chứa từ đó |
 | Giọng đọc, `temperature` | `tts`, `align`, `mix` | Đọc lại mọi câu |
-| Khóa trong `align` | `align`, `mix` | Không đọc lại. Khi dịch tự động, khâu này có thể gọi LLM và đọc lại vài câu |
+| Khóa trong `align` | `align`, `mix` | Giữ giọng đã đọc, tính lại thời gian |
 | Khóa trong `mix` | `mix` | Nhanh nhất |
 | Chế độ trộn (`mode`) | `asr` trở đi | Xem giải thích bên dưới |
 | Khóa trong `segment` | `segment` trở đi | Câu nào đổi ranh giới thì phải dịch lại |
 | Khóa trong `asr` | `asr` trở đi | Như trên |
 
 **Vì sao đổi chế độ trộn lại chạy lại `asr`?** Ở `long_tieng`, `vocals.wav` được tính là đầu vào của `asr`. Ở `thuyet_minh` thì không. Danh sách đầu vào khác nhau nên dấu vân tay khác nhau. Kết quả nhận dạng thường vẫn y hệt, nên bản dịch không mất, bạn chỉ tốn thêm thời gian.
-
-Lần đầu chạy lại dự án dịch tự động từ bản cũ, VietDub giữ bản dịch đầy đủ nếu lời gốc và hồ sơ video vẫn khớp. Để áp dụng ngay prompt hoặc model mới cho toàn bộ video, dùng `--redo translate`.
 
 ## 5. Ép chạy lại: `--redo`, `--redo-from`, `--until`
 
@@ -105,12 +98,11 @@ Lần đầu chạy lại dự án dịch tự động từ bản cũ, VietDub g
 | `--redo-from A` | Ép chạy lại từ khâu A tới hết |
 | `--until A` | Dừng sau khâu A |
 
-Bốn điều hay gây hiểu lầm:
+Ba điều cần nhớ khi chạy lại
 
 1. **`--redo tts` không đọc lại mọi câu.** Nó chỉ bắt khâu `tts` chạy lại, còn bên trong, câu nào không đổi vẫn dùng WAV cũ. Muốn đọc lại một câu cụ thể, xem [bài 08, mục 8](08-doc-tieng-viet.md#8-bắt-đọc-lại-một-câu).
-2. **`--redo translate` không có tác dụng ở chế độ thủ công** khi đã có bản dịch. Hệ thống không thể tự dịch thay bạn, nên nó giữ nguyên `translated.json`.
-3. **`--redo translate` ở chế độ tự động sẽ dịch lại từ đầu**, bỏ cả bộ nhớ đệm. Những câu bạn sửa tay bị thay. Bản cũ ở `translated.prev.json`.
-4. **`--until` trỏ tới khâu đang tắt thì không dừng.** Ví dụ `--until profile` ở chế độ thủ công, hoặc `--until separate` ở chế độ `thuyet_minh`.
+2. **`--redo translate` vẫn giữ bản dịch đã nhập.** Muốn dịch lại, hãy tạo prompt mới rồi nhập JSON mới.
+3. **`--until` chỉ dừng ở khâu được bật.** Ví dụ, `--until separate` không dừng ở chế độ thuyết minh.
 
 ## 6. Bộ nhớ đệm bên trong từng khâu
 
@@ -120,19 +112,14 @@ Ngoài dấu vân tay cấp khâu, các khâu tốn thời gian còn nhớ kết
 |---|---|---|
 | `tts/index.json` | Từng câu đã đọc | Đổi chữ, giọng, nhiệt độ, hoặc IPA của từ có trong câu |
 | `tts_fit/index.json` | Từng câu đã chỉnh tốc độ, cao độ | Đổi WAV gốc, tốc độ, cao độ, khoảng nghỉ |
-| `translate_cache.json` | Từng câu đã dịch tự động | Đổi câu gốc, hồ sơ, prompt, model |
 | `anchors.json` | Các mốc chuyển cảnh trong video | Đổi `video.mp4` hoặc cấu hình dò cảnh |
 | `prosody.json` | Phân tích ngữ điệu gốc | Đổi giọng gốc, bản dịch, cấu hình ngữ điệu |
 
 Nhờ vậy, khi chạy bị gián đoạn giữa chừng, bạn chỉ cần chạy lại đúng lệnh cũ. Những câu đã đọc xong không phải đọc lại.
 
-## 7. Khâu "dính" (sticky)
-
-`profile` và `translate` thủ công được đánh dấu *sticky*: đã có đầu ra thì hệ thống **không bao giờ tự ghi đè**, kể cả khi đầu vào thay đổi. Lý do là bạn có thể đã sửa tay những file này.
+## 7. Bảo vệ bản dịch đã nhập
 
 Với `translate` thủ công, hệ thống vẫn kiểm tra xem câu gốc có đổi không. Nếu đổi, nó giữ các câu dịch còn khớp và yêu cầu bạn dịch phần thiếu.
-
-Với `profile`, bạn phải tự gõ `--redo profile` nếu muốn lập lại hồ sơ.
 
 ## 8. Cấu hình lấy từ đâu
 
@@ -145,7 +132,7 @@ cờ dòng lệnh  >  work/<id>/project.json  >  config.yaml
 
 Các khóa được phép đặt riêng trong `project.json`: `mode`, `voice`, `original_volume`, `background_volume`, `weak_background_volume`, `style`.
 
-**Các cờ `--mode`, `--keep-music`, `--voice`, `--style` được tự lưu** vào `project.json`. Nghĩa là chạy một lần với `--voice "Trúc Ly"` thì những lần sau video đó vẫn dùng Trúc Ly, dù bạn không gõ lại. Riêng `--provider` không được lưu.
+**Các cờ `--mode`, `--keep-music`, `--voice`, `--style` được tự lưu** vào `project.json`. Nghĩa là chạy một lần với `--voice "Trúc Ly"` thì những lần sau video đó vẫn dùng Trúc Ly, dù bạn không gõ lại.
 
 Muốn video quay về cấu hình chung, xóa khóa tương ứng trong `project.json`, hoặc xóa cả file.
 

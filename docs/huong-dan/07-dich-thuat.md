@@ -2,7 +2,7 @@
 
 Bài trước: [06. Tải, tách, nhận dạng, gom câu](06-tai-tach-nhan-dang.md) · [Mục lục](README.md) · Bài sau: [08. Đọc tiếng Việt](08-doc-tieng-viet.md)
 
-Học xong bài này, bạn hiểu vì sao prompt đòi số âm tiết, hệ thống kiểm tra bản dịch thế nào, và dùng được cả ba cách dịch. Code: [`dub/translate.py`](../../dub/translate.py), [`dub/llm.py`](../../dub/llm.py), [`dub/fidelity.py`](../../dub/fidelity.py), [`dub/sync.py`](../../dub/sync.py).
+Học xong bài này, bạn hiểu vì sao prompt đòi số âm tiết, hệ thống kiểm tra bản dịch thế nào và cách sửa riêng các câu lệch thời lượng. Code: [`dub/translate.py`](../../dub/translate.py), [`dub/fidelity.py`](../../dub/fidelity.py), [`dub/sync.py`](../../dub/sync.py).
 
 ## 1. Dịch để lồng tiếng khác dịch để đọc
 
@@ -136,36 +136,11 @@ Giả sử bạn chia lại câu, câu 12 cũ thành câu 11 mới. Ghép theo s
 
 Bản dịch đang dùng không bị thay cho tới khi đã đủ mọi câu.
 
-## 5. Dịch tự động bằng Gemini hoặc Ollama
+## 5. Sửa độ dài câu
 
-```powershell
-.venv\Scripts\python -m dub "<link>" --provider gemini
-```
-
-### Các bước
-
-1. **Lập hồ sơ** (khâu `profile`). LLM đọc toàn bộ lời thoại và trả về tóm tắt, giọng điệu, cách xưng hô và đối tượng người xem. Kết quả ở `profile.json`. Dừng ở đây bằng `--until profile` để sửa trước khi dịch.
-2. **Dịch theo khối.** Mỗi lần gửi 50 câu, kèm 5 câu trước đã dịch và 2 câu sau chưa dịch để giữ mạch.
-3. **Biên tập.** Một lượt LLM nữa rà lại câu cứng, câu lặp (`translate.edit_pass`). Nếu bản biên tập làm phát sinh cảnh báo nội dung, bản dịch đầu được giữ.
-
-### Khi LLM trả lời thiếu
-
-`ask_items()` hỏi lại riêng phần thiếu, tối đa 3 vòng. Vẫn thiếu thì chia đôi phần còn lại và hỏi tiếp. Chỉ khi một câu đơn lẻ cũng không dịch được thì khâu mới báo lỗi. Những câu đã dịch nằm trong `translate_cache.json`, nên chạy lại không tốn lượt gọi cho chúng.
-
-### Khi vượt hạn mức
-
-Gói miễn phí của Gemini giới hạn số yêu cầu mỗi phút. `requests_per_minute: 8` giãn các yêu cầu ra. Gặp lỗi 429 hoặc lỗi máy chủ, hệ thống chờ rồi thử lại, thời gian chờ tăng gấp đôi sau mỗi lần, tối đa 6 lần.
-
-### Tự chỉnh độ dài
-
-Chỉ có ở chế độ tự động. LLM được nhờ rút gọn câu quá dài hoặc diễn đạt đầy đủ hơn câu quá ngắn, ở hai thời điểm:
-
-- **Trước khi đọc**, dựa trên ước lượng (`align.pre_shorten`, `align.pre_expand`).
-- **Sau khi đọc**, dựa trên thời lượng thật, tối đa 3 vòng (`align.qc_retries`).
-
-Bản chỉnh được ghi vào `shortened.json`. `translated.json` giữ nguyên. Giọng đọc và phụ đề tiếng Việt dùng bản chỉnh. Nếu sau đó bạn sửa câu trong `translated.json`, bản chỉnh cũ tự mất hiệu lực.
-
-Ở chế độ thủ công, việc tương đương là bạn tự dán `fix_length.txt` (trước khi đọc) và chạy `fix-qc` (sau khi đọc).
+Trước khi đọc, kiểm tra `manual/fix_length.txt` để xem các câu có thể lệch thời lượng. Sau khi đọc, `manual/retranslate_duration.txt` dùng số đo thực tế.
+Trong tab **Lời thoại & QC**, tạo prompt sửa các câu bị gắn cờ, dán kết quả từ LLM và kiểm tra lại trước khi xuất MP4.
+Bạn cũng có thể dùng [lệnh `fix-qc`](12-tra-cuu-lenh.md#fix-qc).
 
 ## 6. Đối chiếu nội dung
 
@@ -182,8 +157,7 @@ Còn hai loại nữa là `condition` (điều kiện) và `unit` (đơn vị).
 
 **Nó hay báo nhầm.** *"If we look at the chart"* bị coi là câu điều kiện. *"2x cheaper"* dịch đúng thành "rẻ bằng một nửa" vẫn bị hỏi về số 2x. Vì vậy:
 
-- Với **bạn**, nó chỉ là cảnh báo.
-- Với **bản sửa tự động của LLM**, nó là chốt chặn. Bản mới làm phát sinh cảnh báo mới thì bị bỏ, bản cũ được giữ. Hàm đó là `introduces_error()`.
+Hãy đối chiếu với câu gốc và tự quyết định có sửa hay không. VietDub không tự viết lại lời dịch.
 
 ## 7. Chỉnh lời dịch và cách đọc
 
@@ -210,7 +184,7 @@ Nhãn lạ bị bỏ qua. Không có nhãn thì hệ thống tự suy từ dấu
 
 1. 3,3 × 5 × 1,05 = 17,3, làm tròn xuống thành 17.
 2. Chỉnh IPA trong bảng phát âm của video để giữ nguyên phụ đề.
-3. Nếu câu gốc có *may* hoặc *might*, bản rút gọn làm phát sinh cảnh báo mới nên bị bỏ.
+3. Nếu câu gốc có *may* hoặc *might*, hệ thống có thể cảnh báo mất sắc thái phỏng đoán. Hãy kiểm tra lại câu đó.
 4. Không, vì ghép theo nguyên văn. Ngoại lệ: nếu câu đó xuất hiện nhiều lần trong video thì mốc giờ cũng phải trùng.
 
 </details>

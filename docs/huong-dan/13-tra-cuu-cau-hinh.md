@@ -17,7 +17,7 @@ Toàn bộ cấu hình nằm trong [`config.yaml`](../../config.yaml). Cột **G
 | Muốn | Khóa |
 |---|---|
 | Đổi giọng mặc định | `tts.vieneu.voice` |
-| Đổi cách dịch | `translate.provider` |
+| Đổi phong cách dịch | `translate.style.preset` |
 | Nhạc to hơn, nhỏ hơn | `mix.background_volume` |
 | Giọng gốc to hơn ở chế độ thuyết minh | `mix.original_volume` |
 | Giọng Việt to hơn | `mix.voice_lufs` |
@@ -88,41 +88,15 @@ Toàn bộ cấu hình nằm trong [`config.yaml`](../../config.yaml). Cột **G
 
 | Khóa | Giá trị | Ý nghĩa |
 |---|---|---|
-| `provider` | `manual` | `manual`, `gemini`, `ollama` |
-| `block_size` | 50 | Số câu mỗi lần gửi |
-| `context_sentences` | 5 | Số câu trước gửi kèm |
-| `lookahead_sentences` | 2 | Số câu sau gửi kèm |
-| `edit_pass` | `true` | Thêm lượt biên tập |
-| `profile_max_chars` | 60000 | Cắt bớt lời thoại khi lập hồ sơ |
-| `max_retries` | 6 | Số lần thử lại khi lỗi |
 | `style.preset` | `auto` | Phong cách mặc định |
 
-Các khóa từ `block_size` đến `max_retries` chỉ có tác dụng với dịch tự động.
-
-| Khóa con | Giá trị | Ý nghĩa |
-|---|---|---|
-| `gemini.model` | `gemini-3.5-flash-lite` | Đổi khi Google ngừng model cũ (lỗi 404) |
-| `gemini.api_key_env` | `GEMINI_API_KEY` | **Tên** biến môi trường chứa key, không phải key |
-| `gemini.temperature` | 0,3 | Thấp thì ổn định, cao thì phóng khoáng |
-| `gemini.requests_per_minute` | 8 | Giãn yêu cầu để không vượt hạn mức |
-| `ollama.host` | `http://localhost:11434` | Địa chỉ Ollama |
-| `ollama.model` | `qwen2.5:7b` | Model đã tải |
-| `ollama.temperature` | 0,3 | Như trên |
-| `ollama.num_ctx` | 8192 | Độ dài ngữ cảnh. Với mức này nên hạ `profile_max_chars` xuống khoảng 15000 |
-
 ## `tts`
-
-| Khóa | Giá trị | Ý nghĩa |
-|---|---|---|
-| `ref_audio` | Chưa đặt | Đường dẫn tệp WAV riêng, cần khi bật `vieneu.use_ref_audio` |
 
 ### `tts.vieneu`
 
 | Khóa | Giá trị | Ý nghĩa |
 |---|---|---|
-| `mode` | `v3turbo` | `v3nano` nhẹ hơn, cho CPU yếu. Với `v3nano`, từ điển IPA không có tác dụng |
 | `voice` | `"Hải Đăng"` | Tên giọng |
-| `use_ref_audio` | `false` | Dùng giọng mẫu của bạn |
 | `device` | `auto` | `cuda` hoặc `cpu` nếu muốn ép |
 | `backend` | `auto` | `pytorch` trên card đồ họa, `onnx` trên CPU |
 | `precision` | `fp32` | Chỉ áp dụng cho CPU |
@@ -156,9 +130,6 @@ Các khóa từ `block_size` đến `max_retries` chỉ có tác dụng với d�
 | `target_syllable_ratio` | 0,92 | Mức lý tưởng |
 | `length_check_ratio` | 0,80 | Khi nhập bản dịch, chỉ báo câu ngắn hơn mức này |
 | `shorten_target_speed` | 1,05 | Mức trần giả định đọc nhanh 1,05 lần |
-| `pre_shorten` | `true` | Dịch tự động: rút gọn trước khi đọc |
-| `pre_expand` ◆ | `true` | Dịch tự động: viết dài trước khi đọc. Tắt `pre_shorten` thì cả hai cùng tắt |
-| `qc_retries` | 3 | Dịch tự động: số vòng chỉnh sau khi đọc |
 | `min_words_factor` ◆ | 1,45 | Số âm tiết Việt tối thiểu cho mỗi từ Anh |
 
 ### Phân loại và tốc độ
@@ -258,7 +229,7 @@ Nhóm này chỉ đổi **cách chấm điểm**, không làm video hay hơn. N�
 | `background_target_db` | −24 | Mức nhạc mục tiêu |
 | `background_min_active_db` ◆ | −34 | Dưới mức này coi như không có nhạc |
 | `duck_background` | `true` | Hạ nhạc khi có lời |
-| `duck_threshold`, `duck_ratio`, `duck_attack`, `duck_release` | 0,02 / 4,0 / 40 / 350 | Xem [bài 11](11-tron-va-xuat-ban.md#hạ-nhạc-khi-có-lời) |
+| `duck_threshold`, `duck_ratio`, `duck_attack`, `duck_release` | 0,02 / 4,0 / 40 / 350 | Xem [bài 11](11-tron-va-xuat-mp4.md#hạ-nhạc-khi-có-lời) |
 | `export_background` | `true` | Xuất `nhac_nen.m4a` |
 | `voice_lufs` | −16 | Độ to của giọng Việt |
 | `loudnorm_two_pass` | `true` | Đo trước rồi mới chỉnh |

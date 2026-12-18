@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import subprocess
@@ -13,35 +12,16 @@ from dub import asr, cli, download
 from dub.segment import build_sentences
 from dub.subtitles import cues_to_asr, parse_vtt
 from dub.tts import Synth
-from dub.utils import WorkLockError, read_json, work_lock, write_json
+from dub.utils import read_json, work_lock, write_json
 
 
 # ---------------------------------------------------------------- cli & lock
-
-@pytest.mark.parametrize("provider", ["gemini", "ollama"])
-def test_build_stages_all_providers(tmp_path, provider):
-    cfg = {
-        "mode": "thuyet_minh",
-        "download": {},
-        "asr": {},
-        "segment": {},
-        "translate": {"provider": provider, provider: {"model": "test-model"}},
-        "tts": {},
-        "align": {},
-        "separate": {},
-        "mix": {},
-    }
-    stages = cli.build_stages("https://youtu.be/dQw4w9WgXcQ", tmp_path, cfg)
-    names = [s.name for s in stages]
-    assert "translate" in names and "profile" in names
-    prof = next(s for s in stages if s.name == "profile")
-    assert prof.enabled
 
 
 _VID = "dQw4w9WgXcQ"
 _DL_CFG = {
     "mode": "thuyet_minh", "download": {}, "asr": {}, "segment": {},
-    "translate": {"provider": "manual"}, "tts": {},
+    "translate": {}, "tts": {},
     "align": {}, "prosody": {}, "separate": {}, "mix": {},
 }
 
@@ -102,22 +82,6 @@ def test_legacy_download_stamp_with_other_format_still_redownloads(tmp_path, fak
     _write_legacy_download_stamp(tmp_path, f"https://www.youtube.com/watch?v={_VID}", fmt="bv*+ba/b")
     assert _run_until_download(tmp_path, _VID) == 0
     assert fake_download == [_VID]
-
-
-def test_cmd_check_google_api_key_message(tmp_path, monkeypatch, capsys):
-    from dub.utils import log
-
-    cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text("translate:\n  provider: gemini\ntts: {}\n", encoding="utf-8")
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("GOOGLE_API_KEY", "dummy-key")
-    args = SimpleNamespace(config=str(cfg_file), mode=None, provider="gemini")
-    try:
-        cli.cmd_check(args)
-        out = capsys.readouterr().out
-    finally:
-        log.handlers.clear()
-    assert "[OK] API key Gemini: biến môi trường GOOGLE_API_KEY đã đặt" in out
 
 
 def test_work_lock_blocks_second_process_and_releases(tmp_path):
@@ -205,58 +169,14 @@ def test_build_initial_prompt_combines_only_title_and_custom_hint():
     assert len(prompt) <= 350
 
 
-# ---------------------------------------------------------------- pre_shorten trước TTS
-
-def test_pre_shorten_runs_before_tts(tmp_path):
-    import json
-    from dub.align import pre_shorten
-    from dub.textnorm import normalize
-
-    (tmp_path / "meta.json").write_text(json.dumps({"duration": 20.0}), encoding="utf-8")
-    (tmp_path / "profile.json").write_text(json.dumps({"tone": "thân mật"}), encoding="utf-8")
-    rows = [
-        {"id": 1, "start": 0.0, "end": 1.0, "en": "Hi.", "vi": "Xin chào."},
-        {"id": 2, "start": 1.1, "end": 2.1, "en": "Very long sentence.",
-         "vi": "Đây là một câu tiếng Việt cực kỳ dài vượt xa khung thời gian một giây của câu gốc rất nhiều luôn."},
-        {"id": 3, "start": 2.2, "end": 10.0, "en": "Next.", "vi": "Câu tiếp theo."},
-    ]
-
-    class DummySynth:
-        def normalize(self, text):
-            return normalize(text)
-
-    calls = []
-
-    class FakeLLM:
-        name = "fake-llm"
-
-        def generate(self, prompt: str) -> str:
-            calls.append(prompt)
-            return json.dumps([{"id": 2, "vi": "Câu rút gọn."}])
-
-    align_cfg = {"pre_shorten": True, "syllables_per_second": 5.0, "max_speed": 1.25, "shorten_target_speed": 1.1}
-
-    # Chỉ rút gọn câu 2 (câu vượt khung) và lưu shortened.json
-    out = pre_shorten(tmp_path, rows, DummySynth(), align_cfg, {"provider": "gemini"}, cli.ROOT, {}, client=FakeLLM())
-    assert "2" in out and "1" not in out and "3" not in out
-    assert out["2"]["vi"] == "Câu rút gọn."
-    assert (tmp_path / "shortened.json").exists()
-    assert len(calls) == 1
-
-    # Gọi lại lần 2: đã có trong shortened.json với đúng hash -> không gọi LLM nữa
-    out2 = pre_shorten(tmp_path, rows, DummySynth(), align_cfg, {"provider": "gemini"}, cli.ROOT, out, client=FakeLLM())
-    assert out2["2"]["vi"] == "Câu rút gọn."
-    assert len(calls) == 1
-
-
 # ---------------------------------------------------------------- tách & giữ nhạc nền (long_tieng + ducking)
 
 def test_keep_music_cli_flags_and_mix_outputs(tmp_path):
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text("mode: thuyet_minh\nmix:\n  export_background: true\n", encoding="utf-8")
-    c_keep = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=True, provider=None))
+    c_keep = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=True))
     assert c_keep["mode"] == "long_tieng"
-    c_no = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=False, provider=None))
+    c_no = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=False))
     assert c_no["mode"] == "thuyet_minh"
 
     stages = cli.build_stages("https://youtu.be/dQw4w9WgXcQ", tmp_path, c_keep)
@@ -322,51 +242,21 @@ def test_removed_tts_options_and_voice_preparation_are_not_advertised(capsys):
 def test_legacy_pronunciation_settings_do_not_disable_turbo_ipa(tmp_path):
     from dub.tts import VieNeuEngine
 
-    cfg = {"vieneu": {"mode": "v3turbo", "use_pronunciation_dict": True}}
+    cfg = {"vieneu": {"use_pronunciation_dict": True}}
     voice = VieNeuEngine(cfg, cli.ROOT, tmp_path)
-    assert voice.bilingual and "py torch" in voice.phoneme_dict
-
-
-def test_explicit_voice_reference_works_without_a_sample_folder(tmp_path):
-    from dub.tts import VieNeuEngine
-
-    cfg = {"ref_audio": "sample.wav", "vieneu": {"use_ref_audio": True}}
-    ref = tmp_path / "sample.wav"
-    ref.write_bytes(b"custom voice")
-    assert VieNeuEngine(cfg, tmp_path)._infer_kwargs()["ref_audio"] == str(ref)
-    with pytest.raises(ValueError, match="ref_audio"):
-        VieNeuEngine({"vieneu": {"use_ref_audio": True}}, tmp_path)
-
-
-def test_pipeline_reports_missing_voice_setting(tmp_path, monkeypatch, capsys):
-    monkeypatch.setitem(_DL_CFG, "tts", {"vieneu": {"use_ref_audio": True}})
-    assert _run_until_download(tmp_path, _VID) == 1
-    assert "tts.ref_audio" in capsys.readouterr().out
+    assert "py torch" in voice.phoneme_dict
 
 
 def test_old_translation_files_do_not_invalidate_stages(tmp_path):
     from types import SimpleNamespace
 
-    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace(provider="gemini"))
+    cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace())
     cfg["topic"] = "tech"
     stages = cli.build_stages("dQw4w9WgXcQ", tmp_path, cfg)
     for stage in stages:
         assert "topic" not in stage.fingerprint
         assert not any(p.name == "glossary.csv" or p.parent.name == "glossaries" for p in stage.inputs)
     assert "phonemes_en.csv" in {p.name for s in stages if s.name == "tts" for p in s.inputs}
-
-
-def test_translate_lookahead_included_in_prompt(tmp_path):
-    from dub.translate import translate_all
-    from tests.test_translate import FakeLLM
-
-    sentences = [{"id": i, "start": i * 2.0, "end": i * 2.0 + 1.5, "text": f"Sentence {i}."} for i in range(1, 7)]
-    llm = FakeLLM(drop_first=False)
-    cfg = {"block_size": 3, "context_sentences": 2, "lookahead_sentences": 2, "edit_pass": False, "provider": "fake"}
-    translate_all(llm, sentences, {"summary": "test"}, cfg, tmp_path / "c.json")
-    assert "EN: Sentence 4." in llm.calls[0]
-    assert "EN: Sentence 5." in llm.calls[0]
-    assert "(đây là cuối video)" in llm.calls[1]
 
 
 def test_max_internal_silence_and_qc_flag(tmp_path):
@@ -494,41 +384,13 @@ def test_export_and_import_manual_workflow_with_missing_recovery(tmp_path):
     assert (tmp_path / "out" / "vi_nhap.srt").exists()
 
 
-def test_manual_provider_stages_pre_shorten_and_check(tmp_path, monkeypatch, capsys):
-    from dub.align import pre_shorten
+def test_manual_check_needs_no_credentials(tmp_path, capsys):
     from dub.utils import log
 
-    cfg = {
-        "mode": "long_tieng", "download": {}, "asr": {}, "segment": {},
-        "translate": {"provider": "manual"}, "tts": {},
-        "align": {"pre_shorten": True}, "separate": {}, "mix": {},
-    }
-    stages = cli.build_stages("https://youtu.be/dQw4w9WgXcQ", tmp_path, cfg)
-    prof = next(s for s in stages if s.name == "profile")
-    tr = next(s for s in stages if s.name == "translate")
-    assert prof.enabled is False
-    assert tr.sticky is True
-
-    # pre_shorten không gọi LLM ở chế độ manual
-    class BoomLLM:
-        name = "boom"
-
-        def generate(self, _p):
-            raise AssertionError("manual mode must not call LLM")
-
-    out = pre_shorten(tmp_path, [{"id": 1, "start": 0, "end": 1, "en": "x", "vi": "rất dài " * 20}],
-                      SimpleNamespace(normalize=lambda x: x), {"pre_shorten": True}, {"provider": "manual"},
-                      cli.ROOT, {}, client=BoomLLM())
-    assert out == {}
-
-    # dub check với --provider manual không cần GEMINI_API_KEY
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text("translate:\n  provider: manual\ntts: {}\n", encoding="utf-8")
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    cfg_file.write_text("tts: {}\n", encoding="utf-8")
     try:
-        cli.cmd_check(SimpleNamespace(config=str(cfg_file), mode=None, keep_music=None,
-                                      provider="manual"))
+        cli.cmd_check(SimpleNamespace(config=str(cfg_file), mode=None, keep_music=None))
         printed = capsys.readouterr().out
     finally:
         log.handlers.clear()
@@ -575,18 +437,18 @@ def test_vieneu_engine_mocked(tmp_path, monkeypatch):
     from dub.tts import VieNeuEngine, list_vieneu_voices
 
     # Danh sách giọng preset VieNeu đọc được trực tiếp không cần tải model
-    voices = list_vieneu_voices("v3turbo")
+    voices = list_vieneu_voices()
     assert len(voices) >= 10
     assert any(name == "Trúc Ly" for name, _ in voices)
 
     # Kiểm thử VieNeuEngine: resample 48k -> 24k, batch + OOM tự chia đôi, giữ nguyên tiếng Anh + tách camelCase
     cfg = {
-        "vieneu": {"mode": "v3turbo", "voice": "Trúc Ly", "batch_size": 4},
+        "vieneu": {"voice": "Trúc Ly", "batch_size": 4},
         "qc": {"duration_check": False, "whisper": False},
     }
     synth = Synth(cfg, tmp_path, tmp_path)
     assert isinstance(synth.engine, VieNeuEngine)
-    assert synth.engine.bilingual is True
+    assert synth.normalize("GPU và API") == "GPU và API"
     assert synth.normalize("Dùng useEffect trong React với 3.000 pull request") == (
         "Dùng use Effect trong React với ba nghìn pull request"
     )
@@ -624,7 +486,7 @@ def test_vieneu_engine_mocked(tmp_path, monkeypatch):
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text("tts: {}\n", encoding="utf-8")
     loaded = cli.load_config(cfg_file, SimpleNamespace(mode=None, keep_music=None,
-                                                       voice="Trúc Ly", provider=None))
+                                                       voice="Trúc Ly"))
     assert loaded["tts"]["vieneu"]["voice"] == "Trúc Ly"
 
 
@@ -641,7 +503,7 @@ def test_ipa_phoneme_dict_loaded_and_passed_to_vieneu(tmp_path, monkeypatch):
     merged_ipa = load_ipa_phonemes(cli.ROOT, work=tmp_path)
     assert merged_ipa["grokbot"] == "ɡɹˈɑːk bˈɑːt"
 
-    eng = VieNeuEngine({"vieneu": {"mode": "v3turbo", "voice": "Trúc Ly", "use_ipa_dict": True}}, cli.ROOT, tmp_path)
+    eng = VieNeuEngine({"vieneu": {"voice": "Trúc Ly", "use_ipa_dict": True}}, cli.ROOT, tmp_path)
     assert eng.phoneme_dict.get("grokbot") == "ɡɹˈɑːk bˈɑːt"
     seen_kw = {}
 
@@ -708,7 +570,7 @@ def test_manual_phonemes_ipa_expand_keys_and_audit_terms(tmp_path):
     assert expanded.get("u rờ lờ") == "jˌuːˌɑːɹˈɛl"
 
     # audit_terms chạy nhanh không cần nạp model TTS và ghi terms_audit.json
-    rep = audit_terms(tmp_path, cli.ROOT, {"vieneu": {"mode": "v3turbo"}}, preview=False)
+    rep = audit_terms(tmp_path, cli.ROOT, {"vieneu": {}}, preview=False)
     assert rep["total_terms"] >= 4
     assert (tmp_path / "terms_audit.json").exists()
     by_term = {it["term"].lower(): it for it in rep["items"]}
@@ -788,43 +650,28 @@ def test_vad_snap_monotonic_classify_pause_and_smart_gap():
     assert smart_min_gap("cụm từ", 0.25, {"min_gap": 0.12, "smart_pause": True}) <= 0.15
 
 
-def test_translate_expand_and_manual_duration_retranslate(tmp_path):
-    import json
-    from dub.translate import expand, export_duration_retranslate
-
-    calls = []
-
-    class FakeExpandLLM:
-        name = "fake-expand"
-
-        def generate(self, prompt: str) -> str:
-            calls.append(prompt)
-            return json.dumps([{"id": 1, "vi": "API cung cấp một cơ chế để các ứng dụng phần mềm giao tiếp với nhau."}])
+def test_manual_duration_retranslate(tmp_path):
+    from dub.translate import export_duration_retranslate
 
     items = [{
         "id": 1, "en": "An API provides a mechanism for software applications to communicate with each other.",
         "vi": "API giúp ứng dụng giao tiếp.",
         "actual_sec": 2.0, "target_sec": 5.0, "min_syllables": 16, "max_syllables": 24,
     }]
-    out = expand(FakeExpandLLM(), items, {"tone": "giải thích"}, cli.ROOT / "prompts")
-    assert out[1].startswith("API cung cấp")
-    assert "actual_sec" in calls[0] and "target_sec" in calls[0] and "TUYỆT ĐỐI KHÔNG bịa thêm" in calls[0]
-
     re_path = export_duration_retranslate(tmp_path, [{**items[0], "action": "expand", "ratio": 0.40}])
     assert re_path.exists()
     txt = re_path.read_text(encoding="utf-8")
     assert 'action="expand" (quá ngắn)' in txt and '"target_sec": 5.0' in txt
 
 
-def test_align_run_two_way_llm_qc_report_and_cli(tmp_path, monkeypatch, capsys):
+def test_align_exports_two_way_manual_repairs_and_qc_report(tmp_path, monkeypatch, capsys):
     import json
-    from dub import align, llm, tts
+    from dub import align, tts
     from dub.utils import log, write_wav
 
     work = tmp_path / "dQw4w9WgXcQ"
     work.mkdir()
     (work / "meta.json").write_text(json.dumps({"duration": 20.0}), encoding="utf-8")
-    (work / "profile.json").write_text(json.dumps({"tone": "kỹ thuật"}), encoding="utf-8")
     rows = [
         # Câu 1: slot 6s, 10 từ EN nhưng bản dịch ban đầu quá ngắn -> kích hoạt expand
         {"id": 1, "start": 0.0, "end": 6.0,
@@ -858,54 +705,39 @@ def test_align_run_two_way_llm_qc_report_and_cli(tmp_path, monkeypatch, capsys):
             (tts_dir / "index.json").write_text(json.dumps(idx), encoding="utf-8")
             return idx
 
-    seen_modes = []
-    short_calls = {"n": 0}
-
-    class FakeTwoWayLLM:
-        name = "fake-two-way"
-
-        def generate(self, prompt: str) -> str:
-            if "VIẾT ĐẦY ĐỦ HƠN" in prompt:
-                seen_modes.append("expand")
-                return json.dumps([{"id": 1, "vi": "Giao diện lập trình ứng dụng cho phép hai thành phần phần mềm giao tiếp mượt mà với nhau."}])
-            seen_modes.append("shorten")
-            short_calls["n"] += 1
-            if short_calls["n"] == 1:
-                # Vòng 1 vẫn hơi dài -> kiểm chứng cơ chế tự thử lại vòng 2
-                return json.dumps([{"id": 2, "vi": "Yêu cầu chứa tiêu đề và dữ liệu chi tiết."}])
-            return json.dumps([{"id": 2, "vi": "Yêu cầu gồm tiêu đề."}])
-
     monkeypatch.setattr(tts, "Synth", FakeSynth)
-    monkeypatch.setattr(llm, "make_client", lambda _cfg: FakeTwoWayLLM())
 
     cfg_align = {
         "syllables_per_second": 4.5, "expand_ratio": 0.75, "slow_ratio": 0.90,
         "min_atempo": 0.90, "max_speed": 1.15, "hard_max_speed": 1.45,
-        "max_spill": 0.30, "smart_pause": True, "min_gap": 0.18, "qc_retries": 3,
+        "max_spill": 0.30, "smart_pause": True, "min_gap": 0.18,
     }
-    align.run(work, cfg_align, {"qc": {}}, {"provider": "gemini"}, cli.ROOT)
+    align.run(work, cfg_align, {"qc": {}}, cli.ROOT)
 
-    assert "expand" in seen_modes and seen_modes.count("shorten") == 2
+    prompt = (work / "manual/retranslate_duration.txt").read_text(encoding="utf-8")
+    assert '"action": "expand"' in prompt and '"action": "shorten"' in prompt
+    assert read_json(work / "translated.json") == rows
+    assert not (work / "shortened.json").exists()
     assert (work / "qc_report.json").exists()
     qc = read_json(work / "qc_report.json")
     assert qc["total"] == 2
     assert qc["overlap_count"] == 0
-    assert qc["passed"] == 2
+    assert qc["failed"] >= 1
 
     # Kiểm thử lệnh CLI qc-report (đọc báo cáo đã lưu và --recompute)
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntranslate:\n  provider: manual\ntts: {{}}\n",
+    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntts: {{}}\n",
                         encoding="utf-8")
     try:
         rc = cli.cmd_qc_report(SimpleNamespace(
             config=str(cfg_file), verbose=False, mode=None, keep_music=None,
-            voice=None, provider=None, source="dQw4w9WgXcQ", all=False, recompute=True,
+            voice=None, source="dQw4w9WgXcQ", all=False, recompute=True,
         ))
         out = capsys.readouterr().out
     finally:
         log.handlers.clear()
     assert rc == 0
-    assert "QC tự động: đạt 2/2 câu" in out
+    assert f"QC tự động: đạt {qc['passed']}/2 câu" in out
 
 
 def test_whisper_qc_fast_beam_and_skips_ultra_short_utterances(tmp_path):
@@ -1012,19 +844,19 @@ def test_export_qc_fix_prompt_apply_partial_and_cli_fix_qc(tmp_path):
 
     # 3. Kiểm thử lệnh CLI fix-qc (xuất prompt & --apply)
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntranslate:\n  provider: manual\ntts: {{}}\n",
+    cfg_file.write_text(f"work_dir: {tmp_path.as_posix()}\ntts: {{}}\n",
                         encoding="utf-8")
     try:
         rc1 = cli.cmd_fix_qc(SimpleNamespace(
             config=str(cfg_file), verbose=False, mode=None, keep_music=None,
-            voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
+            voice=None, source="dQw4w9WgXcQ", reply=None,
             clip=False, apply=False, run=False,
         ))
         assert rc1 == 0 and (work / "manual" / "qc_fix_prompt.txt").exists()
         (work / "manual" / "qc_fix_reply.txt").write_text('[{"id": 3, "vi": "Dùng PyTorch ngay bây giờ nhé."}]', encoding="utf-8")
         rc2 = cli.cmd_fix_qc(SimpleNamespace(
             config=str(cfg_file), verbose=False, mode=None, keep_music=None,
-            voice=None, provider=None, source="dQw4w9WgXcQ", reply=None,
+            voice=None, source="dQw4w9WgXcQ", reply=None,
             clip=False, apply=True, run=False,
         ))
         assert rc2 == 0

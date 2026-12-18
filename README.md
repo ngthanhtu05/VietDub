@@ -1,9 +1,8 @@
 # VietDub — lồng tiếng Việt cho video YouTube, chạy trên máy
 
-Dán một link YouTube tiếng Anh, sau vài phút có file mp4 tiếng Việt kèm phụ đề `.srt` tiếng Việt và song ngữ.
-Mọi khâu chạy trên máy, trừ khâu dịch. Cấu hình mặc định (`translate.provider: manual`) xuất prompt để bạn dán
-vào ChatGPT hoặc Claude bản web, không cần API key. Muốn dịch tự động thì đổi sang `gemini` (API miễn phí) hoặc
-`ollama` (dịch offline).
+VietDub nhận liên kết YouTube hoặc video trên máy và xuất MP4 lồng tiếng Việt cùng phụ đề.
+Bạn đưa prompt của VietDub cho ChatGPT hoặc Claude, sau đó dán JSON bản dịch vào ứng dụng.
+Máy của bạn xử lý âm thanh, căn thời gian và xuất video.
 
 Người mới nên bắt đầu từ bộ bài học trong [docs/huong-dan](docs/huong-dan/README.md): từ cài đặt, làm video đầu tiên, tới cách từng khâu
 hoạt động và cách sửa code.
@@ -20,18 +19,8 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m pip install demucs==4.0.1 vieneu --no-deps
 ```
 
-Ba việc bạn cần tự làm:
-
-1. **API key Gemini miễn phí** (chỉ cần khi dịch tự động bằng `--provider gemini` hoặc
-   `translate.provider: gemini`): tạo ở <https://aistudio.google.com/apikey>, rồi lưu vào biến môi trường (mở cửa
-   sổ PowerShell mới sau lệnh này):
-   ```powershell
-   setx GEMINI_API_KEY "dán-key-vào-đây"
-   ```
-   Model mặc định là `gemini-3.5-flash-lite`; nếu Google đổi tên model (lỗi 404), lấy ID mới trong AI Studio và sửa
-   `translate.gemini.model` trong `config.yaml`.
-2. **Chọn giọng đọc VieNeu-TTS** bằng `.venv\Scripts\python -m dub voices` để xem danh sách. Đặt `tts.vieneu.voice` trong `config.yaml` hoặc dùng `--voice "Tên"` khi chạy. Nếu dùng bản ghi riêng, chỉ định đường dẫn tệp WAV ở `tts.ref_audio` và bật `tts.vieneu.use_ref_audio`.
-3. Kiểm tra:
+1. **Chọn giọng đọc** bằng lệnh `.venv\Scripts\python -m dub voices`. Đặt `tts.vieneu.voice` trong `config.yaml` hoặc dùng `--voice "Tên"`.
+2. **Kiểm tra môi trường**
    ```powershell
    .venv\Scripts\python -m dub check
    ```
@@ -41,12 +30,12 @@ Muốn cài hẳn vào máy thì `winget install Gyan.FFmpeg`.
 
 ## Dùng
 
-```powershell
-.venv\Scripts\python -m dub "https://www.youtube.com/watch?v=..."
-```
+Mở `start.bat`, chọn **Dự án mới** rồi **Tải và tạo prompt**. Nhập JSON trong tab **Dịch & IPA**.
+Nếu dùng dòng lệnh, xem [Dịch thủ công](#dịch-thủ-công). Sau khi có bản dịch, bạn có thể chạy lại bằng mã video.
 
-Với cấu hình mặc định `manual`, lần chạy đầu dừng ở khâu dịch và in hướng dẫn xuất prompt (xem mục
-[Dịch thủ công](#dịch-thủ-công-bằng-chatgpt--claude-web-không-cần-api-key)). Thêm `--provider gemini` để chạy một mạch.
+```powershell
+.venv\Scripts\python -m dub "<video_id>"
+```
 
 Kết quả nằm ở `work/<video_id>/out/`:
 
@@ -60,17 +49,13 @@ Tùy chọn hay dùng:
 | --- | --- |
 | `--no-keep-music` / `--mode thuyet_minh` | Không tách nhạc nền (bỏ qua Demucs), hạ âm gốc còn 12%. Mặc định `long_tieng`: tách giọng gốc bằng Demucs, giữ nhạc nền stereo và tự hạ nhẹ nhạc khi giọng Việt đang nói |
 | `--voice "Trúc Ly"` | Chọn giọng VieNeu có sẵn cho lần chạy này (xem danh sách: `python -m dub voices`) |
-| `--provider ollama` | Dịch offline bằng Ollama thay cho Gemini (cài Ollama, `ollama pull qwen2.5:7b`) |
-| `--provider manual` | Dịch thủ công bằng ChatGPT/Claude web (không cần API key), dùng kèm `export-translate` và `import-translate` |
-| `--until profile` | Dừng sau bước hồ sơ video để bạn sửa `profile.json` trước khi dịch |
-| `--redo translate` | Buộc làm lại một khâu (các khâu sau tự chạy lại) |
+| `--redo mix` | Trộn và xuất lại video |
 | `--redo-from tts` | Buộc làm lại từ một khâu trở đi |
 | `path\to\video.mp4` | Dùng file video trên máy thay cho link |
 
 ## Các khâu và file trung gian
 
-Mỗi video có thư mục `work/<video_id>/`. Khâu nào đã có đầu ra và đầu vào không đổi thì được bỏ qua; khi một
-khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần chạy lại đúng lệnh cũ.
+Mỗi video có thư mục `work/<video_id>/`. Nếu gặp lỗi, sửa nguyên nhân rồi chạy lại lệnh cũ. VietDub tận dụng các kết quả còn hợp lệ.
 
 | Khâu | Module | Đầu ra |
 | --- | --- | --- |
@@ -78,8 +63,7 @@ khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần 
 | 2. Tách nhạc nền | `dub/separate.py` | `stems/vocals.wav`, `stems/no_vocals.wav` (chế độ `long_tieng`, chạy trước ASR để nhận dạng giọng sạch) |
 | 3. Nhận dạng | `dub/asr.py`, `dub/vad.py` | `asr.json`, `vad.json` (tự dùng `subs_en.vtt` bỏ qua Whisper nếu có phụ đề người làm) |
 | 4. Gom câu | `dub/segment.py` | `sentences.json` |
-| 5a. Hồ sơ video | `dub/translate.py` | `profile.json`: tóm tắt, giọng điệu, xưng hô, đối tượng người xem |
-| 5b. Dịch + biên tập | `dub/translate.py`, `dub/llm.py` | `translated.json`, `out/vi_nhap.srt` để đọc nhanh |
+| 5. Dịch thủ công | `dub/translate.py` | `manual/prompt.txt`, `translated.json`, `out/vi_nhap.srt` |
 | 6. Đọc tiếng Việt | `dub/tts.py`, `dub/textnorm.py` | `tts/0001.wav`… (48 kHz) và `tts/index.json` |
 | Căn thời gian & GĐ 6–7 | `dub/align.py`, `dub/timeline.py`, `dub/prosody.py`, `dub/qc.py` | `timeline.json`, `qc_report.json`, `anchors.json`, `prosody.json`, `tts_fit/` (song song + cache) |
 | 7. Trộn, xuất | `dub/mix.py` | `out/dubbed.mp4`, `out/*.srt`, `out/nhac_nen.m4a` (`loudnorm` 2-pass tuyến tính giữ dải động GĐ 7) |
@@ -89,7 +73,6 @@ khâu lỗi (mất mạng, hết hạn mức Gemini...), sửa xong chỉ cần 
 - **Sửa bản dịch**: mở `translated.json`, sửa trường `vi` của câu nào đó, chạy lại lệnh cũ. Chỉ những câu đã sửa
   được đọc lại; khâu căn thời gian và trộn chạy lại. Bản cũ được giữ ở `translated.prev.json` khi dịch lại.
 - **Cách dịch thuật ngữ** do LLM tự chọn theo ngữ cảnh và người xem của từng video. Bạn có thể sửa lời dịch trong **Lời thoại & QC**.
-- **Hồ sơ video** lưu cách xưng hô và giọng điệu. Sửa `profile.json` rồi chạy lại nếu muốn dịch tự động theo hồ sơ mới.
 - **Kiểm tra phát âm** bằng `python -m dub audit-terms "<video_id>" --preview`. Whisper nghe lại lời đọc và
   đánh dấu câu vẫn nghi lỗi sau khi đọc lại. Sửa chữ trong `translated.json` hoặc chỉnh IPA trong `phonemes.json` của video.
 - **Câu bị đọc quá nhanh hoặc lệch giờ**: xem `align_log.txt`.
@@ -113,15 +96,15 @@ Lệnh đầu chia lại câu từ `asr.json` và sao lưu `sentences.json` hi�
 
 Trong **Lời thoại & QC**, chọn **Đối chiếu dịch** để xem những câu cần kiểm tra số liệu, đơn vị, điều kiện, phủ định, mức độ chắc chắn, tên phần mềm, phiên bản hoặc câu lệnh. Khi lời đọc đã được rút gọn, bộ kiểm tra đối chiếu chính bản đọc với câu gốc. Cảnh báo xuất hiện dưới lời Việt và trong `qc_report.json` ở mục `fidelity_issues`. Chúng được tính riêng với điểm QC âm thanh.
 
-Các quy tắc này có thể bỏ sót lỗi hoặc cảnh báo nhầm khi dịch thoát ý. VietDub giữ nguyên lời bạn nhập. Khi LLM tự biên tập hoặc điều chỉnh độ dài, hệ thống giữ phương án trước nếu phương án mới phát sinh cảnh báo đối chiếu.
+Các quy tắc có thể bỏ sót lỗi hoặc cảnh báo nhầm khi dịch thoát ý. VietDub giữ nguyên lời bạn nhập để bạn tự quyết định cách sửa.
 
 Để chỉnh cách đọc, chọn ngữ điệu ngay dưới chỉ số QC của từng câu rồi bấm **Lưu sửa đổi** hoặc **Lưu và xuất MP4**. Chế độ **Tự động** dựa trên lời thoại, dấu câu, cao độ và năng lượng giọng gốc. Với câu nối ý, VietDub làm mượt cao độ và âm lượng hai bên khi cùng người nói và không có mốc chuyển ý rõ ràng. Các nhãn cảm xúc chỉ điều chỉnh nhẹ thông số tổng hợp giọng.
 
-Prompt dịch thủ công và tự động đều nhận trường `delivery` tùy chọn trong từng câu. Ví dụ `{"id": 1, "vi": "Chỉ thế thôi sao?", "delivery": "rhetorical"}`. JSON cũ vẫn dùng được. Bật `prosody.enabled` để áp dụng ngữ điệu. Đặt `prosody.contextual` bằng `false` nếu muốn dùng cách phân tích cũ.
+JSON bản dịch hỗ trợ trường `delivery` tùy chọn trong từng câu. Ví dụ `{"id": 1, "vi": "Chỉ thế thôi sao?", "delivery": "rhetorical"}`. JSON cũ vẫn dùng được. Bật `prosody.enabled` để áp dụng ngữ điệu. Đặt `prosody.contextual` bằng `false` nếu muốn dùng cách phân tích cũ.
 
 Với VieNeu v3 Turbo và từ điển IPA, hệ thống phân biệt “Ai” trong câu hỏi với “AI” và “Go” trong ngữ cảnh lập trình với tiếng “go” trong “gay go”. Các cách đọc AWS, VS Code, .NET và K8s chỉ áp dụng khi tổng hợp giọng. Phụ đề giữ nguyên tên gốc.
 
-### Dịch thủ công bằng ChatGPT / Claude web (không cần API key)
+### Dịch thủ công
 
 1. Xuất 1 file `prompt.txt` chứa sẵn toàn bộ yêu cầu và câu cần dịch:
    ```powershell
@@ -134,20 +117,13 @@ Với VieNeu v3 Turbo và từ điển IPA, hệ thống phân biệt “Ai” t
    ```
    *(Nếu ChatGPT lỡ sót câu nào, chương trình tự tạo `missing.txt` để bạn hỏi bổ sung rồi dán nối xuống cuối `reply.txt`.)*
 
-### Giao diện Web cục bộ, Sửa nhanh QC & Xuất bản YouTube
+### Giao diện web và sửa nhanh QC
 
-- **Mở Web UI (FastAPI + Uvicorn trên `127.0.0.1:8765`):** nhấp đúp `start.bat` hoặc chạy `.venv\Scripts\python -m dub web` để quản lý dự án, nghe thử trộn âm 15 giây tức thì, sửa lời thoại & IPA, sửa nhanh câu trượt QC bằng LLM và tạo gói xuất bản YouTube.
+- Mở `start.bat` hoặc chạy `.venv\Scripts\python -m dub web` để quản lý dự án, nghe thử bản phối, sửa lời thoại và IPA.
 - **Vòng sửa nhanh câu trượt QC (`fix-qc`):** xuất riêng các câu gắn cờ QC để ChatGPT/Claude viết lại rồi gộp & đọc lại đúng các câu đó (các câu khác dùng cache TTS & `tts_fit/`):
   ```powershell
   .venv\Scripts\python -m dub fix-qc "<video_id>" --clip
   .venv\Scripts\python -m dub fix-qc "<video_id>" --apply --run
-  ```
-- **Gói xuất bản YouTube (`publish-pack`):** tạo `out/youtube_meta.txt`, `out/youtube_meta.json` (tự động hoặc biên tập bằng LLM):
-  ```powershell
-  .venv\Scripts\python -m dub publish-pack "<video_id>"                    # tự động
-  .venv\Scripts\python -m dub publish-pack "<video_id>" --llm              # gọi Gemini/Ollama API
-  .venv\Scripts\python -m dub publish-pack "<video_id>" --export-prompt --clip  # copy prompt cho ChatGPT/Claude
-  .venv\Scripts\python -m dub publish-pack "<video_id>" --apply            # áp dụng JSON từ manual/publish_reply.txt
   ```
 - **Xóa sạch một dự án video (`delete`):** xóa toàn bộ thư mục `work/<video_id>/` (gồm video gốc đã tải, file tạm và toàn bộ output) mà không đụng tới bất kỳ video nào khác (cũng có nút **Xóa dự án** trên Web UI):
   ```powershell
@@ -157,14 +133,11 @@ Với VieNeu v3 Turbo và từ điển IPA, hệ thống phân biệt “Ai” t
 
 ## Căn thời gian
 
-Mỗi câu tiếng Việt bắt đầu đúng lúc câu gốc bắt đầu (hoặc mượn nhịp linh hoạt trong khối giữa hai mốc chuyển cảnh/anchor ở GĐ 6). Nếu dài hơn khung: lấn vào khoảng lặng sau câu → đọc
-nhanh lên tới `align.max_speed` (1,15 lần, bằng `rubberband`/`atempo` của ffmpeg, giữ nguyên cao độ) → nhờ
-LLM rút gọn câu theo số âm tiết tối đa → cuối cùng đẩy lùi câu sau, độ lệch tích lũy không quá `align.max_drift`
-(1 giây) và ghi vào `align_log.txt`.
+VietDub căn giọng theo lời gốc, tận dụng khoảng nghỉ giữa các câu và điều chỉnh tốc độ trong giới hạn đã đặt. Xem kết quả từng câu trong `align_log.txt`.
 
 Prompt dịch, bước nhập bản dịch và bước căn thời gian cùng tính giới hạn âm tiết theo khung câu, dấu câu gốc, khoảng nghỉ, `align.max_spill` và `align.shorten_target_speed`. Trước khi đọc, VietDub ước lượng tốc độ từ các dự án cùng giọng và chế độ đọc có đủ mẫu, lưu trong `tts/rate.json`. Khi căn thời gian, hệ thống đo lại trên âm thanh vừa tạo. Để cố định tốc độ, chạy `python -m dub measure-rate` rồi điền `align.syllables_per_second`.
 
-Khi dịch tự động, bước trước TTS có thể yêu cầu LLM rút gọn câu quá dài hoặc diễn đạt đầy đủ hơn cho câu quá ngắn. Đặt `align.pre_expand` bằng `false` nếu chỉ cần rút gọn. Khi dịch thủ công, xem các câu lệch độ dài trong `manual/fix_length.txt` sau khi nhập.
+Với câu lệch thời lượng, xem `manual/retranslate_duration.txt` hoặc dùng `fix-qc` để tạo prompt sửa riêng các câu bị gắn cờ.
 
 Khi có `vad.json`, những nhịp ngắt thực tế trong câu góp phần xác định độ dài lời dịch mục tiêu. QC lưu riêng phần lặng dư đo ban đầu (`raw_excess_silence_ms`) và phần còn dư sau đối chiếu (`excess_silence_ms`). Hệ thống chỉ trừ phần trùng với khoảng lặng ở cuối câu gốc. Khoảng nghỉ giữa câu không được dùng để bỏ qua lỗi ở cuối câu.
 
@@ -183,8 +156,6 @@ Kế hoạch gốc giả định 8 GB VRAM; cấu hình mặc định đã chỉ
 
 VieNeu-TTS v3 Turbo (Apache 2.0) đọc song ngữ Việt–Anh ở 48 kHz và có 25 giọng Bắc, Trung, Nam.
 Nếu tên riêng bị đọc sai, chỉnh IPA trong [dub/assets/phonemes_en.csv](dub/assets/phonemes_en.csv) cho mọi video hoặc `work/<id>/phonemes.json` cho riêng video đó.
-
-Chỉ dùng giọng của chính bạn làm mẫu và không đăng lại video đã lồng tiếng.
 
 ## Kiểm thử
 

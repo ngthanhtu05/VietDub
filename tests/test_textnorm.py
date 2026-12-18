@@ -1,6 +1,6 @@
 import pytest
 
-from dub.textnorm import count_syllables, normalize, read_int, read_number
+from dub.textnorm import count_syllables_bilingual, normalize_bilingual, read_int, read_number
 
 
 @pytest.mark.parametrize("n, text", [
@@ -26,53 +26,35 @@ def test_read_number(token, text):
 
 
 def test_normalize_units_and_currency():
-    assert normalize("Giá $5 triệu") == "Giá năm triệu đô la"
-    assert normalize("Tăng 50% trong 2 năm") == "Tăng năm mươi phần trăm trong hai năm"
-    assert normalize("Card 8GB chạy 60fps") == "Card tám gi ga bai chạy sáu mươi khung hình trên giây"
-    assert normalize("Từ 5-10 phút") == "Từ năm đến mười phút"
-    assert normalize("Lúc 10:30 sáng") == "Lúc mười giờ ba mươi sáng"
-    assert normalize("Đây là lần thứ 4") == "Đây là lần thứ tư"
+    assert normalize_bilingual("Giá $5 triệu") == "Giá năm triệu đô la"
+    assert normalize_bilingual("Tăng 50% trong 2 năm") == "Tăng năm mươi phần trăm trong hai năm"
+    assert normalize_bilingual("Card 8GB chạy 60fps") == "Card tám gi ga bai chạy sáu mươi khung hình trên giây"
+    assert normalize_bilingual("Từ 5-10 phút") == "Từ năm đến mười phút"
+    assert normalize_bilingual("Lúc 10:30 sáng") == "Lúc mười giờ ba mươi sáng"
+    assert normalize_bilingual("Đây là lần thứ 4") == "Đây là lần thứ tư"
 
 
 def test_acronyms_and_bilingual_normalization():
-    from dub.textnorm import normalize_bilingual
-
-    assert normalize("GPU của Nvidia") == "gi pi diu của Nvidia"
     assert normalize_bilingual("GPU của Nvidia") == "GPU của Nvidia"
     assert normalize_bilingual("AI rất mạnh") == "AI rất mạnh"
 
 
-def test_cleanup_and_lowercase():
-    assert normalize('“Xin chào” (các bạn)!  ') == "Xin chào, các bạn!"
-    assert normalize("Xin Chào", lowercase=True) == "xin chào"
+def test_cleanup_punctuation():
+    assert normalize_bilingual('“Xin chào” (các bạn)!  ') == "Xin chào, các bạn!"
 
 
 def test_count_syllables():
-    assert count_syllables("Xin chào các bạn, hôm nay trời đẹp.") == 8
-    assert count_syllables(normalize("có 25 người")) == 5
-
-
-def test_camel_case_file_extensions_and_upper_words():
-    # AGENTS.md không bị đánh vần từng chữ cái và đọc rõ đuôi .md
-    out = normalize("file AGENTS.md và README.md", lowercase=True)
-    assert "agents chấm em đi" in out
-    assert "ây gi i en ti ét" not in out
-    assert "chấm em đi" in out
-    # Tách camelCase/PascalCase trước khi hạ chữ thường
-    assert normalize("thư mục ElectronMain và useEffect", lowercase=True) == "thư mục electron main và use effect"
-    # Viết tắt thật sự (không nguyên âm hoặc <=4 chữ) vẫn đánh vần
-    assert normalize("giao thức HTTPS và GPU") == "giao thức ếch ti ti pi ét và gi pi diu"
+    assert count_syllables_bilingual("Xin chào các bạn, hôm nay trời đẹp.") == 8
+    assert count_syllables_bilingual(normalize_bilingual("có 25 người")) == 5
 
 
 def test_normalize_bilingual_preserves_english_and_fixes_sea_g2p_quirks():
-    from dub.textnorm import normalize_bilingual
-
     out = normalize_bilingual("Đội xAI tại SpaceX dùng Next.js, Node.js, AGENTS.md, useEffect và 3.000 pull request.")
     assert out == "Đội Ex AI tại Space ex dùng Next JS, Node JS, AGENTS.md, use Effect và ba nghìn pull request."
 
 
 def test_sanitize_ipa_and_count_syllables_bilingual():
-    from dub.textnorm import count_syllables_bilingual, sanitize_ipa
+    from dub.textnorm import sanitize_ipa
 
     assert sanitize_ipa("/ˈpaɪ.θɑːn/") == "ˈpaɪθɑːn"
     assert sanitize_ipa("[ˈdʒæŋgoʊ]") == "ˈdʒæŋɡoʊ"
@@ -85,8 +67,6 @@ def test_sanitize_ipa_and_count_syllables_bilingual():
 
 
 def test_decimals_dates_decades_and_tech_alphanumeric_tokens():
-    from dub.textnorm import normalize_bilingual
-
     assert read_number("0.005") == "không phẩy không không năm"
     assert read_number("0,005") == "không phẩy không không năm"
     assert read_number("0.125") == "không phẩy một hai năm"
@@ -108,8 +88,6 @@ def test_decimals_dates_decades_and_tech_alphanumeric_tokens():
 
 
 def test_normalize_bilingual_allcaps_dotfiles_and_broken_extensions():
-    from dub.textnorm import normalize_bilingual
-
     # Từ tiếng Anh viết HOA toàn bộ đứng độc lập (AGENTS, README, CLAUDE) hạ chữ thường để sea-g2p không đánh vần Việt
     out = normalize_bilingual("Mở file AGENTS chấm md, tệp README và AGENTS.md qua HTTPS và OAuth.")
     assert "agents chấm md" in out
