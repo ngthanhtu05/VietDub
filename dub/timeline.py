@@ -15,7 +15,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from dub.utils import ffmpeg_exe, log, media_duration, read_json, write_json
+from dub.utils import ffmpeg_exe, log, media_duration, read_json, read_optional_json, write_json
 from dub.vad import source_gap, speech_slot
 
 
@@ -187,6 +187,23 @@ def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None) -> d
     return data
 
 
+def prepare_timing_rows(work: Path, rows: list[dict], cfg: dict) -> list[dict]:
+    """Dùng chung mốc cho ngữ điệu và căn giờ, không ghi mốc tự động vào bản dịch."""
+    source = {s["id"]: s for s in read_optional_json(work / "sentences.json", [])}
+    prepared = []
+    for row in sorted(rows, key=lambda r: r["start"]):
+        # Bản dịch cũ có thể thiếu thông tin nhịp nghỉ và người nói.
+        orig = source.get(row["id"], {})
+        meta = {k: orig[k] for k in ("pause_after", "pause_type", "speaker", "anchor") if k in orig}
+        prepared.append({**meta, **row})
+    if cfg.get("dynamic_timeline"):
+        fixed = set(run_anchors(work, prepared, cfg)["anchor_ids"])
+        for row in prepared:
+            if row["id"] in fixed:
+                row["anchor"] = True
+    return prepared
+
+
 # ---------------------------------------------------------------- giải tối ưu phân bổ trong từng khối (PAVA)
 
 def _pava_isotonic(targets: list[float], lo: list[float], hi: list[float]) -> list[float]:
@@ -312,6 +329,37 @@ def _limit_borrow(starts, durations, speeds, gaps, block_start, block_end, borro
         if not last:
             earliest += gaps[i]
 
+    # Khi tăng tốc câu phía trước, phần thời gian tiết kiệm có thể bị
+    # chặn bởi biên mượn sớm của câu ở giữa. Kiểm tra lại từ đầu khối.
+    def earliest_schedule(rates):
+        times = [block_start]
+        for j, gap in enumerate(gaps):
+            ready = times[j] + durations[j] / rates[j] + gap
+            if ready > starts[j + 1] + borrow + 1e-9:
+                return None
+            times.append(max(ready, starts[j + 1] - borrow))
+        if times[-1] + durations[-1] / rates[-1] > block_end + 1e-9:
+            return None
+        return times
+
+    if limit <= 1.0 or earliest_schedule(speeds) is not None:
+        return
+    # Câu dài đã chạm trần. Kiểm tra xem các câu kề có thể hỗ trợ trong
+    # giới hạn QC không. Nếu vô nghiệm, giữ cách xếp cũ để QC báo lỗi.
+    earliest_starts = earliest_schedule([limit] * len(starts))
+    if earliest_starts is None:
+        return
+
+    # Đi ngược từ cuối khối, chỉ tăng tốc phần còn thiếu trước mỗi hạn.
+    deadline = block_end
+    for i in reversed(range(len(starts))):
+        room = deadline - earliest_starts[i]
+        if durations[i] / speeds[i] > room + 1e-9:
+            speeds[i] = min(limit, max(1.02, durations[i] / room))
+        if i:
+            latest = min(starts[i] + borrow, deadline - durations[i] / speeds[i])
+            deadline = latest - gaps[i - 1]
+
 
 def dynamic_place(sentences: list[dict], durations: dict[int, float], total: float, cfg: dict,
                   anchors: set[int] | None = None, *, initial_cursor: float = 0.0) -> list[dict]:
@@ -410,7 +458,7 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
             else:
                 lo[k] = max(block_start, orig_starts[k] - max_borrow - cum[k])
                 hi[k] = min(max_x_end, orig_starts[k] + max_borrow - cum[k])
-                if lo[k] > hi[k]:
+                if lo[k] > hi[k] + 1e-9:
                     # Nếu cận mượn quá hẹp so với ràng buộc không chồng lấn/cuối khối, mở về khoảng khả thi
                     lo[k] = block_start
                     hi[k] = max(block_start, max_x_end)

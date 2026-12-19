@@ -9,7 +9,7 @@ from dub.qc import evaluate_timeline, format_qc_summary
 from dub.textnorm import count_syllables_bilingual, normalize_bilingual
 from dub.timeline import dynamic_place, find_anchors
 from dub.tts import Synth
-from dub.utils import read_wav, rms_db, write_wav
+from dub.utils import read_json, read_wav, rms_db, write_json, write_wav
 
 
 def _tone(freq_hz: float, dur: float, sr: int = 24000, amp: float = 0.2, end_freq_hz: float | None = None) -> np.ndarray:
@@ -73,6 +73,30 @@ def test_dynamic_place_forward_and_backward_borrowing_preserves_anchors():
     assert placed[3]["speed"] == 1.0
     assert placed[3]["borrowed_sec"] < -0.3
     assert placed[3]["end"] <= 19.0 + 1e-3
+
+
+def test_borrow_uses_remaining_speed_margin_before_missing_deadline():
+    rows = [dict(id=i + 1, start=i * 2, end=i * 2 + 2) for i in range(4)]
+    cfg = dict(min_gap=0, min_atempo=1, max_borrow_sec=1.2,
+               qc={"max_borrow_offset_ms": 200, "max_speed": 1.15})
+    placed = dynamic_place(rows, {1: 2, 2: 2.7, 3: 1, 4: 2}, 8, cfg, anchors={1, 4})
+    assert placed[0]["start"] == 0 and placed[3]["start"] == 6
+    assert all(abs(p["borrowed_sec"]) <= .2 for p in placed)
+    assert all(a["end"] <= b["start"] for a, b in zip(placed, placed[1:]))
+    assert 1 < placed[0]["speed"] <= 1.15 and placed[1]["speed"] == 1.15
+    assert placed[2]["speed"] == placed[3]["speed"] == 1
+
+
+def test_borrow_keeps_gaps_and_leaves_impossible_offset_for_qc():
+    rows = [dict(id=i + 1, start=i * 2.2, end=i * 2.2 + 2) for i in range(3)]
+    cfg = dict(min_gap=.2, min_atempo=1, max_borrow_sec=.2, max_speed=1.15)
+    for duration, feasible in [(2.7, True), (3.1, False)]:
+        placed = dynamic_place(rows, {1: 2, 2: duration, 3: 1}, 6.4, cfg)
+        assert all(a["end"] + .1999 <= b["start"] for a, b in zip(placed, placed[1:]))
+        assert max(p["speed"] for p in placed) <= 1.15
+        assert (placed[-1]["borrowed_sec"] <= .2) == feasible
+        if not feasible:
+            assert placed[0]["speed"] == 1
 
 
 def test_dynamic_place_overfull_block_distributes_speed():
@@ -147,6 +171,46 @@ def test_prosody_yin_f0_energy_and_analyze_video_prosody(tmp_path):
     assert s1["target_energy_db"] < 0 < s3["target_energy_db"]
     assert s1["target_pitch_st"] < 0 < s3["target_pitch_st"]
     assert s1["tts_temperature"] < s2["tts_temperature"] < s3["tts_temperature"]
+
+
+def test_scene_and_topic_boundaries_reset_prosody_without_remeasuring(tmp_path, monkeypatch):
+    from dub import prosody, timeline
+
+    rows = [dict(id=3, start=0, end=1, vi="Nếu vậy,", delivery="continuation"),
+            dict(id=7, start=1.1, end=2.1, vi="mình đi nhé.")]
+    write_wav(tmp_path / "audio.wav", np.concatenate([_tone(130, 1.1), _tone(210, 1)]), 24000)
+    linked = analyze_video_prosody(tmp_path, rows)["segments"]
+    assert linked["3"]["linked_to_next"]
+    monkeypatch.setattr(prosody, "read_wav", lambda *_: pytest.fail("Đã đo cùng âm thanh và mốc câu"))
+    changed = [dict(rows[0], pause_type="topic_shift"), rows[1]]
+    reset = analyze_video_prosody(tmp_path, changed)["segments"]
+    assert not reset["3"].get("linked_to_next")
+    assert reset["3"]["target_pitch_st"] < linked["3"]["target_pitch_st"]
+    assert reset["3"]["tts_temperature"] == linked["3"]["tts_temperature"]
+
+    monkeypatch.setattr(timeline, "detect_scene_changes", lambda *_: [1.05])
+    prepared = timeline.prepare_timing_rows(tmp_path, rows, {"dynamic_timeline": True})
+    assert read_json(tmp_path / "anchors.json")["anchor_ids"] == [3, 7]
+    assert analyze_video_prosody(tmp_path, prepared)["segments"] == reset
+    assert all("anchor" not in row for row in rows)
+    assert analyze_video_prosody(tmp_path, rows)["segments"] == linked
+
+
+def test_prosody_remeasures_changed_interval_and_audio_source(tmp_path):
+    write_wav(tmp_path / "audio.wav", np.concatenate([_tone(130, 1), _tone(220, 1)]), 24000)
+    write_wav(tmp_path / "stems/vocals.wav", _tone(180, 2), 24000)
+    write_json(tmp_path / "vad.json", {"source": "audio.wav"})
+
+    def pitch(start):
+        rows = [dict(id=1, start=start, end=start + 1, vi="Xin chào.")]
+        return analyze_video_prosody(tmp_path, rows)["segments"]["1"]["f0_hz"]
+
+    assert pitch(0) == pytest.approx(130, abs=2)
+    assert pitch(1) == pytest.approx(220, abs=2)
+    write_json(tmp_path / "vad.json", {"source": "vocals.wav"})
+    assert pitch(1) == pytest.approx(180, abs=2)
+    write_wav(tmp_path / "stems/vocals.wav", _tone(155, 2.1), 24000)
+    assert pitch(1) == pytest.approx(155, abs=2)
 
 
 def test_prosody_dsp_rubberband_envelope_and_mix_dynamic_energy(tmp_path):

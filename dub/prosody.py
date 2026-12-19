@@ -199,7 +199,8 @@ def _smooth_continuations(sentences: list[dict], segments: dict, min_pitch: floa
     for left, right in zip(sentences, sentences[1:]):
         a, b = str(left["id"]), str(right["id"])
         if (original[a]["delivery"] != "continuation" or original[b]["delivery"] == "transition"
-                or right.get("anchor") or left.get("speaker") != right.get("speaker")
+                or right.get("anchor") or left.get("pause_type") == "topic_shift"
+                or left.get("speaker") != right.get("speaker")
                 or right["start"] - left["end"] > .45):
             continue
         for current, neighbor in ((a, b), (b, a)):
@@ -226,12 +227,13 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
     st = audio_path.stat()
     contextual = c.get("contextual", True)
     sent_digest = digest([[s.get(k) for k in ("id", "start", "end", "en", "vi", "text", "delivery",
-                                               "speaker", "anchor")] for s in sentences])
+                                               "speaker", "anchor", "pause_type")] for s in sentences])
     sig = {
         "audio": audio_path.name,
         "size": st.st_size,
         "mtime": st.st_mtime_ns,
         "n_sents": len(sentences),
+        "timing_digest": digest([[s["id"], s["start"], s["end"]] for s in sentences]),
         "sent_digest": sent_digest,
         "contextual": contextual,
         "cfg": {k: c.get(k) for k in (
@@ -240,31 +242,36 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
         )},
         "base_temp": round(float(base_temperature), 3),
     }
+    features = {}
     if cache_path.exists():
         try:
             old = read_json(cache_path)
             if old.get("sig") == sig:
                 return old
+            # Đổi lời, ngữ điệu hay mốc chuyển cảnh không đổi số đo âm thanh.
+            # Chỉ lấy đặc trưng gốc, luôn tính lại nhãn và mức đã làm mượt.
+            if all(old["sig"].get(k) == sig[k] for k in ("audio", "size", "mtime", "timing_digest")):
+                keys = ("energy_db", "energy_arc", "f0_hz", "f0_std_st", "end_slope_st")
+                features = {s["id"]: {k: old["segments"][str(s["id"])][k] for k in keys} for s in sentences}
         except Exception:  # noqa: BLE001
-            pass
+            features = {}
 
-    wav, sr = read_wav(audio_path)
-    if wav.ndim > 1:
-        wav = wav.mean(axis=1)
+    if not features:
+        wav, sr = read_wav(audio_path)
+        for s in sentences:
+            a = max(0, int(round(float(s["start"]) * sr)))
+            b = min(wav.size, int(round(float(s["end"]) * sr)))
+            features[s["id"]] = extract_utterance_prosody(wav[a:b], sr) if b > a + 32 else {
+                "energy_db": -60.0, "energy_arc": [0.0, 0.0, 0.0],
+                "f0_hz": 0.0, "f0_std_st": 0.0, "end_slope_st": 0.0,
+            }
 
     raw_items: list[tuple[dict, dict, float]] = []
     for s in sentences:
-        a = max(0, int(round(float(s["start"]) * sr)))
-        b = min(wav.size, int(round(float(s["end"]) * sr)))
-        seg = wav[a:b]
-        feat = extract_utterance_prosody(seg, sr) if b > a + 32 else {
-            "energy_db": -60.0, "energy_arc": [0.0, 0.0, 0.0],
-            "f0_hz": 0.0, "f0_std_st": 0.0, "end_slope_st": 0.0,
-        }
         slot = max(0.1, float(s["end"]) - float(s["start"]))
         en_text = str(s.get("en") or s.get("text") or "")
         wps = len(re.findall(r"[A-Za-z0-9']+", en_text)) / slot
-        raw_items.append((s, feat, wps))
+        raw_items.append((s, features[s["id"]], wps))
 
     valid_e = [f["energy_db"] for _, f, _ in raw_items if f["energy_db"] > -55.0]
     valid_f0 = [f["f0_hz"] for _, f, _ in raw_items if f["f0_hz"] > 0]

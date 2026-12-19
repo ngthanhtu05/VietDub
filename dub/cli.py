@@ -303,6 +303,14 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
         asr_inputs.append(work / "subs_en.vtt")
     vad_inputs = [work / "vad.json"] if (work / "vad.json").is_file() else []
     seg_inputs = [work / "asr.json", *vad_inputs]
+    timing_inputs = [work / "sentences.json"]
+    if cfg["align"].get("dynamic_timeline") and cfg["align"].get("scene_detect", True):
+        timing_inputs.append(work / "video.mp4")
+    if pr and pr.get("enabled", True):
+        timing_inputs.append(work / "audio.wav")
+        if mode == "long_tieng" or stems[0].is_file():
+            timing_inputs.append(stems[0])
+    tts_timing = timing_inputs if pr and pr.get("enabled", True) and pr.get("adaptive_temperature", True) else []
     # Cùng một video gọi bằng link đầy đủ, youtu.be hay mã video (Web UI) đều cho cùng dấu vân tay
     src_key = str(Path(source).expanduser().resolve()) if download.is_local(source) else work.name
     return [
@@ -318,10 +326,11 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
               lambda: segment.run(work, cfg["segment"]), backup=[work / "sentences.json"]),
         Stage("translate", [work / "sentences.json"], [work / "translated.json"], {},
               lambda: _require_manual_translation(work)),
-        Stage("tts", [work / "translated.json", *tts_dict_files, *vad_inputs], [work / "tts" / "index.json"],
+        Stage("tts", [work / "translated.json", *tts_dict_files, *vad_inputs, *tts_timing], [work / "tts" / "index.json"],
               _tts_fingerprint(cfg),
-              lambda: tts.run(work, t, ROOT, cfg_prosody=pr)),
-        Stage("align", [work / "translated.json", work / "tts" / "index.json", *vad_inputs],
+              lambda: tts.run(work, t, ROOT, cfg_prosody=pr, cfg_align=cfg["align"])),
+        Stage("align", [work / "translated.json", work / "tts" / "index.json", work / "meta.json",
+                        *vad_inputs, *timing_inputs],
               [work / "timeline.json", work / "qc_report.json"], {"align": cfg["align"], "tts": t, "prosody": pr},
               lambda: align.run(work, cfg["align"], t, ROOT, cfg_prosody=pr)),
         Stage("mix", [work / "timeline.json", work / "video.mp4", work / "audio.wav", work / "translated.json"]

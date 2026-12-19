@@ -343,21 +343,12 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
 def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         cfg_prosody: dict | None = None) -> dict:
     from dub.sync import validate_translation
+    from dub.timeline import dynamic_place, prepare_timing_rows
     from dub.tts import Synth, build_jobs, effective_text
 
     translated = read_json(work / "translated.json")
     validate_translation(work, translated)
-    rows = sorted(with_pauses(work, translated), key=lambda r: r["start"])
-    # Bù metadata nhịp nghỉ / người nói từ sentences.json nếu translated.json cũ chưa mang theo
-    sents_path = work / "sentences.json"
-    if sents_path.exists():
-        sents_by = {s["id"]: s for s in read_json(sents_path)}
-        for r in rows:
-            s_orig = sents_by.get(r["id"])
-            if s_orig:
-                for k in ("pause_after", "pause_type", "speaker", "anchor"):
-                    if k not in r and k in s_orig:
-                        r[k] = s_orig[k]
+    rows = prepare_timing_rows(work, with_pauses(work, translated), cfg_align)
     meta = read_json(work / "meta.json")
     total = float(meta["duration"])
     shortened_path = work / "shortened.json"
@@ -384,10 +375,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
     by_id = {r["id"]: r for r in rows}
 
     if cfg_align.get("dynamic_timeline", False):
-        from dub.timeline import dynamic_place, run_anchors
-
-        anchor_data = run_anchors(work, rows, cfg_align)
-        placed = dynamic_place(rows, durations, total, cfg_align, anchors=set(anchor_data["anchor_ids"]))
+        placed = dynamic_place(rows, durations, total, cfg_align, anchors={r["id"] for r in rows if r.get("anchor")})
     else:
         placed = place(rows, durations, total, cfg_align)
 

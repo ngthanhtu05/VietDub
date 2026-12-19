@@ -11,6 +11,12 @@
 | Dịch và đọc | Python kiểm tra nội dung, dự báo độ dài. VieNeu v3 Turbo đọc từng câu, Whisper nghe lại. | `translated.json`, `tts/` |
 | Căn giờ và xuất | Cân thời gian giữa các câu, khôi phục nhịp nghỉ, kiểm tra chất lượng (QC) rồi trộn tiếng và phụ đề. | `timeline.json`, `qc_report.json`, `out/dubbed.mp4` |
 
+### Mượn thời gian và giữ ngữ điệu
+
+Khi bật **Mượn thời gian**, VietDub ưu tiên tăng tốc câu quá dài. Nếu câu đó đã chạm trần QC, VietDub thử tăng nhẹ tốc độ câu liền kề trong cùng cụm để giữ khoảng nghỉ và mốc bắt đầu. Nếu vẫn không thể xếp vừa, hãy xem cảnh báo QC và nghe lại cả cụm.
+
+Khi bật **Giữ ngữ điệu gốc**, hai câu nối ý có thể được làm mượt cao độ và âm lượng. VietDub dừng nối giọng khi đổi người nói, chuyển ý hoặc gặp mốc chuyển cảnh đã ghim. Nếu chỉ sửa lời hay nhãn ngữ điệu, VietDub dùng lại số đo từ âm thanh gốc khi tệp âm thanh và mốc câu vẫn giữ nguyên.
+
 ## Ba lượt với ChatGPT hoặc Claude
 
 **Chỉ lượt ② bắt buộc.** Chạy PowerShell tại thư mục dự án. Thay ví dụ bằng đường dẫn video hoặc liên kết YouTube. Với tệp trên máy, dùng tên riêng để tránh trùng dự án.

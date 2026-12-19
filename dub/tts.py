@@ -746,7 +746,8 @@ def build_jobs(synth: Synth, rows: list[dict], shortened: dict, prosody_segs: di
     return jobs
 
 
-def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> None:
+def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None,
+        cfg_align: dict | None = None) -> None:
     from dub import sync
     from dub.timing import fit_timing
 
@@ -757,8 +758,10 @@ def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> N
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True) and cfg_prosody.get("adaptive_temperature", True):
         from dub.prosody import analyze_video_prosody
+        from dub.timeline import prepare_timing_rows
 
-        pdata = analyze_video_prosody(work, rows, cfg_prosody,
+        prepared = prepare_timing_rows(work, rows, cfg_align or {})
+        pdata = analyze_video_prosody(work, prepared, cfg_prosody,
                                       base_temperature=float(getattr(synth.engine, "temperature", 0.68)))
         prosody_segs = pdata.get("segments") or {}
     index = synth.ensure(build_jobs(synth, rows, shortened, prosody_segs))
