@@ -20,22 +20,28 @@ Lần đầu sử dụng cần mạng để tải mô hình. Nếu máy chưa c�
 
 ## Làm video đầu tiên
 
+Trong **Phòng thu**, thanh tiến độ hiển thị sáu bước từ **Nhập video** đến **Xuất MP4**. Bấm **5 Biên tập** để mở các câu cần nghe lại, kể cả khi đã có MP4. Tab **Biên tập** trên thanh chính cho phép quay lại bảng lời thoại và bộ lọc đang dùng.
+
 1. Mở [start.bat](start.bat) và vào [VietDub Studio](http://127.0.0.1:8765). Trong **Dự án mới**, dán liên kết YouTube hoặc bấm **Chọn tệp** để dùng video trên máy. Nếu cần rà tên riêng hoặc thuật ngữ, tích ô kiểm tra lời gốc. Bấm **Tạo prompt**.
-2. Trong **Dịch & IPA**, thực hiện các lượt bên dưới. **Chỉ lượt ② bắt buộc.**
+2. Có ba lượt trao đổi với ChatGPT hoặc Claude. **Chỉ lượt ② bắt buộc.**
 
    | Lượt | Thao tác |
    |---|---|
-   | ① Duyệt lời gốc | Mở **Rà lời gốc**, dán phản hồi, chọn **Xem đề xuất**, nghe lại chỗ chưa chắc rồi **Duyệt và tạo prompt ②**. |
-   | ② Dịch tiếng Việt | Sao chép prompt sang ChatGPT hoặc Claude, dán JSON trả về và chọn **Nhập bản dịch và dựng video**. Để lưu bản dịch trước, chọn **••• → Chỉ nhập JSON**. |
-   | ③ Sửa sau khi nghe | Khi thấy **Chờ biên tập**, mở **Lời thoại & QC → Sửa nhanh QC**. Bấm **Tạo và sao chép prompt**, dán câu trả lời rồi chọn **Áp dụng và kiểm tra lại**. |
+   | ① Duyệt lời gốc | Mở **Dịch & IPA → Rà lời gốc**, dán phản hồi, chọn **Xem đề xuất**, nghe lại chỗ chưa chắc rồi **Duyệt và tạo prompt ②**. |
+   | ② Dịch tiếng Việt | Trong **Dịch & IPA**, sao chép prompt sang ChatGPT hoặc Claude, dán JSON trả về và chọn **Nhập bản dịch và dựng video**. Để lưu bản dịch trước, chọn **••• → Chỉ nhập JSON**. |
+   | ③ Sửa sau khi nghe | Mở **Biên tập → Sửa bằng AI**. Bấm **Tạo và sao chép prompt**, gửi sang ChatGPT hoặc Claude, dán JSON rồi chọn **Áp dụng và kiểm tra lại**. |
 
 3. Khi không còn câu cần biên tập, VietDub tự xuất video. Bạn cũng có thể chọn **Giữ lời và xuất MP4** để bỏ qua lượt ③.
+
+Để tự sửa, mở **Biên tập**, nghe từng câu rồi chỉnh lời Việt hoặc ngữ điệu. **Lưu sửa đổi** giữ bản sửa để dựng sau. **Dựng lại video** lưu và chạy lại phần đọc, căn giờ và xuất video. Xem [cách lọc và nghe lại câu](so-tay.md#biên-tập-trong-studio).
 
 Trong **Bộ trộn âm**, **Lưu** và **Lưu & xuất lại MP4** chỉ áp dụng cho video đang mở. Dùng **Đặt làm mặc định** để đổi thiết lập chung cho video mới và các mục chưa lưu riêng. [Cấu hình thường dùng](config.yaml) được ưu tiên hơn [cấu hình nâng cao](config.advanced.yaml).
 
 ## Kết quả
 
 Mở `work/<id>/out/dubbed.mp4`. Mặc định, bạn có thể chuyển giữa tiếng Việt và tiếng gốc, bật phụ đề Việt hoặc song ngữ. Cùng thư mục có `vi.srt`, `song_ngu.srt`, `en.srt` và, ở chế độ lồng tiếng, `nhac_nen.m4a`.
+
+Phụ đề ưu tiên giữ liền cụm từ, tên riêng và số kèm đơn vị. Để áp dụng cách ngắt mới cho video cũ, vào **Phòng thu → Lưu & xuất lại MP4**. Chỉ mở dự án sẽ giữ nguyên bản xuất cũ. Xem [quy tắc ngắt phụ đề](so-tay.md#phụ-đề).
 
 Để nhập tệp trên máy, đổi giọng, sửa phát âm hoặc chạy lại một khâu, xem [sổ tay thao tác và xử lý lỗi](so-tay.md).
 

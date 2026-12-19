@@ -141,6 +141,6 @@ mix:
   sample_rate: 48000
   audio_bitrate: 192k
   # Phụ đề: câu dài được tách thành nhiều phụ đề ngắn (song_ngu.srt: 1 dòng Việt + 1 dòng Anh mỗi phụ đề)
-  subtitle_max_chars: 42      # số ký tự tối đa mỗi dòng
+  subtitle_max_chars: 42      # giới hạn mỗi dòng, có thể nới khi thiếu thời gian hoặc gặp từ quá dài
   subtitle_max_lines: 2       # số dòng tối đa mỗi phụ đề (vi.srt, en.srt)
-  subtitle_min_duration: 1.2  # mỗi phụ đề hiện ít nhất (giây); câu quá ngắn giờ thì chấp nhận dòng dài hơn
+  subtitle_min_duration: 1.2  # số giây tối thiểu mỗi phần khi chia câu, không kéo dài câu gốc

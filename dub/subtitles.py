@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import html
-import math
 import re
 from pathlib import Path
 
@@ -108,13 +107,15 @@ def write_srt(path, entries: list[tuple[float, float, str]]) -> None:
         text = (text or "").strip()
         if not text:
             continue
-        end = max(end, start + 0.3)
+        # Không kéo một câu ngắn sang câu kế tiếp khi ghi SRT.
+        end = max(end, start + 0.001)
         blocks.append(f"{len(blocks) + 1}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n")
     path.write_text("\n".join(blocks), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- tách câu dài thành nhiều phụ đề ngắn
 
+LAYOUT_VERSION = 2  # Chỉ làm mới khâu mix khi thay quy tắc trình bày SRT.
 _SENT_END = (".", "?", "!", "…")
 _CLAUSE_END = (",", ";", ":", "—", "–")
 _CLOSERS = "\"')]”’»"
@@ -127,34 +128,81 @@ _BREAK_BEFORE = {
 # Từ phải đi liền với từ phía sau: tránh để chúng nằm cuối dòng/cuối phụ đề
 _NO_BREAK_AFTER = {
     "các", "những", "một", "của", "cho", "với", "trong", "từ", "về", "là", "rất", "đã", "sẽ", "đang", "được",
-    "bị", "không", "cái", "mỗi", "mọi", "bên", "trên", "dưới",
+    "bị", "không", "cái", "mỗi", "mọi", "bên", "trên", "dưới", "vẫn", "chưa", "cũng", "từng", "vừa", "ở",
     "a", "an", "the", "of", "to", "for", "in", "on", "at", "by", "with", "from", "into", "as", "my", "your",
     "our", "their", "its", "is", "are", "was", "were", "be", "will", "can", "very",
 }
+# Các cặp thường gặp trong lời nói và video công nghệ. Dấu câu vẫn kết thúc cụm.
+_PAIRS = {
+    "chúng ta", "chúng tôi", "chúng mình", "các bạn", "có thể", "bởi vì", "thay vì", "so với",
+    "như vậy", "đầu tiên", "ví dụ", "thực tế", "hiện tại", "trước đây", "bây giờ", "thời gian",
+    "thời điểm", "bắt đầu", "kết thúc", "thay đổi", "sử dụng", "làm việc", "công việc", "vấn đề",
+    "giải pháp", "kết quả", "thị trường", "tuyển dụng", "công ty", "danh sách", "biểu đồ", "dữ liệu",
+    "thông tin", "phần mềm", "phần cứng", "mã nguồn", "công nghệ", "kỹ sư", "lập trình", "trình viên",
+    "hệ thống", "hệ điều", "điều hành", "ứng dụng", "công cụ", "mô hình", "ngôn ngữ", "máy tính",
+    "trí tuệ", "nhân tạo", "học máy", "học sâu", "tốc độ", "xử lý", "phát triển", "thiết kế",
+    "giọng nói", "lồng tiếng", "phụ đề", "phần trăm", "triệu đồng", "tỷ đồng", "tỷ lệ", "số liệu",
+    "huấn luyện", "trước khi", "sau khi", "phù hợp", "kế hoạch", "kinh tế", "xã hội", "giáo dục",
+    "such as", "as well", "more than", "less than", "at least", "up to", "per cent",
+}
+_UNITS = {
+    "%", "°c", "°f", "ms", "s", "hz", "khz", "mhz", "ghz", "kb", "mb", "gb", "tb", "w", "kw",
+    "mm", "cm", "m", "km", "km/h", "g", "kg", "ml", "l", "usd", "vnd", "đồng", "đô", "triệu",
+    "nghìn", "tỷ", "phần", "giây", "phút", "giờ", "ngày", "tuần", "tháng", "năm", "lần",
+    "percent", "million", "billion", "seconds", "minutes", "hours", "years",
+}
+_NUMBER = re.compile(r"[+-]?\d+(?:[.,:/]\d+)*%?")
 
 
 def _break_cost(tokens: list[str], i: int) -> float:
     """Chi phí ngắt ngay sau tokens[i]: rẻ nhất ở dấu kết câu, rồi dấu phẩy, rồi trước từ nối."""
     word = tokens[i].rstrip(_CLOSERS)
-    nxt = tokens[i + 1].lower().strip(_CLOSERS + "\"'(“‘«")
+    following = tokens[i + 1].lstrip("\"'([“‘«").rstrip(_CLOSERS + ".,!?…;:")
+    prev, nxt = word.lower(), following.lower()
+    if tokens[i + 1][0] in ",.;:!?…)]”»" or word in {"(", "[", "“", "«"}:
+        return 8.0
     if word.endswith(_SENT_END):
         return 0.0
     if word.endswith(_CLAUSE_END):
         return 0.15
+    if (f"{prev} {nxt}" in _PAIRS
+            or (_NUMBER.fullmatch(prev) and (nxt in _UNITS or _NUMBER.fullmatch(nxt)))
+            or (prev in {"phần", "hơn", "khoảng", "gần", "than", "about", "$"} and _NUMBER.fullmatch(nxt))
+            or (word[:1].isupper() and following[:1].isupper())):
+        return 6.0
+    if prev in _NO_BREAK_AFTER or prev in _BREAK_BEFORE:
+        return 2.5
     if nxt in _BREAK_BEFORE:
         return 0.45
-    if word.lower() in _NO_BREAK_AFTER:
-        return 2.0
     return 1.0
 
 
-def _partition(tokens: list[str], n: int, cap: int) -> list[list[str]]:
-    """Chia tokens thành n đoạn liền nhau (quy hoạch động): cân độ dài, ưu tiên ngắt ở dấu câu/từ nối,
-    và cố giữ mỗi đoạn không quá cap ký tự."""
+def _line_end(tokens: list[str], start: int, width: int) -> int:
+    """Vị trí sau từ cuối vừa dòng. Một từ quá dài vẫn chiếm trọn một dòng."""
+    used = len(tokens[start])
+    j = start + 1
+    while j < len(tokens) and used + 1 + len(tokens[j]) <= width:
+        used += 1 + len(tokens[j])
+        j += 1
+    return j
+
+
+def _partition(tokens: list[str], n: int, width: int, lines: int = 1) -> list[list[str]]:
+    """Chia thành n đoạn cân đối. Tính trước chỗ ngắt và sức chứa thật theo từng dòng."""
     total_tokens = len(tokens)
     n = max(1, min(n, total_tokens))
     if n == 1:
         return [list(tokens)]
+    breaks = [0.0] + [_break_cost(tokens, i) for i in range(total_tokens - 1)]
+    # Hai dòng 42 ký tự không nhất thiết chứa được 84 ký tự nếu không cắt đôi từ.
+    fits = []
+    for start in range(total_tokens):
+        j = start
+        for _ in range(lines):
+            if j == total_tokens:
+                break
+            j = _line_end(tokens, j, width)
+        fits.append(j)
     pre = [0]
     for tok in tokens:
         pre.append(pre[-1] + len(tok))
@@ -164,25 +212,20 @@ def _partition(tokens: list[str], n: int, cap: int) -> list[list[str]]:
 
     target = seg_len(0, total_tokens) / n
 
-    def seg_cost(a: int, b: int) -> float:
-        length = seg_len(a, b)
-        cost = 4.0 * ((length - target) / max(target, 1.0)) ** 2
-        if length > cap:
-            cost += 100.0 + (length - cap)
-        return cost
-
     inf = float("inf")
-    best = [[inf] * (total_tokens + 1) for _ in range(n + 1)]
+    best = [inf] * (total_tokens + 1)
     back = [[0] * (total_tokens + 1) for _ in range(n + 1)]
-    best[0][0] = 0.0
+    best[0] = 0.0
     for k in range(1, n + 1):
-        for j in range(k, total_tokens - (n - k) + 1):
-            for a in range(k - 1, j):
-                if best[k - 1][a] == inf:
-                    continue
-                cost = best[k - 1][a] + seg_cost(a, j) + (_break_cost(tokens, a - 1) if a > 0 else 0.0)
-                if cost < best[k][j]:
-                    best[k][j], back[k][j] = cost, a
+        nxt = [inf] * (total_tokens + 1)
+        for a in range(k - 1, total_tokens - (n - k)):
+            if best[a] == inf:
+                continue
+            for j in range(a + 1, min(fits[a], total_tokens - (n - k)) + 1):
+                cost = best[a] + breaks[a] + 4.0 * ((seg_len(a, j) - target) / target) ** 2
+                if cost < nxt[j]:
+                    nxt[j], back[k][j] = cost, a
+        best = nxt
     parts: list[list[str]] = []
     j = total_tokens
     for k in range(n, 0, -1):
@@ -194,13 +237,10 @@ def _partition(tokens: list[str], n: int, cap: int) -> list[list[str]]:
 
 def _greedy_lines(tokens: list[str], max_chars: int) -> int:
     """Số dòng tối thiểu (xếp tham lam) để mọi dòng không quá max_chars ký tự."""
-    lines, cur = 0, -1
-    for tok in tokens:
-        if cur >= 0 and cur + 1 + len(tok) <= max_chars:
-            cur += 1 + len(tok)
-        else:
-            lines += 1
-            cur = len(tok)
+    lines = cur = 0
+    while cur < len(tokens):
+        cur = _line_end(tokens, cur, max_chars)
+        lines += 1
     return lines
 
 
@@ -210,32 +250,33 @@ def wrap_lines(text: str, max_chars: int = 42) -> str:
     joined = " ".join(tokens)
     if len(joined) <= max_chars or len(tokens) < 2:
         return joined
-    n = max(2, math.ceil(len(joined) / max_chars))
-    parts = _partition(tokens, n, max_chars)
-    while n < len(tokens) and any(len(" ".join(p)) > max_chars for p in parts):
-        n += 1
-        parts = _partition(tokens, n, max_chars)
+    parts = _partition(tokens, _greedy_lines(tokens, max_chars), max_chars)
     return "\n".join(" ".join(p) for p in parts)
 
 
-def _needed_parts(tokens: list[str], max_chars: int, max_lines: int, limit: int) -> int:
-    """Số phụ đề ít nhất để mỗi phần xếp vừa max_lines dòng (không vượt limit)."""
-    cap = max_chars * max_lines
-    n = max(1, math.ceil(len(" ".join(tokens)) / cap))
-    while n < limit:
-        if all(_greedy_lines(p, max_chars) <= max_lines for p in _partition(tokens, n, cap)):
-            return n
-        n += 1
-    return max(1, limit)
+def _fit_width(tokens: list[str], width: int, lines: int) -> int:
+    """Nếu thiếu thời gian chuyển phụ đề, nới dòng ít nhất có thể để vẫn đủ chỗ."""
+    if _greedy_lines(tokens, width) <= lines:
+        return width
+    high = len(" ".join(tokens))
+    while width < high:
+        mid = (width + high) // 2
+        if _greedy_lines(tokens, mid) <= lines:
+            high = mid
+        else:
+            width = mid + 1
+    return width
 
 
-def _bounds(start: float, end: float, speech_end: float, weights: list[int]) -> list[float]:
+def _bounds(start: float, end: float, speech_end: float, weights: list[int], min_dur: float) -> list[float]:
     """Mốc chuyển giữa các phần, chia theo số ký tự trong lúc đang nói; phần cuối giữ tới end."""
     total = sum(w + 1 for w in weights)
     out, acc = [start], 0
-    for w in weights[:-1]:
+    for i, w in enumerate(weights[:-1], 1):
         acc += w + 1
-        out.append(round(start + (speech_end - start) * acc / total, 3))
+        ideal = start + (speech_end - start) * acc / total
+        latest = speech_end - (len(weights) - i) * min_dur
+        out.append(round(min(latest, max(out[-1] + min_dur, ideal)), 3))
     out.append(end)
     return out
 
@@ -243,19 +284,21 @@ def _bounds(start: float, end: float, speech_end: float, weights: list[int]) -> 
 def _plan_cues(start: float, end: float, speech_end: float | None, token_lists: list[list[str]],
                max_chars: int, max_lines: int, min_dur: float) -> tuple[list[float], list[list[list[str]]]]:
     """Chọn số phần chung cho mọi thứ tiếng (không phần nào hiện ngắn hơn min_dur) và chia câu."""
+    if max_chars < 1 or max_lines < 1 or min_dur < 0:
+        raise ValueError("Số dòng và số ký tự phải dương, thời lượng tối thiểu không được âm.")
     s_end = end if speech_end is None else max(start, min(end, float(speech_end)))
-    limit = min(len(t) for t in token_lists)
-    if min_dur > 0:
-        limit = min(limit, int((s_end - start) / min_dur + 1e-9))
-    limit = max(1, limit)
-    n = max(_needed_parts(t, max_chars, max_lines, limit) for t in token_lists)
-    cap = max_chars * max_lines
-    while True:
-        parts = [_partition(t, n, cap) for t in token_lists]
-        bounds = _bounds(start, end, s_end, [len(" ".join(p)) for p in parts[0]])
-        if n == 1 or all(b - a >= min_dur - 1e-6 for a, b in zip(bounds, bounds[1:])):
-            return bounds, parts
-        n -= 1
+    # SRT chỉ chính xác tới mili giây, kể cả khi tắt giới hạn thời lượng.
+    min_dur = max(0.001, min_dur)
+    limit = min(min(map(len, token_lists)), int((s_end - start) / min_dur + 1e-9))
+    needed = max((_greedy_lines(t, max_chars) + max_lines - 1) // max_lines for t in token_lists)
+    n = max(1, min(needed, limit))
+    parts = [_partition(t, n, _fit_width(t, max_chars, n * max_lines), max_lines) for t in token_lists]
+    bounds = _bounds(start, end, s_end, [len(" ".join(p)) for p in parts[0]], min_dur)
+    return bounds, parts
+
+
+def _wrap_part(tokens: list[str], max_chars: int, max_lines: int) -> str:
+    return wrap_lines(" ".join(tokens), _fit_width(tokens, max_chars, max_lines))
 
 
 def split_cue(start: float, end: float, text: str, max_chars: int = 42, max_lines: int = 2,
@@ -268,7 +311,7 @@ def split_cue(start: float, end: float, text: str, max_chars: int = 42, max_line
     if not tokens:
         return []
     bounds, (parts,) = _plan_cues(start, end, speech_end, [tokens], max_chars, max_lines, min_dur)
-    return [(bounds[k], bounds[k + 1], wrap_lines(" ".join(p), max_chars)) for k, p in enumerate(parts)]
+    return [(bounds[k], bounds[k + 1], _wrap_part(p, max_chars, max_lines)) for k, p in enumerate(parts)]
 
 
 def split_bilingual_cue(start: float, end: float, vi: str, en: str, max_chars: int = 42, lines_per_lang: int = 1,
@@ -283,6 +326,6 @@ def split_bilingual_cue(start: float, end: float, vi: str, en: str, max_chars: i
     bounds, (vi_parts, en_parts) = _plan_cues(start, end, speech_end, [vi_tokens, en_tokens],
                                               max_chars, lines_per_lang, min_dur)
     return [
-        (bounds[k], bounds[k + 1], wrap_lines(" ".join(v), max_chars), wrap_lines(" ".join(e), max_chars))
+        (bounds[k], bounds[k + 1], _wrap_part(v, max_chars, lines_per_lang), _wrap_part(e, max_chars, lines_per_lang))
         for k, (v, e) in enumerate(zip(vi_parts, en_parts))
     ]

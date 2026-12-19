@@ -77,6 +77,9 @@ def test_web_ui_endpoints_and_preview_mix(tmp_path):
     # Trang chủ HTML
     r_idx = client.get("/")
     assert r_idx.status_code == 200 and "VietDub Studio" in r_idx.text
+    # Hai lối vào biên tập luôn có trong Studio, kể cả khi chưa có báo cáo QC.
+    assert r_idx.text.count('aria-controls="tab-sentences"') == 2
+    assert 'aria-controls="qcFixPanel"' in r_idx.text and "Sửa bằng AI" in r_idx.text
 
     # Bootstrap & danh sách dự án
     r_boot = client.get("/api/bootstrap")
@@ -234,8 +237,15 @@ def test_web_qc_fix_prompt_and_apply_partial_endpoints(tmp_path):
     cfg_file.write_text("work_dir: work\nmode: long_tieng\n", encoding="utf-8")
     client = TestClient(create_app(config_path=cfg_file, root=tmp_path))
 
-    legacy = client.get(f"/api/project/{vid}").json()["rows"]
-    assert [r["passed"] for r in legacy] == [False, True]
+    # Tạo MP4 không xóa cảnh báo và việc chỉ mở bảng không tạo lại yêu cầu sửa lời.
+    for exported in (False, True):
+        if exported:
+            (w / "out/dubbed.mp4").write_bytes(b"mp4")
+        project = client.get(f"/api/project/{vid}").json()
+        assert project["flags"]["has_dubbed"] is exported
+        assert [r["passed"] for r in project["rows"]] == [False, True]
+        assert [r["id"] for r in project["rows"] if r["manual_review"]] == [1]
+        assert client.get("/api/bootstrap").json()["projects"][0]["qc_failed"] == 1
     assert client.get(f"/api/project/{vid}/qc-fix-prompt").status_code == 405
     assert not (w / "manual/qc_request.json").exists()
     r_pr = client.post(f"/api/project/{vid}/qc-fix-prompt", json={})

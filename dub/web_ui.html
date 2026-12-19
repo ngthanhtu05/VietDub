@@ -120,6 +120,17 @@
   .tab {height:53px;font-size:14px;color:var(--text-secondary);position:relative}
   .tab.active,.tab:hover {color:var(--accent)}
   .tab.active::after {content:"";position:absolute;inset:auto 0 0;height:3px;background:var(--accent);border-radius:4px 4px 0 0}
+  .workflow {list-style:none;margin:0 0 15px;padding:0;display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--text-secondary);font-weight:500}
+  .workflow li,.workflow button {display:flex;align-items:center;gap:7px;white-space:nowrap}
+  .workflow li:not(:last-child) {flex:1}
+  .workflow li:not(:last-child)::after {content:"";flex:1;border-top:1px solid #cdd0de}
+  .workflow .step-no {display:grid;place-items:center;width:21px;height:21px;border-radius:50%;border:1px solid #cdd0de;font-size:11px}
+  .workflow [aria-current] {color:var(--deep);font-weight:650}
+  .workflow [aria-current] .step-no {background:var(--accent);border-color:var(--accent);color:white}
+  .workflow button {color:var(--deep);font-weight:650;border-radius:6px}
+  .workflow button:hover {text-decoration:underline}
+  .workflow .step-count {font-size:12px;color:var(--warn-text)}
+  .workflow .step-count:empty {display:none}
   .content {flex:1;overflow:auto;padding:clamp(16px,1.65vw,28px) var(--space)}
   .container {max-width:1480px;margin:0 auto}
   .grid-overview {display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,30%,395px);gap:clamp(16px,1.55vw,26px);align-items:start}
@@ -266,7 +277,12 @@
   .card-footer {border-top:1px solid var(--border);margin-top:19px;padding-top:18px}
   .toolbar-sticky {display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;position:sticky;top:calc(-1 * clamp(16px,1.65vw,28px));z-index:2;background:white;padding:13px 17px;border-bottom:1px solid var(--border)}
   #tab-sentences .card {padding:0}
-  #qcFixPanel {margin:14px}
+  #qcFixPanel {margin:14px;padding:16px;border:1px solid var(--accent-border);border-radius:10px;background:var(--bg-input);font-size:13px;line-height:1.5}
+  #btnToggleQcFix[aria-expanded=true] {box-shadow:inset 0 0 0 1px var(--accent)}
+  #editEmpty {padding:36px 16px;text-align:center}
+  #editEmpty p {margin:8px auto 16px;color:var(--text-secondary)}
+  #filterGroup {flex-wrap:wrap;overflow:visible}
+  #filterGroup .seg-btn {flex:auto}
   .toolbar-sticky .seg-count {background:#e6e7f1;padding:1px 5px}
   .active .seg-count {background:var(--soft);color:var(--deep)}
   .table-wrap,.ipa-table-wrap {overflow:auto;border-radius:0 0 16px 16px}
@@ -327,6 +343,8 @@
     .header-actions {gap:10px}
   }
   @media (max-width:940px) {
+    .workflow {gap:6px;font-size:12px}
+    .workflow li,.workflow button {gap:5px}
     .grid-2 {grid-template-columns:1fr}
     .grid-overview {grid-template-columns:minmax(0,1fr) 322px}
     .mixer {padding:15px}
@@ -336,6 +354,8 @@
     .icon-btn.play {width:37px;height:37px}
   }
   @media (max-width:770px) {
+    .workflow {display:grid;grid-template-columns:repeat(3,1fr);gap:9px 4px}
+    .workflow li::after {display:none}
     :root {--space:14px}
     .grid-overview {grid-template-columns:minmax(0,1fr)}
     header {min-height:73px;gap:10px;padding-top:0}
@@ -363,7 +383,13 @@
   }
   @media (max-width:500px) {
     .tab .ic,#jobLabel,.header-actions:has(#jobState.pill-warn) #downloadVideo {display:none}
-    .tabs-bar {gap:17px}
+    .tabs-bar {justify-content:space-between;gap:6px}
+    .workflow {font-size:11.5px}
+    .workflow .step-no {width:16px;height:16px;font-size:10px}
+    .workflow li,.workflow button {gap:3px}
+    .toolbar-sticky .btn-sm,#filterGroup .seg-btn {font-size:12px;padding:6px;gap:4px}
+    .toolbar-sticky .btn-sm .ic {display:none}
+    .toolbar-sticky>.row {gap:6px}
     .tab {font-size:12px}
     .tab-badge {padding:1px 4px;font-size:10px}
     .controls {grid-template-columns:1fr auto auto;gap:4px}
@@ -490,14 +516,14 @@
       </div>
     </header>
     <nav class="tabs-bar" aria-label="Công cụ dự án" hidden>
-      <button class="tab active" data-tab="overview" onclick="switchTab('overview')"><svg class="ic" aria-hidden="true"><use href="#i-wave"/></svg> Phòng thu</button>
-      <button class="tab" data-tab="sentences" onclick="switchTab('sentences')">
-        <svg class="ic" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 11h4m3 0h5M6 15h7m3 0h2"/></svg>
-        Lời thoại &amp; QC <span class="tab-badge" id="badgeQC" style="display:none"></span>
-      </button>
+      <button class="tab active" data-tab="overview" aria-current="page" onclick="switchTab('overview')"><svg class="ic" aria-hidden="true"><use href="#i-wave"/></svg> Phòng thu</button>
       <button class="tab" data-tab="manual" onclick="switchTab('manual')">
         <svg class="ic" viewBox="0 0 24 24"><path d="M2 5h12M8 2v3M5 8l6 6m-7 0q6-4 8-9m0 16 5-12 5 12m-8-4h6"/></svg>
         Dịch &amp; IPA <span class="tab-badge" id="badgeIPA" style="display:none"></span>
+      </button>
+      <button class="tab" data-tab="sentences" onclick="switchTab('sentences')" aria-controls="tab-sentences">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15zM13 20h8"/></svg>
+        Biên tập <span class="tab-badge is-warn" id="badgeQC" hidden></span>
       </button>
     </nav>
     <div class="content" id="tab-overview">
@@ -509,6 +535,14 @@
           <button class="btn btn-primary" onclick="openNew()"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Dự án mới</button>
         </div>
         <div id="overviewBody" style="display:none">
+          <ol class="workflow" aria-label="Tiến độ dự án">
+            <li><span class="step-no">1</span>Nhập video</li>
+            <li><span class="step-no">2</span>Nhận diện</li>
+            <li><span class="step-no">3</span>Dịch lời</li>
+            <li><span class="step-no">4</span>Tạo giọng</li>
+            <li><button id="editStep" onclick="openEditor()" aria-controls="tab-sentences"><span class="step-no">5</span>Biên tập<span class="step-count" id="editCount"></span></button></li>
+            <li><span class="step-no">6</span>Xuất MP4</li>
+          </ol>
           <div id="nextStepBanner" style="display:none"></div>
           <div class="grid-overview">
             <div class="studio">
@@ -615,15 +649,20 @@
         </div>
       </div>
     </div>
-    <!-- ============ TAB 2: TRANSCRIPT & QC EDITOR ============ -->
+    <!-- Biên tập lời thoại và kiểm tra chất lượng -->
     <div class="content" id="tab-sentences" style="display:none">
       <div class="container">
-        <div class="card" style="margin-bottom:0">
+        <section class="card" id="editEmpty" hidden>
+          <h2>Chưa có bản dịch để biên tập</h2>
+          <p>Nhập bản dịch để chỉnh từng câu. Sau khi tạo giọng, bạn có thể nghe và kiểm tra âm thanh.</p>
+          <button class="btn btn-primary btn-sm" onclick="switchTab('manual')">Mở Dịch &amp; IPA</button>
+        </section>
+        <div class="card" id="editor">
           <div class="toolbar-sticky">
             <div class="row" style="flex:1;min-width:0">
-              <div class="segmented" role="tablist" aria-label="Bộ lọc câu">
+              <div class="segmented" id="filterGroup" role="group" aria-label="Bộ lọc câu">
                 <button class="seg-btn active" id="flt-all" onclick="setFilter('all')">Tất cả <span class="seg-count" id="cnt-all">0</span></button>
-                <button class="seg-btn" id="flt-flagged" onclick="setFilter('flagged')">Cần xem lại <span class="seg-count" id="cnt-flagged">0</span></button>
+                <button class="seg-btn" id="flt-flagged" onclick="setFilter('flagged')">Cần nghe lại <span class="seg-count" id="cnt-flagged">0</span></button>
                 <button class="seg-btn" id="flt-meaning" onclick="setFilter('meaning')">Đối chiếu dịch <span class="seg-count" id="cnt-meaning">0</span></button>
               </div>
               <details class="more" id="moreFilters">
@@ -632,18 +671,18 @@
               </details>
               <div class="search-wrap" style="flex:1;min-width:150px;max-width:220px">
                 <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-                <input id="sentSearch" type="search" placeholder="Tìm EN, VI hoặc #ID..." oninput="renderSentences()" />
+                <input id="sentSearch" type="search" aria-label="Tìm lời thoại hoặc mã câu" placeholder="Tìm lời thoại hoặc #ID" oninput="renderSentences()" />
               </div>
               <span id="sentCountLbl" class="dim num" style="font-size:12px;white-space:nowrap"></span>
             </div>
 
             <div class="row" style="flex:0 1 auto">
               <span id="unsavedPill" class="pill pill-warn" style="display:none">0 câu chưa lưu</span>
-              <button class="btn btn-accent-soft btn-sm" id="btnToggleQcFix" onclick="toggleQcFixPanel()" title="Mở bảng sửa câu và nhập phản hồi">
+              <button class="btn btn-accent-soft btn-sm" id="btnToggleQcFix" onclick="toggleQcFixPanel()" aria-expanded="false" aria-controls="qcFixPanel" title="Tạo prompt sửa lời với ChatGPT hoặc Claude">
                 <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>
-                Sửa nhanh QC <span class="seg-count" id="qcFixBtnCount" style="display:none">0</span>
+                Sửa bằng AI
               </button>
-              <button class="btn btn-secondary btn-sm" onclick="saveSentences(false)">Lưu sửa đổi</button>
+              <button class="btn btn-secondary btn-sm" onclick="saveSentences(false)" title="Lưu lời và ngữ điệu đã sửa (Ctrl+S)">Lưu sửa đổi</button>
               <button class="btn btn-primary btn-sm" onclick="saveSentences(true)">
                 <svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                 Dựng lại video
@@ -651,54 +690,55 @@
             </div>
           </div>
 
-          <!-- 1-Click LLM QC Repair Drawer -->
-          <div id="qcFixPanel" style="display:none;margin-bottom:12px;padding:12px 14px;border-radius:10px;background:var(--bg-input);border:1px solid var(--accent-border)">
+          <section id="qcFixPanel" hidden aria-labelledby="qcFixTitle">
             <div class="row-between" style="margin-bottom:10px">
-              <div>
-                <div style="font-weight:700;font-size:13px;color:var(--text-primary)">③ Biên tập sau khi nghe · Tùy chọn</div>
-                <div class="dim" style="font-size:11.5px;margin-top:2px">VietDub chỉ chọn lỗi cần sửa lời sau khi căn giờ. Có thể thêm ID đã nghe và xác nhận, cách nhau bằng dấu phẩy.</div>
+              <div class="grow">
+                <h3 id="qcFixTitle">Sửa lời với ChatGPT hoặc Claude</h3>
+                <p id="qcFixHint" class="muted"></p>
               </div>
               <button class="btn btn-ghost btn-xs" onclick="toggleQcFixPanel(false)">Đóng</button>
             </div>
-            <div class="review-options">
-              <label>Sai nội dung<input type="text" id="qcContent" placeholder="Ví dụ 3, 12"></label>
-              <label>Thiếu tự nhiên<input type="text" id="qcNatural" placeholder="ID câu"></label>
-              <label>Sai phát âm<input type="text" id="qcPronunciation" placeholder="ID câu"></label>
-            </div>
-            <div class="grid-2" style="gap:12px">
-              <div>
-                <div class="field-label">
-                  <span>1. Prompt sửa câu trượt QC <span class="dim num" id="qcFixStats"></span></span>
-                  <button class="btn btn-secondary btn-xs" id="btnCopyQcPrompt" onclick="loadAndCopyQcPrompt(this)">
-                    <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                    Tạo và sao chép prompt
-                  </button>
-                </div>
-                <textarea id="qcFixPromptBox" rows="6" readonly class="mono" style="font-size:11.5px" placeholder="Bấm 'Tạo và sao chép prompt' để lấy các câu cần sửa."></textarea>
+            <div id="qcFixForm">
+              <div class="review-options">
+                <label>Sai nội dung<input type="text" id="qcContent" placeholder="Ví dụ 3, 12"></label>
+                <label>Thiếu tự nhiên<input type="text" id="qcNatural" placeholder="ID câu"></label>
+                <label>Sai phát âm<input type="text" id="qcPronunciation" placeholder="ID câu"></label>
               </div>
-              <div>
-                <div class="field-label">
-                  <span>2. Dán JSON đã sửa</span>
-                  <div class="row">
-                    <button class="btn btn-primary btn-sm" onclick="applyQcFix(true)">Áp dụng và kiểm tra lại</button>
-                    <details class="more">
-                      <summary class="btn btn-secondary btn-sm" aria-label="Tùy chọn sửa QC" title="Tùy chọn sửa QC">•••</summary>
-                      <button class="btn btn-secondary btn-sm" onclick="applyQcFix(false)">Chỉ gộp JSON</button>
-                    </details>
+              <div class="grid-2" style="gap:12px">
+                <div>
+                  <div class="field-label">
+                    <label for="qcFixPromptBox">1. Prompt sửa lời <span class="dim num" id="qcFixStats"></span></label>
+                    <button class="btn btn-secondary btn-xs" id="btnCopyQcPrompt" onclick="loadAndCopyQcPrompt(this)">
+                      <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      Tạo và sao chép prompt
+                    </button>
                   </div>
+                  <textarea id="qcFixPromptBox" rows="6" readonly class="mono" style="font-size:11.5px" placeholder="Bấm 'Tạo và sao chép prompt' để lấy các câu cần sửa."></textarea>
                 </div>
-                <textarea id="qcFixReplyBox" rows="6" class="mono" style="font-size:11.5px" oninput="state.qcFixDirty=true" placeholder='Dán JSON chứa request_id, phonemes và sentences…'></textarea>
+                <div>
+                  <div class="field-label">
+                    <label for="qcFixReplyBox">2. Dán JSON đã sửa</label>
+                    <div class="row">
+                      <button class="btn btn-primary btn-sm" onclick="applyQcFix(true)">Áp dụng và kiểm tra lại</button>
+                      <details class="more">
+                        <summary class="btn btn-secondary btn-sm" aria-label="Tùy chọn sửa QC" title="Tùy chọn sửa QC">•••</summary>
+                        <button class="btn btn-secondary btn-sm" onclick="applyQcFix(false)">Chỉ gộp JSON</button>
+                      </details>
+                    </div>
+                  </div>
+                  <textarea id="qcFixReplyBox" rows="6" class="mono" style="font-size:11.5px" oninput="state.qcFixDirty=true" placeholder='Dán JSON chứa request_id, phonemes và sentences…'></textarea>
+                </div>
               </div>
             </div>
-          </div>
+          </section>
 
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th style="width:68px">ID</th>
-                  <th style="width:120px">Mốc &amp; Audio</th>
-                  <th style="width:176px">Chỉ số QC</th>
+                  <th style="width:120px">Nghe lại</th>
+                  <th style="width:176px">QC &amp; ngữ điệu</th>
                   <th style="width:32%">Câu gốc (EN)</th>
                   <th>Lời lồng tiếng (VI)</th>
                 </tr>
@@ -710,7 +750,7 @@
       </div>
     </div>
 
-    <!-- ============ TAB 3: MANUAL TRANSLATION & IPA AUDIT ============ -->
+    <!-- Dịch và phát âm -->
     <div class="content" id="tab-manual" style="display:none">
       <div class="container">
         <details class="card optional-review" id="sourcePanel" hidden>
@@ -985,7 +1025,12 @@ function switchTab(name){
   }
   if(name !== 'sentences') stopLineAudio();
   state.tab = name;
-  document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.tab === name));
+  document.querySelectorAll('.tab').forEach(el => {
+    const active = el.dataset.tab === name;
+    el.classList.toggle('active', active);
+    if(active) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  });
   ['overview','sentences','manual'].forEach(t => {
     byId('tab-'+t).style.display = (t === name ? 'block' : 'none');
   });
@@ -1210,7 +1255,10 @@ function renderProjects(){
   }
   box.innerHTML = list.map(p => {
     const current = p.id === state.curId;
-    const caption = p.needs_export ? 'Cần xuất lại' : p.has_dubbed ? (p.qc_pass_rate == null ? 'MP4' : 'QC ' + p.qc_pass_rate + '%') : p.has_translated ? 'Chờ đọc' : 'Chờ dịch';
+    const caption = p.has_dubbed ? (p.qc_pass_rate == null ? 'MP4' : 'QC ' + p.qc_pass_rate + '%')
+      : p.qc_failed ? p.qc_failed + ' câu cần nghe lại'
+      : p.needs_export ? 'Cần xuất lại' : p.qc_pass_rate != null ? 'Chờ xuất'
+      : p.has_translated ? 'Chờ đọc' : 'Chờ dịch';
     const key = 'thumb-' + p.id;
     return `
       <div class="proj-item ${current ? 'active' : ''}" data-vid="${esc(p.id)}">
@@ -1338,20 +1386,38 @@ function updateStageVideo(p){
   syncPlayback();
 }
 
-function updateTabBadges(p){
-  const qcFlagged = (p.rows || []).filter(r => r.manual_review).length;
-  const bQC = byId('badgeQC');
-  if(p.qc && (p.rows || []).length){
-    bQC.style.display = 'inline-block';
-    bQC.textContent = qcFlagged > 0 ? String(qcFlagged) : 'OK';
-    bQC.className = 'tab-badge ' + (qcFlagged > 0 ? 'is-warn' : 'is-ok');
-  } else {
-    bQC.style.display = 'none';
-  }
+function projectStep(p){
+  if(p.source_mismatch || p.pending_ids?.length) return 3;
+  if(p.waiting_source) return 2;
+  if(p.flags?.has_dubbed) return 6;
+  if(p.qc) return 5;
+  if(p.rows?.length) return 4;
+  if(p.prompt_text || p.source_rows?.length) return 3;
+  return p.has_source_audio ? 2 : 1;
+}
+
+function updateNavigation(p){
+  const step = projectStep(p);
+  document.querySelectorAll('.workflow li').forEach((item,i) => {
+    if(i + 1 === step) item.setAttribute('aria-current','step');
+    else item.removeAttribute('aria-current');
+  });
+  // Chỉ đếm những câu xuất hiện khi mở bộ lọc nghe lại, kể cả sau khi xuất.
+  const flagged = (p.rows || []).filter(r => r.manual_review).length;
+  byId('badgeQC').hidden = !flagged;
+  byId('badgeQC').textContent = flagged || '';
+  byId('editCount').textContent = flagged ? '(' + flagged + ')' : '';
+  byId('editStep').title = byId('badgeQC').title = flagged ? flagged + ' câu cần nghe lại' : 'Mở bảng lời thoại';
+  byId('editor').hidden = !p.rows?.length;
+  byId('editEmpty').hidden = !byId('editor').hidden;
+  byId('qcFixForm').hidden = !p.qc;
+  byId('qcFixHint').textContent = !p.qc
+    ? 'Bạn có thể sửa từng câu trong bảng. Chọn Dựng lại video để tạo giọng và kiểm tra âm thanh trước khi tạo prompt.'
+    : 'Prompt chỉ lấy các câu cần viết lại. Để thêm câu bạn đã nghe, nhập ID bên dưới, cách nhau bằng dấu phẩy.';
 
   const ipaFlagged = p.terms_audit?.flagged ?? 0;
   const bIPA = byId('badgeIPA');
-  if(p.waiting_source || p.source_mismatch || (p.prompt_text && !(p.rows || []).length)){
+  if(p.waiting_source || p.source_mismatch || p.pending_ids?.length || (p.prompt_text && !p.rows?.length)){
     bIPA.style.display = 'inline-block';
     bIPA.textContent = p.waiting_source ? 'Duyệt lời' : 'Chờ dán';
     bIPA.className = 'tab-badge is-info';
@@ -1366,7 +1432,7 @@ function updateTabBadges(p){
 
 function renderNextStepBanner(p){
   const box = byId('nextStepBanner');
-  if(p.source_mismatch){
+  if(p.source_mismatch || p.pending_ids?.length){
     box.style.display = 'flex';
     box.className = 'banner';
     const n = p.pending_ids?.length;
@@ -1388,11 +1454,11 @@ function renderNextStepBanner(p){
         <span><b>Prompt dịch đã sẵn sàng.</b> Sao chép prompt sang ChatGPT hoặc Claude rồi dán kết quả vào Dịch &amp; IPA.</span>
       </div>
       <button class="btn btn-primary btn-sm" onclick="switchTab('manual')">Mở Dịch &amp; IPA</button>`;
-  } else if(p.qc?.failed && !p.flags?.has_dubbed){
+  } else if(p.qc && p.rows?.some(r => r.manual_review) && !p.flags?.has_dubbed){
     box.style.display = 'flex';
     box.className = 'banner';
-    box.innerHTML = '<span>Đã căn giờ. Còn ' + Number(p.qc.failed) + ' câu cần kiểm tra.</span>' +
-      '<button class="btn btn-primary btn-sm" onclick="jumpToSentences(\'flagged\');toggleQcFixPanel(true)">③ Xem và sửa lời</button>' +
+    box.innerHTML = '<span>Nghe lại các câu được đánh dấu trước khi xuất video.</span>' +
+      '<button class="btn btn-primary btn-sm" onclick="openEditor()">Mở Biên tập</button>' +
       '<button class="btn btn-secondary btn-sm" onclick="saveConfig(\'run\')">Giữ lời và xuất MP4</button>';
   } else if((p.rows || []).length && !p.flags?.has_dubbed){
     box.style.display = 'flex';
@@ -1430,7 +1496,7 @@ async function selectProject(vid, opts={}){
     state.filter = state.ipaFilter = 'all';
     byId('technical').open = false;
     byId('ipaPanel').open = false;
-    byId('qcFixPanel').style.display = 'none';
+    toggleQcFixPanel(false);
     document.querySelectorAll('.content').forEach(tab => tab.scrollTop = 0);
   }
   state.curId = vid;
@@ -1455,7 +1521,7 @@ async function selectProject(vid, opts={}){
   const item = state.projects.find(project => project.id === vid);
   if(item) Object.assign(item, {
     has_dubbed: p.flags.has_dubbed, needs_export: p.flags.needs_export,
-    has_translated: !!p.rows?.length, qc_pass_rate: p.qc?.pass_rate
+    has_translated: !!p.rows?.length, qc_pass_rate: p.qc?.pass_rate, qc_failed: p.qc?.failed
   });
   byId('btnPreviewMix').disabled = !p.flags.has_voice_track;
   if(!sameProject || !p.flags.has_voice_track){
@@ -1506,7 +1572,7 @@ async function selectProject(vid, opts={}){
   const ta = p.terms_audit;
   const metrics = [
     ['<svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>', 'Câu đạt QC', qc ? qc.pass_rate + '%' : '—',
-      qc ? `${qc.passed}/${qc.total} câu đạt · ${qc.failed} lỗi` : 'Chưa có kết quả',
+      qc ? `${qc.passed}/${qc.total} câu đạt · ${qc.failed} câu cần kiểm tra` : 'Chưa có kết quả',
       "jumpToSentences('flagged')", `${qc?.overlap_count ?? 0} câu chồng lấn. Xem câu cần kiểm tra`],
     ['<svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>', 'Thuật ngữ IPA', ta ? ta.total_terms : '—',
       ta ? `${ta.flagged} mục cần kiểm tra` : 'Chưa kiểm tra', 'jumpToIpa()', 'Mở bảng phát âm IPA']
@@ -1529,16 +1595,21 @@ async function selectProject(vid, opts={}){
 
   byId('metricCards').innerHTML = cards(metrics);
   byId('techCards').innerHTML = cards(technical);
-  updateTabBadges(p);
+  updateNavigation(p);
   renderNextStepBanner(p);
   renderSentences();
   renderManual({savedReply, savedPhonemes});
 }
 
+function openEditor(){
+  jumpToSentences(state.proj?.rows?.some(r => r.manual_review) ? 'flagged' : 'all');
+}
+
 function jumpToSentences(flt){
-  state.filter = flt;
+  byId('sentSearch').value = '';
   switchTab('sentences');
-  renderSentences();
+  setFilter(flt);
+  byId('flt-'+flt).focus({preventScroll:true});
 }
 function jumpToIpa(){
   state.ipaFilter = (state.proj?.terms_audit?.flagged > 0) ? 'flagged' : 'all';
@@ -1548,9 +1619,11 @@ function jumpToIpa(){
   byId('termsSummary').scrollIntoView({block:'center'});
 }
 
-/* ================= TAB 2: SENTENCES & QC ================= */
+/* ================= SENTENCES & QC ================= */
 function setFilter(f){
   state.filter = f;
+  byId('moreFilters').open = false;
+  byId('tab-sentences').scrollTop = 0;
   renderSentences();
 }
 
@@ -1628,13 +1701,9 @@ function renderSentences(){
   const borrowed = state.filter === 'borrowed';
   byId('moreFilters').classList.toggle('filtered', borrowed);
   byId('filterTitle').textContent = borrowed ? 'Mượn nhịp · ' + borrowedCount : 'Lọc thêm';
-  const qcFixCnt = byId('qcFixBtnCount');
-  if(qcFixCnt){
-    qcFixCnt.textContent = flaggedCount;
-    qcFixCnt.style.display = flaggedCount > 0 ? 'inline-block' : 'none';
-  }
   ['all','flagged','meaning','borrowed'].forEach(k => {
     byId('flt-'+k).classList.toggle('active', state.filter === k);
+    byId('flt-'+k).setAttribute('aria-pressed', String(state.filter === k));
   });
 
   const q = (byId('sentSearch').value || '').trim().toLowerCase();
@@ -1643,6 +1712,7 @@ function renderSentences(){
     if(state.filter === 'meaning' && !r.fidelity_issues?.length) return false;
     if(state.filter === 'borrowed' && Math.abs(r.borrowed_sec || 0) < 0.08) return false;
     if(!q) return true;
+    if(/^#\d+$/.test(q)) return r.id === Number(q.slice(1));
     return ('#' + r.id).includes(q)
       || (r.en || '').toLowerCase().includes(q)
       || (r.vi || '').toLowerCase().includes(q)
@@ -1652,7 +1722,11 @@ function renderSentences(){
   byId('sentCountLbl').textContent = `${rows.length} / ${allRows.length} câu`;
   const tbody = byId('sentTableBody');
   if(!rows.length){
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:34px;color:var(--text-tertiary)">Không có câu thoại nào phù hợp bộ lọc hiện tại.</td></tr>`;
+    const msg = !q && state.filter === 'flagged'
+      ? (p.qc ? 'Không còn câu cần nghe lại.' : 'Chưa có kết quả kiểm tra âm thanh.')
+      : 'Không có câu phù hợp.';
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:32px">${msg}
+      <button class="btn btn-accent-soft btn-sm" onclick="jumpToSentences('all')">Xem tất cả</button></td></tr>`;
     return;
   }
 
@@ -1693,7 +1767,7 @@ function renderSentences(){
         </td>
         <td><div class="en-text">${esc(r.en)}</div></td>
         <td>
-          <textarea class="vi-edit ${isDirty ? 'is-dirty' : ''}" rows="${Math.max(2, Math.min(6, Math.ceil((val.length || 1) / 44)))}" data-sid="${r.id}" oninput="onEditSentence(${r.id}, this)">${esc(val)}</textarea>
+          <textarea class="vi-edit ${isDirty ? 'is-dirty' : ''}" aria-label="Lời Việt câu ${r.id}" rows="${Math.max(2, Math.min(6, Math.ceil((val.length || 1) / 44)))}" data-sid="${r.id}" oninput="onEditSentence(${r.id}, this)">${esc(val)}</textarea>
           ${r.spoken_vi && r.spoken_vi !== r.vi ? '<div class="dim">Bản đọc · ' + esc(r.spoken_vi) + '</div>' : ''}
           ${meaning}
         </td>
@@ -1736,7 +1810,7 @@ function playLine(id, btn){
   a.play().catch(e => { stopLineAudio(); toast('Không phát được audio: ' + e.message, false); });
 }
 
-/* ================= TAB 3: MANUAL & IPA ================= */
+/* ================= MANUAL & IPA ================= */
 function setIpaFilter(f){
   state.ipaFilter = f;
   renderTerms();
@@ -2099,7 +2173,7 @@ async function previewMix(){
 }
 
 async function saveSentences(andRun){
-  if(!state.curId) return;
+  if(!state.curId || !state.proj?.rows?.length) return;
   const project = state.curId;
   const updates = {...state.edits}, deliveries = {...state.deliveryEdits};
   try{
@@ -2122,9 +2196,10 @@ async function saveSentences(andRun){
 
 function toggleQcFixPanel(force){
   const panel = byId('qcFixPanel');
-  if(!panel) return;
-  const show = (typeof force === 'boolean') ? force : (panel.style.display === 'none');
-  panel.style.display = show ? 'block' : 'none';
+  const show = force ?? panel.hidden;
+  panel.hidden = !show;
+  byId('btnToggleQcFix').setAttribute('aria-expanded', String(show));
+  if(show) byId('tab-sentences').scrollTop = 0;
 }
 
 async function loadQcFixPrompt(){
@@ -2178,7 +2253,7 @@ async function applyQcFix(andRun){
     if(project !== state.curId) return;
     state.qcFixDirty = false;
     byId('qcFixPromptBox').value = byId('qcFixStats').textContent = '';
-    byId('qcFixPanel').style.display = 'none';
+    toggleQcFixPanel(false);
     for(const input of document.querySelectorAll('.review-options input')) input.value = '';
     byId('qcFixReplyBox').value = '';
     const extraIpa = res.phonemes_added ? ` + ${res.phonemes_added} IPA` : '';

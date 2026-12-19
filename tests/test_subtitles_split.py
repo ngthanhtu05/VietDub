@@ -1,5 +1,8 @@
 import re
 
+import pytest
+
+from dub import cli, subtitles
 from dub.mix import subtitle_entries, write_subtitle_files
 from dub.subtitles import split_bilingual_cue, split_cue, wrap_lines
 
@@ -38,6 +41,69 @@ def test_wrap_lines_balances_and_prefers_punctuation():
     text = "Trên máy mình chạy ngon lành, nhưng máy bạn thì chưa chắc."
     assert wrap_lines(text, max_chars=42) == "Trên máy mình chạy ngon lành,\nnhưng máy bạn thì chưa chắc."
     assert wrap_lines("Xin chào các bạn.", max_chars=42) == "Xin chào các bạn."
+
+
+@pytest.mark.parametrize("text, width, phrase", [
+    ("Số tin tuyển dụng ngành phần mềm vẫn ít hơn trên 1 phần 4.", 42, "phần mềm"),
+    ("Và chúng ta không nên chờ thị trường quay lại như trước.", 42, "thị trường"),
+    ("Mình cũng sẽ thôi sưu tầm danh sách những prompt thần kỳ.", 42, "danh sách"),
+    ("Tại thành phố Hà Nội có nhiều hồ.", 22, "Hà Nội"),
+    ("Tệp dữ liệu này nặng 1,5 GB sau khi nén và tải về.", 31, "1,5 GB"),
+    ("Tỷ lệ đã giảm 1 phần 4 ngay trong năm nay.", 25, "1 phần 4"),
+    ("It needs 500 MB of free storage.", 19, "500 MB"),
+])
+def test_natural_breaks_for_lines_and_cues(text, width, phrase):
+    lines = wrap_lines(text, width).splitlines()
+    cues = split_cue(0, 6, text, max_chars=width, max_lines=1)
+    for chunks in (lines, [t for _, _, t in cues]):
+        assert len(chunks) == 2 and " ".join(chunks) == text
+        assert all(len(t) <= width for t in chunks)
+        assert any(phrase in t for t in chunks)
+
+
+def test_bilingual_cues_keep_compounds_and_aligned_times():
+    vi = "Số tin tuyển dụng ngành phần mềm vẫn ít hơn trên 1 phần 4."
+    en = "Software job postings are still down by more than a quarter."
+    cues = split_bilingual_cue(1, 5, vi, en)
+    assert len(cues) == 2
+    assert any("phần mềm" in v for _, _, v, _ in cues)
+    assert " ".join(v for _, _, v, _ in cues) == vi
+    assert " ".join(e for _, _, _, e in cues) == en
+    assert cues[0][1] == cues[1][0]
+
+
+def test_short_window_limits_lines_without_losing_text_or_extending_time(tmp_path):
+    text = "Một hai ba bốn năm sáu bảy tám chín mười."
+    [(s, e, block)] = split_cue(2, 3, text, max_chars=10)
+    assert (s, e) == (2, 3) and len(block.splitlines()) == 2 and _flat(block) == text
+    assert split_bilingual_cue(2, 3, text, "One.", max_chars=10) == [(2, 3, text, "One.")]
+    subtitles.write_srt(tmp_path / "a.srt", [(0, 0.15, "Ừ."), (0.15, 1, "Đúng rồi.")])
+    assert "00:00:00,000 --> 00:00:00,150" in (tmp_path / "a.srt").read_text(encoding="utf-8")
+
+
+def test_unbalanced_phrase_does_not_force_a_single_overlong_cue():
+    cues = split_cue(0, 2.4, "Đây là ví dụ, còn đây là câu khá dài.", max_chars=25, max_lines=1)
+    assert cues == [(0, 1.2, "Đây là ví dụ,"), (1.2, 2.4, "còn đây là câu khá dài.")]
+
+
+def test_long_indivisible_word_does_not_force_other_words_onto_separate_lines():
+    text = "Xin chào ABCDEFGHIJKLMNOP kết thúc"
+    assert wrap_lines(text, 10) == "Xin chào\nABCDEFGHIJKLMNOP\nkết thúc"
+
+
+def test_layout_version_only_invalidates_mix(tmp_path, monkeypatch):
+    cfg = cli.read_config(cli.ROOT / "config.yaml")
+
+    def stamps():
+        stages = cli.build_stages("demo", tmp_path, cfg)
+        mix = next(s for s in stages if s.name == "mix")
+        assert {p.name for p in mix.outputs if p.suffix == ".srt"} == {"vi.srt", "song_ngu.srt", "en.srt"}
+        return {s.name: cli._stamp(s, tmp_path) for s in stages}
+
+    before = stamps()
+    monkeypatch.setattr(subtitles, "LAYOUT_VERSION", subtitles.LAYOUT_VERSION + 1)
+    after = stamps()
+    assert [name for name in after if after[name] != before[name]] == ["mix"]
 
 
 def test_short_sentence_is_left_alone():

@@ -289,7 +289,7 @@ def translation_timing(work: Path, cfg: dict) -> dict:
 
 
 def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
-    from dub import align, asr, download, mix, segment, separate, translate, tts
+    from dub import align, asr, download, mix, segment, separate, subtitles, translate, tts
 
     t = cfg["tts"]
     pr = cfg.get("prosody") or {}
@@ -335,9 +335,10 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
               lambda: align.run(work, cfg["align"], t, ROOT, cfg_prosody=pr)),
         Stage("mix", [work / "timeline.json", work / "video.mp4", work / "audio.wav", work / "translated.json"]
               + (stems[1:] if mode == "long_tieng" else []),
-              [work / "out" / "dubbed.mp4", work / "out" / "vi.srt", work / "out" / "song_ngu.srt"]
+              [work / "out" / name for name in ("dubbed.mp4", "vi.srt", "song_ngu.srt", "en.srt")]
               + ([work / "out" / "nhac_nen.m4a"] if mode == "long_tieng" and cfg["mix"].get("export_background", True) else []),
-              {"mix": cfg["mix"], "mode": mode, "prosody_energy": {k: pr.get(k) for k in ("enabled", "transfer_energy", "energy_strength", "max_energy_db")}},
+              {"mix": cfg["mix"], "mode": mode, "subtitle_layout": subtitles.LAYOUT_VERSION,
+               "prosody_energy": {k: pr.get(k) for k in ("enabled", "transfer_energy", "energy_strength", "max_energy_db")}},
               lambda: mix.run(work, cfg["mix"], mode, cfg_prosody=pr)),
     ]
 

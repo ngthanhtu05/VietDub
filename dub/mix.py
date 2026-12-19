@@ -74,8 +74,8 @@ def subtitle_entries(timeline: list[dict], rows: dict, spoken: dict) -> list[tup
 def write_subtitle_files(out: Path, subs: list[tuple], rows: dict, cfg: dict) -> None:
     """Ghi vi.srt, song_ngu.srt và en.srt; câu dài được tách thành nhiều phụ đề ngắn dễ đọc.
 
-    vi.srt / en.srt: mỗi phụ đề tối đa subtitle_max_lines dòng × subtitle_max_chars ký tự.
-    song_ngu.srt: mỗi phụ đề một dòng tiếng Việt + một dòng tiếng Anh (câu quá ngắn giờ thì mới thêm dòng)."""
+    vi.srt / en.srt: tối đa subtitle_max_lines dòng. Song ngữ dùng một dòng mỗi thứ tiếng.
+    Nếu thiếu thời gian hoặc có từ quá dài, giữ nguyên chữ và cho phép dòng dài hơn."""
     from dub.subtitles import split_bilingual_cue, split_cue
 
     max_chars = int(cfg.get("subtitle_max_chars", 42))
