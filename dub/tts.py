@@ -20,7 +20,7 @@ from pathlib import Path
 from dub.textnorm import count_syllables_bilingual, expand_numbers, normalize_bilingual, sanitize_ipa
 from dub.timing import measured_rate
 from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, read_optional_json, trim_silence,
-                       write_json, write_wav)
+                       valid_wav, write_json, write_wav)
 
 SR = 48000
 
@@ -490,7 +490,7 @@ class Synth:
             key = self._key(job["text"], job.get("speed", 1.0), job.get("temperature"))
             entry = index.get(str(job["id"]))
             path = folder / f"{job['id']:04d}.wav"
-            if entry and (path.is_file() or not job["text"]):
+            if entry and (not job["text"] or valid_wav(path, entry.get("duration", 0))):
                 if "qc_key" not in entry:
                     old_key = self._key(job["text"], job.get("speed", 1.0), job.get("temperature"), legacy_sig)
                     old_dict = self.engine.legacy_dict if legacy_ipa is None else legacy_ipa

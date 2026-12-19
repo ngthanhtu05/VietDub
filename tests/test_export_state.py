@@ -1,0 +1,375 @@
+"""Đối chiếu CLI, API và bộ tệp xuất trong thư mục thử riêng."""
+import json
+import os
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from dub import cli, exports, mix, subtitles, sync, translate, tts, web
+from dub.utils import log, read_json, run_ffmpeg, write_json, write_wav
+
+
+def tone(duration):
+    return .1 * np.sin(2 * np.pi * 330 * np.arange(round(48000 * duration)) / 48000)
+
+
+def bundle(folder, data=b"new"):
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in (exports.VIDEO, exports.MUSIC, exports.VOICE, *exports.SRT):
+        (folder / name).write_bytes(data)
+
+
+def lock(monkeypatch, *targets):
+    real = os.replace
+
+    def replace(src, dst):
+        if Path(dst) in targets:
+            raise PermissionError("Đang phát")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+def snapshot(work):
+    return {p.relative_to(work): (p.stat().st_mtime_ns, p.read_bytes())
+            for p in work.rglob("*") if p.is_file() and p.name != "run.log"}
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    w = tmp_path / "work/demo"
+    w.mkdir(parents=True)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"work_dir: {w.parent.as_posix()}\nmode: thuyet_minh\n"
+                   "tts:\n  vieneu: {batch_size: 1}\n  qc: {whisper: false, duration_check: false}\n"
+                   "prosody: {enabled: false}\nalign: {scene_detect: false}\n"
+                   "mix: {loudnorm_two_pass: false}\n", encoding="utf-8")
+    run_ffmpeg(["-f", "lavfi", "-i", "color=c=green:s=160x90:d=4",
+                "-f", "lavfi", "-i", "sine=duration=4", "-c:v", "libx264", "-c:a", "aac", w / "video.mp4"])
+    write_wav(w / "audio.wav", tone(4), 48000)
+    write_json(w / "meta.json", {"duration": 4, "title": "Demo"})
+    rows = [dict(id=1, start=0, end=1.4, en="Hello Carbon.", vi="Chào Carbon."),
+            dict(id=2, start=2, end=3.4, en="Thank you.", vi="Cảm ơn bạn.")]
+    write_json(w / "asr.json", {})
+    write_json(w / "sentences.json", [dict(id=r["id"], start=r["start"], end=r["end"], text=r["en"]) for r in rows])
+    write_json(w / "translated.json", rows)
+    stages = cli.build_stages(w.name, w, cli.load_config(cfg, None))
+    write_json(w / "stages.json", {s.name: cli._stamp(s, w.parent) for s in stages[:4] if s.enabled})
+    calls = []
+
+    def generate(self, text, seed, out, temperature=None):
+        calls.append(out.name)
+        write_wav(out, tone(1.4), 48000)
+        return 1.4, 0
+
+    monkeypatch.setattr(tts.Synth, "_gen", generate)
+
+    def run(*options):
+        return cli.main([w.name, "--config", str(cfg), *options])
+
+    assert run() == 0
+    assert calls == ["0001.wav", "0002.wav"]
+    calls.clear()
+    with TestClient(web.create_app(cfg)) as client:
+        yield w, cfg, run, calls, client
+    for h in list(log.handlers):
+        h.close()
+        log.removeHandler(h)
+
+
+def info(client):
+    project = client.get("/api/project/demo").json()
+    item = client.get("/api/bootstrap").json()["projects"][0]
+    for key in ("has_dubbed", "needs_export", "next_stage", "video_file", "reason"):
+        assert item[key] == project["flags"][key]
+    return project
+
+
+def test_real_mix_locked_video_reopen_and_cache(project, monkeypatch):
+    w, cfg, run, calls, client = project
+    out = w / "out"
+    old = out / "dubbed.mp4"
+    previous = old.read_bytes()
+    with monkeypatch.context() as m:
+        lock(m, old)
+        assert run("--redo", "mix") == 0
+    assert old.read_bytes() == previous
+    result = info(client)
+    assert result["flags"]["video_file"] == "dubbed_new.mp4"
+    assert result["flags"]["has_dubbed"]
+    assert result["flags"]["next_stage"] is None
+    assert exports.video_path(w) in cli.build_stages(w.name, w, cli.load_config(cfg, None))[-1].outputs
+    with TestClient(web.create_app(cfg)) as reopened:
+        name = info(reopened)["flags"]["video_file"]
+        assert reopened.get("/api/media/demo/out/" + name).content == (out / "dubbed_new.mp4").read_bytes()
+    before = snapshot(w)
+    assert run() == 0
+    assert snapshot(w) == before
+    assert run("--redo", "mix") == 0
+    assert info(client)["flags"]["video_file"] == "dubbed.mp4"
+    assert not calls
+
+
+def test_save_config_volume_style_voice_and_missing_wav(project, monkeypatch):
+    w, _, run, calls, client = project
+    url = "/api/project/demo/config"
+    assert client.post(url, json={"style": "tutorial"}).is_success
+    assert info(client)["flags"]["has_dubbed"]
+    before = snapshot(w / "tts")
+    assert client.post(url, json={"original_volume": .3}).is_success
+    p = info(client)
+    assert p["flags"]["next_stage"] == "mix" and p["flags"]["needs_export"]
+    assert p["flags"]["has_voice_track"] and p["qc"]
+    assert all(r["has_wav"] for r in p["rows"])
+    assert run() == 0 and not calls
+    assert snapshot(w / "tts") == before
+    assert info(client)["flags"]["has_dubbed"]
+    with monkeypatch.context() as m:
+        m.setattr(subtitles, "LAYOUT_VERSION", 99)
+        assert info(client)["flags"]["next_stage"] == "mix"
+    assert client.post(url, json={"voice": "Trúc Ly"}).is_success
+    p = info(client)
+    assert p["flags"]["next_stage"] == "tts" and p["qc"] is None
+    assert not p["flags"]["has_voice_track"] and not any(r["has_wav"] for r in p["rows"])
+    assert run() == 0 and len(calls) == 2
+    calls.clear()
+    (w / "tts/0002.wav").write_bytes(b"partial")
+    assert info(client)["flags"]["dirty_ids"] == [2]
+    assert run() == 0 and calls == ["0002.wav"]
+
+
+def test_single_line_and_spoken_variant_only_regenerate_affected(project):
+    w, _, run, calls, client = project
+    p = info(client)
+    assert client.post("/api/project/demo/sentences", json={
+        "updates": {"1": "Chào cả nhà."}, "revision": p["translation_revision"]}).is_success
+    assert info(client)["flags"]["dirty_ids"] == [1]
+    assert run() == 0 and calls == ["0001.wav"]
+    calls.clear()
+    write_json(w / "shortened.json", {"2": {"vi": "Cảm ơn.", "src": tts.text_hash("Cảm ơn bạn.")}})
+    assert info(client)["flags"]["dirty_ids"] == [2]
+    assert run() == 0 and calls == ["0002.wav"]
+    assert info(client)["flags"]["has_dubbed"]
+
+
+def test_ipa_direct_or_unused(project):
+    w, _, run, calls, client = project
+    url = "/api/project/demo/phonemes"
+    assert client.post(url, json={"phonemes": {"Other": "ˈʌðɚ"}}).json()["affected_ids"] == []
+    assert info(client)["flags"]["has_dubbed"]
+    assert run() == 0 and not calls
+    assert client.post(url, json={"phonemes": {"Carbon": "kˈɑːbən"}}).json()["affected_ids"] == [1]
+    assert info(client)["flags"]["dirty_ids"] == [1]
+    assert run() == 0 and calls == ["0001.wav"]
+
+
+def test_real_ffmpeg_failure_and_manual_srt_backup(project, monkeypatch):
+    w, _, run, calls, client = project
+    srt = w / "out/vi.srt"
+    srt.write_text("Tôi đã sửa phụ đề", encoding="utf-8")
+    before = snapshot(w)
+    with monkeypatch.context() as m:
+        m.setattr(mix, "run_ffmpeg", lambda *a: (_ for _ in ()).throw(RuntimeError("Lỗi trộn")))
+        assert run("--redo", "mix") == 1
+    assert snapshot(w) == before
+    assert run("--redo", "mix") == 0 and not calls
+    copied, = (w / "backups").glob("subtitles-*/vi.srt")
+    assert copied.read_text(encoding="utf8") == "Tôi đã sửa phụ đề"
+    assert info(client)["flags"]["has_dubbed"]
+
+
+def test_publish_audio_fallback_and_rollback(tmp_path, monkeypatch):
+    w = tmp_path / "work"
+    w.mkdir()
+    incoming = tmp_path / "incoming"
+    bundle(incoming, b"old")
+    exports.publish(w, incoming, True)
+    out = w / "out"
+    with monkeypatch.context() as m:
+        lock(m, out / "dubbed.mp4", out / "nhac_nen.m4a")
+        bundle(incoming)
+        result = exports.publish(w, incoming, True)
+    assert result["nhac_nen.m4a"].name == "nhac_nen_new.m4a"
+    assert exports.current(w, exports.outputs(w, True))
+    before = snapshot(w)
+    bundle(incoming, b"later")
+    lock(monkeypatch, out / "dubbed.mp4", out / "dubbed_new.mp4")
+    with pytest.raises(PermissionError):
+        exports.publish(w, incoming, True)
+    assert snapshot(w) == before
+
+
+def test_legacy_and_invalid_manifest_never_follow_arbitrary_file(tmp_path):
+    w = tmp_path / "demo"
+    (w / "out").mkdir(parents=True)
+    (w / "out/dubbed_new.mp4").write_bytes(b"old")
+    assert not sync.render_state(w)["has_dubbed"]
+    (w / "out/dubbed.mp4").write_bytes(b"good")
+    assert sync.render_state(w)["unverified"]
+    write_json(w / "export.json", {"files": {**{name: name for name in exports.SRT}, "dubbed.mp4": "../private.mp4"}})
+    with pytest.raises(ValueError):
+        exports.video_path(w)
+
+
+@pytest.mark.parametrize("result,rc,waiting,stopping", [
+    ("exported", 0, False, False), ("waiting_qc", 0, True, False), ("failed", 1, False, False),
+    ("stopped", 1, False, True), ("completed", 0, False, False)])
+def test_job_outcomes(result, rc, waiting, stopping):
+    jobs = web.JobManager()
+    stage = "mix" if result == "exported" else "tts"
+    lines = [cli.PROGRESS_MARKER + json.dumps({"stage": stage, "project_id": "demo", "exported": result == "exported"})]
+    if waiting:
+        lines.append(cli.QC_PAUSE_MARKER)
+    jobs.proc = SimpleNamespace(stdout=lines, wait=lambda: rc)
+    jobs.stopping = stopping
+    jobs._reader()
+    data = jobs.status()
+    assert (data["outcome"], data["project_id"], data["stage"]) == (result, "demo", stage)
+
+
+def test_failed_launch_can_start_again(tmp_path, monkeypatch):
+    jobs = web.JobManager()
+    monkeypatch.setattr(web.time, "time_ns", lambda: 100)
+    with monkeypatch.context() as m:
+        def fail(*a, **k):
+            raise OSError("Thiếu tiến trình")
+        m.setattr(subprocess, "Popen", fail)
+        with pytest.raises(RuntimeError):
+            jobs.start("Thử", ["demo"], tmp_path, "demo")
+    first = jobs.status()
+    assert not first["running"] and first["outcome"] == "failed"
+    second = jobs.start("Trợ giúp", ["--help"], cli.ROOT, "next")
+    jobs.proc.wait(timeout=15)
+    assert first["job_id"] != second and jobs.status()["project_id"] == "next"
+
+
+@pytest.mark.parametrize("change,expected", [
+    ({"dynamic_timeline": True}, "align"),
+    ({"prosody_enabled": True}, "tts"),
+    ({"mode": "long_tieng"}, "separate"),
+])
+def test_audio_toggles_report_actual_stage(project, change, expected):
+    w, _, run, calls, client = project
+    assert client.post("/api/project/demo/config", json=change).is_success
+    p = info(client)
+    assert p["flags"]["next_stage"] == expected and p["flags"]["needs_export"]
+    assert p["qc"] is None
+    assert client.post("/api/project/demo/qc-fix-prompt", json={}).status_code == 400
+    if expected == "align":
+        assert run() == 0 and not calls
+        assert info(client)["flags"]["has_dubbed"]
+
+
+@pytest.mark.parametrize("method", ["manual", "qc", "shared"])
+def test_ipa_edit_scoped_to_one_id(project, method, monkeypatch, tmp_path):
+    w, cfg, run, calls, client = project
+    ipa = {"Carbon": "kˈɑːbən"}
+    if method == "manual":
+        rows = read_json(w / "translated.json")
+        data = {"source_id": sync.digest(read_json(w / "sentences.json")), "phonemes": ipa,
+                "sentences": [{"id": r["id"], "vi": r["vi"]} for r in rows]}
+        assert translate.import_manual_reply(w, cli.ROOT, raw_text=json.dumps(data))["ok"]
+    elif method == "qc":
+        request = translate.export_qc_fix_prompt(w, cli.ROOT, pronunciation_ids=[1])
+        data = {"request_id": request["request_id"], "phonemes": ipa,
+                "sentences": [{"id": 1, "vi": "Chào Carbon."}]}
+        translate.apply_partial_reply(w, cli.ROOT, json.dumps(data))
+    else:
+        csv = tmp_path / "test_ipa.csv"
+        csv.write_text("term,ipa\nCarbon,kˈɑːbən\n", encoding="utf8")
+        monkeypatch.setattr(translate, "IPA_FILE", csv)
+    p = info(client)
+    assert p["flags"]["dirty_ids"] == [1]
+    assert p["rows"][1]["has_wav"] and not p["rows"][0]["has_wav"]
+    assert run() == 0 and calls == ["0001.wav"]
+
+
+def test_legacy_open_read_only_then_save_volume_and_voice(tmp_path):
+    w = tmp_path / "work/demo"
+    (w / "out").mkdir(parents=True)
+    (w / "out/dubbed.mp4").write_bytes(b"old")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("work_dir: work", encoding="utf8")
+    with TestClient(web.create_app(cfg, tmp_path)) as client:
+        before = snapshot(w)
+        assert info(client)["flags"]["unverified"]
+        assert snapshot(w) == before
+        url = "/api/project/demo/config"
+        assert client.post(url, json={"background_volume": .3}).is_success
+        assert info(client)["flags"]["next_stage"] == "mix"
+        assert client.post(url, json={"voice": "Trúc Ly"}).is_success
+        assert info(client)["flags"]["next_stage"] == "tts"
+
+
+def test_restore_half_written_bundle(tmp_path):
+    w = tmp_path / "demo"
+    w.mkdir()
+    incoming = tmp_path / "files"
+    bundle(incoming)
+    exports.publish(w, incoming, True)
+    before = snapshot(w)
+    backup = w / ".export-123"
+    backup.mkdir()
+    srt = w / "out/vi.srt"
+    srt.rename(backup / srt.name)
+    srt.write_bytes(b"partial")
+    write_json(w / exports.JOURNAL, {"generation": 123, "previous": {srt.name: True}})
+    assert not sync.render_state(w)["video_file"]
+    exports.recover(w)
+    assert snapshot(w) == before
+
+
+def test_cancel_in_tts_does_not_claim_export(monkeypatch):
+    jobs = web.JobManager()
+    jobs.running = True
+    jobs.project_id = "demo"
+    jobs.proc = SimpleNamespace(pid=10001, poll=lambda: None, wait=lambda: 1, stdout=[
+        cli.PROGRESS_MARKER + json.dumps({"stage": "tts", "project_id": "demo"})])
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0))
+    monkeypatch.setattr(os, "killpg", lambda *args: None, raising=False)
+    assert jobs.stop()
+    jobs._reader()
+    assert jobs.status()["outcome"] == "stopped" and jobs.status()["stage"] == "tts"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Khóa tệp đích trên Windows")
+def test_windows_open_handles_and_commit_failure(tmp_path, monkeypatch):
+    w = tmp_path / "demo"
+    w.mkdir()
+    incoming = tmp_path / "files"
+    bundle(incoming, b"old")
+    exports.publish(w, incoming, True)
+    out = w / "out"
+    bundle(incoming)
+    with (out / "dubbed.mp4").open("rb") as mp4, (out / "nhac_nen.m4a").open("rb") as m4a:
+        result = exports.publish(w, incoming, True)
+        assert mp4.read() == m4a.read() == b"old"
+        assert result[exports.VIDEO].name == "dubbed_new.mp4"
+        assert result[exports.MUSIC].name == "nhac_nen_new.m4a"
+    before = snapshot(w)
+    bundle(incoming, b"later")
+    lock(monkeypatch, w / exports.MANIFEST)
+    with pytest.raises(PermissionError):
+        exports.publish(w, incoming, True)
+    assert snapshot(w) == before
+
+
+def test_changed_delivery_and_subtitle_embedding(project):
+    w, cfg, run, calls, client = project
+    p = info(client)
+    assert client.post("/api/project/demo/sentences", json={
+        "deliveries": {"1": "question"}, "revision": p["translation_revision"]}).is_success
+    assert info(client)["flags"]["dirty_ids"] == [1]
+    assert run() == 0
+    calls.clear()
+    cfg.write_text(cfg.read_text(encoding="utf8").replace("loudnorm_two_pass: false",
+                   "loudnorm_two_pass: false, embed_subtitles: false"), encoding="utf8")
+    assert info(client)["flags"]["next_stage"] == "mix"
+    assert run() == 0 and calls == []
+    before = snapshot(w)
+    assert info(client)["flags"]["has_dubbed"]
+    assert snapshot(w) == before

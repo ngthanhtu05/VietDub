@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +26,12 @@ log = logging.getLogger("dub")
 # ---------------------------------------------------------------- JSON
 
 def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise json.JSONDecodeError(f"{Path(path).name} không phải JSON hợp lệ", exc.doc, exc.pos) from exc
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{Path(path).name} không phải tệp UTF-8 hợp lệ.") from exc
 
 
 def read_optional_json(path: Path, default):
@@ -139,6 +145,21 @@ def decode_audio(path, sr: int, mono: bool = True) -> np.ndarray:
         raise RuntimeError(f"Không giải mã được {path}: {res.stderr.decode('utf-8', 'replace')[-1000:]}")
     data = np.frombuffer(res.stdout, dtype=np.float32).copy()
     return data if mono else data.reshape(-1, ch)
+
+
+@lru_cache(maxsize=8192)
+def _wav_duration(path: Path, size: int, modified: int) -> float:
+    return media_duration(path)
+
+
+def valid_wav(path: Path, duration: float) -> bool:
+    """Kiểm tra cả WAV bị cắt dở. Chỉ đọc lại thông tin khi tệp thay đổi."""
+    try:
+        st = path.stat()
+        actual = _wav_duration(path, st.st_size, st.st_mtime_ns)
+        return actual > 0 and abs(actual - float(duration)) <= 0.002
+    except (OSError, RuntimeError, ValueError, TypeError):
+        return False
 
 
 def write_wav(path, data: np.ndarray, sr: int) -> None:

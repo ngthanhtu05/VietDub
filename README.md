@@ -33,17 +33,32 @@ Trong **Phòng thu**, thanh tiến độ hiển thị sáu bước từ **Nhập
 
 3. Khi không còn câu cần biên tập, VietDub tự xuất video. Bạn cũng có thể chọn **Giữ lời và xuất MP4** để bỏ qua lượt ③.
 
+Với video dài, trong **Dịch & IPA** đổi **Gửi cả bài** thành tối đa 20, 40 hoặc 80 câu mỗi phần. Chọn từng phần, sao chép prompt và nhập JSON riêng. Các phần có thể đến khác thứ tự. Sau khi nhập, bạn có thể đóng Studio rồi mở lại để dịch tiếp. Bản dịch đang dùng được giữ nguyên đến khi đủ câu. Xem [cách dịch từng phần](so-tay.md#dịch-từng-phần).
+
 Để tự sửa, mở **Biên tập**, nghe từng câu rồi chỉnh lời Việt hoặc ngữ điệu. **Lưu sửa đổi** giữ bản sửa để dựng sau. **Dựng lại video** lưu và chạy lại phần đọc, căn giờ và xuất video. Xem [cách lọc và nghe lại câu](so-tay.md#biên-tập-trong-studio).
+
+Nếu hai cửa sổ cùng sửa một câu hoặc mục IPA, Studio sẽ hiển thị hai giá trị khi có xung đột. Chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu** rồi lưu lại. Trong **Biên tập → Lọc thêm**, có thể xem riêng các câu cần **Rà lời gốc** và các câu **Trong prompt ③**.
 
 Trong **Bộ trộn âm**, **Lưu** và **Lưu & xuất lại MP4** chỉ áp dụng cho video đang mở. Dùng **Đặt làm mặc định** để đổi thiết lập chung cho video mới và các mục chưa lưu riêng. [Cấu hình thường dùng](config.yaml) được ưu tiên hơn [cấu hình nâng cao](config.advanced.yaml).
 
 ## Kết quả
 
-Mở `work/<id>/out/dubbed.mp4`. Mặc định, bạn có thể chuyển giữa tiếng Việt và tiếng gốc, bật phụ đề Việt hoặc song ngữ. Cùng thư mục có `vi.srt`, `song_ngu.srt`, `en.srt` và, ở chế độ lồng tiếng, `nhac_nen.m4a`.
+Dùng **Tải MP4** trong Studio hoặc mở `work/<id>/out/dubbed.mp4`. Mặc định, bạn có thể chuyển giữa tiếng Việt và tiếng gốc, bật phụ đề Việt hoặc song ngữ. Cùng thư mục có `vi.srt`, `song_ngu.srt`, `en.srt` và, ở chế độ lồng tiếng, `nhac_nen.m4a`.
+
+Nếu trình phát đang khóa tệp, bản mới có thể mang tên `dubbed_new.mp4` hoặc `nhac_nen_new.m4a`. Studio đọc `work/<id>/export.json` để phát và tải đúng bản. Khi hiện **Tải bản cũ**, hãy xem lý do và khâu cần chạy lại trong Phòng thu. Đổi riêng âm lượng cho phép giữ giọng và QC còn hợp lệ.
+
+Nhật ký cho biết khâu đang chạy. **Chờ biên tập** là lúc cần xem lại lời trước khi trộn. Khi tác vụ kết thúc trong lúc bạn đang sửa video khác, bấm **Mở kết quả** để chuyển đến dự án vừa xử lý.
 
 Phụ đề ưu tiên giữ liền cụm từ, tên riêng và số kèm đơn vị. Để áp dụng cách ngắt mới cho video cũ, vào **Phòng thu → Lưu & xuất lại MP4**. Chỉ mở dự án sẽ giữ nguyên bản xuất cũ. Xem [quy tắc ngắt phụ đề](so-tay.md#phụ-đề).
 
 Để nhập tệp trên máy, đổi giọng, sửa phát âm hoặc chạy lại một khâu, xem [sổ tay thao tác và xử lý lỗi](so-tay.md).
+
+## Giữ an toàn cho dự án đang làm
+
+- Khi hai tệp trùng tên hoặc tệp gốc đã thay đổi, dùng mã dự án để tiếp tục với bản đã nhập. Đặt tên khác cho video mới để giữ cả hai. VietDub kiểm tra hình và tiếng trước khi thay bộ tệp nguồn.
+- Lời gốc đã sửa tay hoặc duyệt ở lượt ① được giữ khi chạy bình thường. Khi chủ động chia lại câu, VietDub sao lưu dữ liệu biên tập vào `work/<id>/backups/`.
+- Nếu một dự án hiện **Cần kiểm tra**, bấm vào dự án để xem chi tiết lỗi. Các dự án còn lại vẫn mở được. Xem [cách chạy lại và phục hồi](so-tay.md#chạy-lại-an-toàn).
+- VietDub chuẩn bị MP4, phụ đề và nhạc nền trong thư mục tạm trước khi thay bản xuất. Các SRT đã sửa ngoài hoặc chưa xác định được phiên bản được sao lưu vào `work/<id>/backups/subtitles-*/` nếu nội dung sắp bị thay đổi.
 
 ## Kiểm thử
 

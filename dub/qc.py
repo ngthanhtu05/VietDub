@@ -158,6 +158,8 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
             "overlap_ms": overlap_ms,
             "excess_silence_ms": excess_silence_ms,
             "raw_excess_silence_ms": raw_excess_ms,
+            "credited_silence_ms": max(0, raw_excess_ms - excess_silence_ms),
+            "silence_limit_ms": seg_max_excess_ms,
             "source_tail_ms": tail_ms,
             "source_break_ms": s.get("source_break_ms", 0),
             "is_anchor": is_anchor,

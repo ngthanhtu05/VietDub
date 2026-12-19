@@ -32,7 +32,8 @@ def fake_download(monkeypatch):
 
     def fake_run(source, work, cfg):
         calls.append(source)
-        for name in ("video.mp4", "audio.wav", "meta.json"):
+        write_json(work / "meta.json", {"url": source, "id": _VID})
+        for name in ("video.mp4", "audio.wav"):
             (work / name).write_text("x", encoding="utf-8")
 
     monkeypatch.setattr(download, "run", fake_run)

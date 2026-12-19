@@ -7,7 +7,8 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-from dub.utils import read_json, read_optional_json, write_json
+from dub import exports
+from dub.utils import read_json, read_optional_json, valid_wav, write_json
 
 
 def digest(data) -> str:
@@ -87,7 +88,7 @@ def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total:
                 (t.get("row_digest") and t["row_digest"] != digest(r)) or
                 (t.get("spoken_digest") and t["spoken_digest"] != digest(spoken))):
             raise ValueError(f"Câu {sid} trong timeline không còn khớp bản dịch. Chạy lại từ bước TTS.")
-        if not t.get("file") or not (work / t["file"]).is_file() or not t.get("duration", 0) > 0:
+        if not t.get("file") or not valid_wav(work / t["file"], t.get("duration", 0)):
             raise ValueError(f"Thiếu âm thanh hợp lệ trong timeline ở câu {sid}. Chạy lại từ bước TTS.")
         if not (0 <= t["start"] < total and t["start"] + t["duration"] <= total + 0.01):
             raise ValueError(f"Câu {sid} trong timeline vượt thời lượng video. Kiểm tra trước khi xuất.")
@@ -96,12 +97,12 @@ def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total:
             raise ValueError(f"Lời đọc TTS cũ của câu {sid} không khớp bản dịch.")
         if (t.get("tts_key") and t["tts_key"] != entry.get("key")) or entry.get("qc_key", True) is None:
             raise ValueError(f"Câu {sid} chưa hoàn thành TTS hoặc QC. Chạy lại từ bước TTS.")
-    if render_state(work, mismatch=False)["stale"]:
+    if edit_state(work, False)["stale"]:
         raise ValueError("Lời đọc đã thay đổi sau khi căn thời gian. Chạy lại từ bước TTS.")
 
 
 def mark_edited(work: Path, ids: list[int], *, checked_ipa: bool = False) -> None:
-    if not any((work / p).exists() for p in ("timeline.json", "tts/index.json", "out/dubbed.mp4")):
+    if not any((work / p).exists() for p in ("timeline.json", "tts/index.json", "out/dubbed.mp4", exports.MANIFEST)):
         return
     path = work / "pending_render.json"
     pending = read_json(path) if path.is_file() else {}
@@ -112,7 +113,23 @@ def mark_edited(work: Path, ids: list[int], *, checked_ipa: bool = False) -> Non
     write_json(path, pending)
 
 
-def render_state(work: Path, *, mismatch: bool | None = None) -> dict:
+def remember_legacy_config(work: Path, cfg: dict) -> None:
+    """Khi lưu lần đầu ở Studio cũ, giữ mốc đối chiếu cho khâu chưa có dấu vân tay."""
+    from dub import cli
+
+    stamps = read_optional_json(work / "stages.json", {})
+    if stamps.get("mix") or not exports.video_path(work).is_file():
+        return
+    path = work / "pending_render.json"
+    pending = read_optional_json(path, {})
+    if "legacy_config" not in pending:
+        pending["legacy_config"] = {s.name: cli._stamp(s, work.parent)["config"]
+                                    for s in cli.build_stages(work.name, work, cfg)
+                                    if s.name in ("tts", "align", "mix")}
+        write_json(path, pending)
+
+
+def edit_state(work: Path, mismatch: bool | None) -> dict:
     """Áp dụng cả với dự án cũ và bản dịch được sửa trực tiếp ngoài Web UI."""
     def stamp(rel):
         try:
@@ -132,7 +149,82 @@ def render_state(work: Path, *, mismatch: bool | None = None) -> dict:
         inputs = max(inputs, ipa)
     timeline = stamp("timeline.json")
     stale = mismatch or bool(dirty) or (bool(timeline) and max(inputs, stamp("tts/index.json")) > timeline)
-    dubbed = stamp("out/dubbed.mp4")
+    video = exports.video_path(work)
+    dubbed = stamp(video.relative_to(work)) if video.is_file() else 0
     has_dubbed = bool(dubbed) and not stale and dubbed >= max(timeline, inputs)
     return {"dirty_ids": dirty, "stale": stale, "has_dubbed": has_dubbed,
-            "needs_export": bool(dubbed) and not has_dubbed}
+            "needs_export": bool(dubbed) and not has_dubbed, "video_file": video.name if dubbed else None,
+            "video_version": str(dubbed), "mismatch": mismatch}
+
+
+def render_state(work: Path, *, mismatch: bool | None = None, cfg: dict | None = None) -> dict:
+    """Trạng thái chỉ đọc. Có thể mở bản cũ ngay cả khi cần dựng lại."""
+    from dub import cli, source_review
+
+    state = edit_state(work, mismatch)
+    stamps = read_optional_json(work / "stages.json", {})
+    video = state["video_file"]
+    state.update(next_stage=None, reason="", unverified=bool(video and not stamps.get("mix")))
+    if (work / exports.JOURNAL).exists():
+        state.update(video_file=None, has_dubbed=False, needs_export=True, next_stage="mix",
+                     reason="Bản xuất chưa hoàn tất. Chạy lại để phục hồi.")
+        return state
+    if state["mismatch"]:
+        state.update(next_stage="translate", reason="Cần đồng bộ bản dịch với lời gốc.")
+        return state
+    legacy = read_optional_json(work / "pending_render.json", {}).get("legacy_config", {})
+    if stamps or legacy:
+        if cfg is None:
+            cfg = cli.apply_project_config(cli.load_config(cli.ROOT / "config.yaml", None), work, persist=False)
+        for stage in cli.build_stages(work.name, work, cfg):
+            if not stage.enabled:
+                continue
+            if stage.name == "translate":
+                if not (work / "translated.json").is_file() and (not video or stamps.get("tts")):
+                    state.update(next_stage="translate", reason="Chưa nhập bản dịch.")
+                    if video:
+                        state.update(has_dubbed=False, needs_export=True, stale=True)
+                    break
+                continue
+            stamp = cli._stamp(stage, work.parent)
+            stored = stamps.get(stage.name)
+            if stage.name == "download":
+                from dub import download
+                meta = read_optional_json(work / "meta.json", {})
+                if not stored or download.local_origin(meta) or not meta.get("url"):
+                    continue
+                if stamp != stored and cli._legacy_download_ok(stored, stage, work.parent, work.name, work):
+                    continue
+            if not stored and stage.name in legacy:
+                if legacy[stage.name] == stamp["config"]:
+                    continue
+                reason, affected = "Thiết lập đã thay đổi", set()
+            elif not stored and stage.name not in ("tts", "align", "mix") and not (
+                    stage.name == "separate" and stamps.get("asr")):
+                continue
+            elif not stored and video:
+                if stage.name != "separate":
+                    continue
+                reason, affected = "Cần tách nhạc nền cho chế độ lồng tiếng", set()
+            else:
+                reason, affected = cli.stage_problem(stage, work, cfg, stored, stamp)
+            if not reason:
+                continue
+            if stage.name == "segment" and (work / "sentences.json").exists() and source_review.protected_source(
+                    work, read_json(work / "sentences.json")):
+                continue
+            if not video and not stored and stage.name in ("tts", "align", "mix"):
+                state["next_stage"] = stage.name
+                break
+            state.update(next_stage=stage.name, reason=reason, has_dubbed=False, needs_export=bool(video))
+            if stage.name != "mix":
+                state["stale"] = True
+                state["dirty_ids"] = sorted(set(state["dirty_ids"]) | affected)
+            break
+    if state["stale"] and not state["reason"]:
+        state.update(next_stage="tts", reason="Lời đọc đã thay đổi.")
+    elif state["needs_export"] and not state["reason"]:
+        state.update(next_stage="mix", reason="Bản xuất chưa khớp với lần căn giờ cuối.")
+    elif state["unverified"] and not state["reason"]:
+        state["reason"] = "Bản xuất cũ thiếu thông tin đối chiếu. Cần kiểm tra trước khi dùng lại."
+    return state

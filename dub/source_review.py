@@ -4,12 +4,53 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 
 from dub import segment, sync
 from dub.timeline import run_anchors
-from dub.utils import read_json, read_optional_json, write_json
+from dub.utils import log, read_json, read_optional_json, write_json
 from dub.vad import with_pauses
+
+
+def backup_edits(work: Path) -> None:
+    """Giữ trọn bộ dữ liệu biên tập trước khi thay đổi cấu trúc câu, dưới khóa dự án."""
+    folder = work / "backups" / f"source-{time.time_ns()}"
+    pending = folder.with_suffix(".tmp")
+    pending.mkdir(parents=True)
+    for name in ("sentences.json", "translated.json", "phonemes.json", "shortened.json", "asr_review.json"):
+        if (work / name).is_file():
+            shutil.copyfile(work / name, pending / name)
+    manual = work / "manual"
+    if manual.is_dir():
+        (pending / "manual").mkdir()
+        for p in manual.iterdir():
+            if p.is_file() and not p.is_symlink() and p.suffix in (".json", ".txt"):
+                shutil.copyfile(p, pending / "manual" / p.name)
+    pending.rename(folder)
+    log.info("Đã sao lưu lời gốc, bản dịch và dữ liệu biên tập tại %s.", folder)
+
+
+def save_source(work: Path, rows: list[dict], *, structural: bool) -> None:
+    path = work / "sentences.json"
+    if structural:
+        backup_edits(work)
+    shutil.copyfile(path, work / "sentences.prev.json")
+    write_json(work / "manual/source_edit.json", {"source": sync.digest(rows)})
+    write_json(path, rows)
+
+
+def protected_source(work: Path, rows: list[dict]) -> bool:
+    if current_review(work, rows):
+        return True
+    edit = read_optional_json(work / "manual/source_edit.json", None)
+    if edit is not None:
+        return edit.get("source") == sync.digest(rows)
+    # Studio cũ chỉ tạo bản .prev và ghi phiên bản trong manifest dịch khi lưu tay.
+    if (work / "sentences.prev.json").is_file():
+        manifest = read_optional_json(work / "manual/source.json", {})
+        return manifest.get("source") == sync.digest(rows)
+    return False
 
 
 def _split_points(work: Path, rows: list[dict]) -> dict:
@@ -190,8 +231,8 @@ def review(work: Path, raw: str, *, apply=False, selected: list[int] | None = No
     updated = segment.apply_source_actions(proposed, actions, work) if selected else rows
     result.update(source=sync.digest(updated), selected=selected)
     if updated != rows:
-        shutil.copyfile(path, work / "sentences.prev.json")
-        write_json(path, updated)
+        structural = any(candidates[i]["action"] in ("merge", "split", "drop") for i in selected)
+        save_source(work, updated, structural=structural)
     write_json(work / "manual/source_review.json", result)
     return result
 

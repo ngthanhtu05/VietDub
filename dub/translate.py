@@ -12,7 +12,7 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dub import fidelity, sync
+from dub import fidelity, sync, translation_parts
 from dub.prosody import DELIVERY_BIAS
 from dub.vad import speech_slot, with_pauses
 from dub.utils import log, read_json, read_optional_json, write_json
@@ -156,16 +156,21 @@ def load_ipa_phonemes(root: Path, work: Path | None = None, filter_redundant: bo
     return {orig: ipa for orig, ipa in by_low.values()}
 
 
-def save_phonemes(work: Path, root: Path, data: dict) -> None:
+def save_phonemes(work: Path, root: Path, data: dict, tts_cfg: dict | None = None) -> list[int]:
     """Giữ từ điển gốc để đối chiếu các khóa cache kiểu cũ ở lần sửa IPA đầu."""
+    from dub.tts import affected_ipa_ids
+
     path = work / "phonemes.json"
     if path.exists() and read_json(path) == data:
-        return
+        return []
+    affected = affected_ipa_ids(work, root, tts_cfg or {}, data)
     snapshot = work / "tts" / "legacy_ipa.json"
     index = work / "tts" / "index.json"
     if index.exists() and not snapshot.exists() and any("qc_key" not in e for e in read_json(index).values()):
         write_json(snapshot, load_ipa_phonemes(root, work))
     write_json(path, data)
+    sync.mark_edited(work, affected, checked_ipa=True)
+    return affected
 
 
 def load_prompt(name: str, prompts_dir: Path | None = None) -> str:
@@ -343,11 +348,16 @@ class _Reply:
     phonemes: dict[str, str] = field(default_factory=dict)
     ids: set[int] = field(default_factory=set)
     duplicates: set[int] = field(default_factory=set)
+    conflicts: set[str] = field(default_factory=set)
     empty: set[int] = field(default_factory=set)
 
     def add(self, block) -> None:
         self.blocks.append(block)
-        self.phonemes.update(_extract_phonemes(block))
+        previous_ipa = {k.casefold(): v for k, v in self.phonemes.items()}
+        for term, value in _extract_phonemes(block).items():
+            if previous_ipa.get(term.casefold(), value) != value:
+                self.conflicts.add(f"IPA {term}")
+            previous_ipa[term.casefold()] = self.phonemes[term] = value
         data = block
         if isinstance(block, dict):
             data = block.get("sentences")
@@ -370,8 +380,12 @@ class _Reply:
             if not text:
                 self.empty.add(sid)
                 continue
+            if self.sentences.get(sid, text) != text:
+                self.conflicts.add(f"lời câu {sid}")
             self.sentences[sid] = text
             if item.get("delivery") in DELIVERIES:
+                if self.delivery.get(str(sid), item["delivery"]) != item["delivery"]:
+                    self.conflicts.add(f"ngữ điệu câu {sid}")
                 self.delivery[str(sid)] = item["delivery"]
         self.ids.update(seen)
 
@@ -498,7 +512,7 @@ def _qc_reasons(seg: dict) -> list[tuple[str, str]]:
 
 
 def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, *,
-                         content_ids=(), natural_ids=(), pronunciation_ids=()) -> dict:
+                         content_ids=(), natural_ids=(), pronunciation_ids=(), preview_only=False) -> dict:
     """Xuất prompt gọn cho ChatGPT/Claude để viết lại CHỈ những câu bị QC gắn cờ (quá ngắn/dài/vấp TTS)."""
     from dub.align import measured_rate, needs_source_review, windows
     from dub.timeline import plan_speed_fixes
@@ -509,7 +523,8 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
         raise FileNotFoundError(f"Chưa thấy {tr_path}. Hãy dịch hoặc import-translate trước.")
     rows = with_pauses(work, read_json(tr_path))
     sync.validate_translation(work, rows)
-    status = sync.render_state(work, mismatch=False)
+    # Khi vừa căn xong, CLI chưa kịp ghi dấu vân tay align.
+    status = sync.edit_state(work, mismatch=False)
     dirty = set(status["dirty_ids"])
     if status["stale"] and not dirty:
         raise ValueError("Báo cáo QC đã cũ. Hãy chạy lại TTS trước khi sửa QC.")
@@ -611,6 +626,9 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
 
     if dirty and not items and not source_review_ids:
         raise ValueError("Đã xử lý các cảnh báo cũ. Hãy chạy lại TTS để kiểm tra các câu đã sửa.")
+    ids = [it["id"] for it in items]
+    if preview_only:
+        return {"ids": ids, "source_review_ids": source_review_ids}
     manual_dir = work / "manual"
     manual_dir.mkdir(parents=True, exist_ok=True)
     out_path = manual_dir / "qc_fix_prompt.txt"
@@ -618,12 +636,11 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
     if not reply_path.exists():
         reply_path.write_text("", encoding="utf-8")
 
-    ids = [it["id"] for it in items]
     revision = _qc_revision(work)
     request_id = sync.digest([revision, items])
     strict = (work / "sentences.json").is_file() or any("issue_codes" in seg for seg in segments.values())
     write_json(manual_dir / "qc_request.json", {"request_id": request_id, "revision": revision,
-               "ids": ids, "strict": strict})
+               "ids": ids, "strict": strict, "source_review_ids": source_review_ids})
     if not items:
         out_path.write_text("", encoding="utf-8")
         return {"count": 0, "flagged_ids": [], "source_review_ids": source_review_ids,
@@ -663,7 +680,18 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
     }
 
 
-def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
+def qc_groups(work: Path, root: Path, align_cfg: dict) -> dict:
+    """Xem danh sách đang chờ, không tạo hay thay mã yêu cầu lượt ③."""
+    request = read_optional_json(work / "manual/qc_request.json", {})
+    if "source_review_ids" in request and request.get("revision") == _qc_revision(work):
+        return request
+    try:
+        return export_qc_fix_prompt(work, root, align_cfg, preview_only=True)
+    except (ValueError, OSError, KeyError):
+        return {}  # Báo cáo cũ có thể thiếu số đo để lập đề xuất.
+
+
+def apply_partial_reply(work: Path, root: Path, raw_text: str, *, tts_cfg: dict | None = None) -> dict:
     """Gộp bản sửa JSON từng phần (vd chỉ 15–30 câu trượt QC) vào translated.json + phonemes.json hiện có."""
     tr_path = work / "translated.json"
     if not tr_path.exists():
@@ -725,7 +753,7 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
         if not isinstance(existing_p, dict):
             existing_p = {}
         existing_p.update(phonemes_map)
-        save_phonemes(work, root, existing_p)
+        save_phonemes(work, root, existing_p, tts_cfg)
 
     return {
         "ok": True,
@@ -1063,6 +1091,9 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None,
         if sync_manual(work, root, align_cfg, style, stop_on_missing=False):
             return work / "manual/missing.txt", work / "manual/reply.txt"
         _remember_source(work, sentences, [])
+    saved = pending_translation(work, sentences)
+    if saved:
+        only_ids = translation_parts.remaining(saved)
     plan = _timing_plan(work, sentences, align_cfg or {}, save=True)
     prompt = build_manual_prompt(work, root, sentences, align_cfg, only_ids, style, plan=plan)
     manual_dir = work / "manual"
@@ -1073,6 +1104,28 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None,
     out_path = manual_dir / ("missing.txt" if only_ids is not None else "prompt.txt")
     out_path.write_text(prompt, encoding="utf-8")
     return out_path, reply_path
+
+
+def pending_translation(work: Path, sentences: list[dict]) -> dict:
+    state = read_optional_json(work / "manual/source.json", {})
+    ids = state.get("pending") or [s["id"] for s in sentences]
+    return translation_parts.pending(work, sync.digest(sentences), ids)
+
+
+def prompt_parts(work: Path, root: Path, align_cfg: dict, style, limit: int) -> list[dict]:
+    """Chia phần chỉ để gửi, không đổi ID hay mốc câu. Không ghi khi xem trong Studio."""
+    sentences = read_json(work / "sentences.json")
+    state = read_optional_json(work / "manual/source.json", {})
+    if state and state["source"] != sync.digest(sentences):
+        raise ValueError("Lời gốc đã thay đổi. Hãy tạo lại prompt.")
+    saved = pending_translation(work, sentences)
+    requested = translation_parts.remaining(saved) if saved else state.get("pending")
+    plan = _timing_plan(work, sentences, align_cfg, save=False)
+    wanted = set(requested or (s["id"] for s in sentences))
+    items = [s for s in plan["sentences"] if s["id"] in wanted]
+    return [{"ids": ids, "prompt_text": build_manual_prompt(work, root, sentences, align_cfg,
+                                                            ids, style, plan=plan)}
+            for ids in translation_parts.split_ids(items, limit)]
 
 
 def build_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg: dict | None,
@@ -1092,6 +1145,9 @@ def build_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg
     known = {}
     if want is not None and (work / "translated.json").is_file():
         known, _ = sync.match_translations(sentences, read_json(work / "translated.json"))
+    if want is not None:
+        saved = pending_translation(work, sentences)
+        known.update({int(i): {"vi": text} for i, text in saved.get("vi", {}).items()})
     items = plan["sentences"]
     rows = []
     for i, s in enumerate(items):
@@ -1130,7 +1186,7 @@ def build_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg
 
 
 def _merge_reply(work: Path, source_id: str, current: list, got: dict, delivery: dict,
-                 phonemes: dict) -> tuple[dict, dict]:
+                 phonemes: dict, *, staged: bool = False) -> tuple[dict, dict]:
     """Giữ sửa tay khi dán nối, so sánh riêng từng trường với lần nhập thành công."""
     path = work / "manual/imported.json"
     last = read_json(path) if path.is_file() else {}
@@ -1141,7 +1197,7 @@ def _merge_reply(work: Path, source_id: str, current: list, got: dict, delivery:
 
     def merge(field, name, local, incoming):
         previous = last.get(field, {})
-        if name not in previous and (not last or local is None):
+        if name not in previous and (local is None or (not last and not staged)):
             return incoming
         if incoming == previous.get(name):
             return local
@@ -1171,7 +1227,8 @@ def _merge_reply(work: Path, source_id: str, current: list, got: dict, delivery:
 
 
 def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, align_cfg: dict | None = None,
-                        style: str | dict | None = None, *, raw_text: str | None = None) -> dict:
+                        style: str | dict | None = None, *, raw_text: str | None = None,
+                        tts_cfg: dict | None = None) -> dict:
     """Đọc reply.txt từ ChatGPT, kiểm tra ràng buộc bằng Python (thiếu/trùng ID, số liệu, văn phong, IPA, độ dài),
     rồi ghi translated.json + phonemes.json + out/vi_nhap.srt."""
     from dub.align import classify
@@ -1186,6 +1243,9 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     raw = raw_text if raw_text is not None else rpath.read_text(encoding="utf-8-sig")
     source_id = sync.digest(sentences)
     reply = _parse_reply(raw)
+    if re.search(r'"source_id"\s*:', raw) and any(
+            not isinstance(b, dict) or "source_id" not in b for b in reply.blocks):
+        raise ValueError("Có phần JSON lỗi hoặc thiếu source_id. Hãy kiểm tra từng khối.")
     for block in reply.blocks:
         if isinstance(block, dict) and ("request_id" in block or block.get("source_id", source_id) != source_id):
             raise ValueError("Sai lượt hoặc sai phiên bản lời gốc. Hãy dùng phản hồi của prompt ② hiện tại.")
@@ -1203,43 +1263,59 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     dst = work / "translated.json"
     old = read_optional_json(dst, [])
     kept = {}
+    requested = [s["id"] for s in sentences]
     if old and not sync.matches_source(sentences, old):
         kept, pending = sync.match_translations(sentences, old)
         if not pending or pending != state.get("pending") or set(got) - set(pending):
             raise ValueError("Câu gốc đã thay đổi. Hãy tạo lại prompt và chỉ dán các ID yêu cầu.")
-        got.update({sid: r["vi"] for sid, r in kept.items()})
+        requested = pending
     if not got:
         raise ValueError(f"Không đọc được câu dịch JSON nào trong {rpath}. Hãy chắc chắn đã dán kết quả từ ChatGPT.")
 
-    missing = [s["id"] for s in sentences if s["id"] not in got]
+    current = old if sync.matches_source(sentences, old) else []
+    staged, missing = translation_parts.collect(work, source_id, requested, reply, current=bool(current))
+    if staged.get("duplicate"):
+        return {"ok": True, "duplicate": True, "total": len(old), "translated_path": dst,
+                "phonemes_count": 0, "over_budget": []}
     if missing:
         miss_path, _ = export_manual_prompt(work, root, align_cfg=align_cfg,
                                             only_ids=missing, style=style)
         return {"ok": False, "missing": missing, "missing_file": miss_path,
                 "found": len(sentences) - len(missing), "total": len(sentences)}
 
-    current = old if sync.matches_source(sentences, old) else []
-    phonemes_map, imported = _merge_reply(work, source_id, current, got, delivery, phonemes_map)
+    got.update({sid: r["vi"] for sid, r in kept.items()})
+    phonemes_map, imported = _merge_reply(work, source_id, current, got, delivery, phonemes_map,
+                                          staged=bool(staged))
     rows = _translated_rows(sentences, kept, got, delivery)
     for prior, row in zip(current, rows):
         if prior["vi"] == row["vi"]:
-            row["vi_draft"] = prior.get("vi_draft", prior["vi"])
+            # Việc bổ sung IPA không được đánh dấu mọi câu cũ là đã sửa.
+            if "vi_draft" in prior:
+                row["vi_draft"] = prior["vi_draft"]
+            else:
+                row.pop("vi_draft", None)
     save_rows(work, rows)
     phonemes_path = work / "phonemes.json"
     if phonemes_map:
-        save_phonemes(work, root, phonemes_map)
-    if raw_text is not None:
+        save_phonemes(work, root, phonemes_map, tts_cfg)
+    if staged:
+        write_json(work / "manual/reply.txt", {"source_id": source_id, "phonemes": phonemes_map,
+                   "sentences": [{k: r[k] for k in ("id", "vi", "delivery") if k in r} for r in rows]})
+    elif raw_text is not None:
         rpath.parent.mkdir(parents=True, exist_ok=True)
         rpath.write_text(raw, encoding="utf-8")
     if kept:
         imported["delivery"].update({str(k): r["delivery"] for k, r in kept.items() if r.get("delivery")})
+    if staged:
+        imported["parts"] = staged["parts"]
     write_json(work / "manual/imported.json", imported)
+    (work / translation_parts.PENDING).unlink(missing_ok=True)
     if state.get("pending"):
         write_json(manifest, {"source": sync.digest(sentences)})
         if kept and reply_path in (None, work / "manual/reply.txt"):
             # Lưu phản hồi từng phần và dựng lại bản đầy đủ để người dùng đối chiếu.
             (work / "manual/partial_reply.txt").write_text(raw, encoding="utf-8")
-            write_json(work / "manual/reply.txt", {"phonemes": phonemes_map,
+            write_json(work / "manual/reply.txt", {"source_id": source_id, "phonemes": phonemes_map,
                        "sentences": [{k: r[k] for k in ("id", "vi", "delivery") if k in r} for r in rows]})
         export_manual_prompt(work, root, align_cfg, style=style)
     (work / "manual/missing.txt").unlink(missing_ok=True)

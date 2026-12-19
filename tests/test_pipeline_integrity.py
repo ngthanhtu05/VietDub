@@ -187,7 +187,7 @@ def test_legacy_cache_can_be_reused_after_ipa_change(tmp_path, monkeypatch):
     key = hashlib.sha256(f"{original.engine.signature()}|{text}|1.000".encode()).hexdigest()[:16]
     write_json(tmp_path / "tts/index.json", {"1": dict(text=text, duration=1, syllables=6, key=key)})
     write_json(tmp_path / "translated.json", [{"id":1, "start":0, "end":1, "en":"Line.", "vi":text}])
-    (tmp_path / "tts/0001.wav").write_bytes(b"old")
+    write_wav(tmp_path / "tts/0001.wav", np.ones(48000, dtype=np.float32) * .1, 48000)
     translate.apply_partial_reply(tmp_path, tmp_path, '{"phonemes": {"Carbon": "kˈɪbən"}}')
     synth = tts.Synth(cfg, tmp_path, tmp_path)
     monkeypatch.setattr(synth, "_gen", lambda *a, **kw: pytest.fail("Reread unchanged line"))
@@ -315,7 +315,7 @@ def test_timeline_rejects_changes_to_effective_speech(tmp_path):
     line = dict(id=1, start=0, orig_start=0, orig_end=1, file="tts/0001.wav", duration=.8,
                 row_digest=sync.digest(row), spoken_digest=sync.digest(row["vi"]), tts_key="k")
     write_json(tmp_path / "tts/index.json", {"1": dict(text="Chào.", key="k")})
-    (tmp_path / line["file"]).write_bytes(b"old")
+    write_wav(tmp_path / line["file"], np.ones(38400, dtype=np.float32) * .1, 48000)
     sync.validate_timeline(tmp_path, [row], [line], 1)
     write_json(tmp_path / "shortened.json", {"1": dict(src=tts.text_hash(row["vi"]), vi="Xin chào.")})
     with pytest.raises(ValueError):

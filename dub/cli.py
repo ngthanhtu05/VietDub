@@ -21,6 +21,7 @@ import statistics
 import sys
 import sysconfig
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -29,10 +30,11 @@ from typing import Callable
 import yaml
 
 from dub.utils import (WorkLockError, delete_project, fmt_time, log, project_disk_usage, read_json, read_optional_json,
-                       resolve_project_dir, set_ffmpeg, work_lock, write_json)
+                       resolve_project_dir, set_ffmpeg, valid_wav, work_lock, write_json)
 
 ROOT = Path(__file__).resolve().parent.parent
 QC_PAUSE_MARKER = "[VietDub:waiting_qc]"
+PROGRESS_MARKER = "[VietDub:progress]"
 STAGE_NAMES = ["download", "separate", "asr", "segment", "translate", "tts", "align", "mix"]
 STAGE_HELP = {
     "download": "1. tải video", "separate": "2. tách nhạc nền", "asr": "3. nhận dạng", "segment": "4. gom câu",
@@ -82,13 +84,10 @@ PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "we
 def load_project_config(work: Path) -> dict:
     """Đọc cấu hình riêng của từng dự án video (work/<id>/project.json) nếu có."""
     p = work / "project.json"
-    if not p.exists():
-        return {}
-    try:
-        data = read_json(p)
-        return {k: data[k] for k in PROJECT_CFG_KEYS if k in data and data[k] is not None} if isinstance(data, dict) else {}
-    except Exception:  # noqa: BLE001
-        return {}
+    data = read_optional_json(p, {})
+    if not isinstance(data, dict):
+        raise ValueError("project.json phải chứa một đối tượng cấu hình.")
+    return {k: data[k] for k in PROJECT_CFG_KEYS if k in data and data[k] is not None}
 
 
 def save_project_config(work: Path, updates: dict) -> dict:
@@ -100,7 +99,9 @@ def save_project_config(work: Path, updates: dict) -> dict:
                 cur.pop(k, None)
             else:
                 cur[k] = updates[k]
-    write_json(work / "project.json", cur)
+    path = work / "project.json"
+    extra = {k: v for k, v in read_optional_json(path, {}).items() if k not in PROJECT_CFG_KEYS}
+    write_json(path, {**extra, **cur})
     return cur
 
 
@@ -289,12 +290,13 @@ def translation_timing(work: Path, cfg: dict) -> dict:
 
 
 def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
-    from dub import align, asr, download, mix, segment, separate, subtitles, translate, tts
+    from dub import align, asr, download, exports, mix, segment, separate, subtitles, translate, tts
 
     t = cfg["tts"]
     pr = cfg.get("prosody") or {}
     mode = cfg["mode"]
     tts_dict_files = [ROOT / translate.IPA_FILE, work / "phonemes.json"]
+    spoken = [work / "shortened.json"] if (work / "shortened.json").is_file() else []
     stems = [work / "stems" / "vocals.wav", work / "stems" / "no_vocals.wav"]
     asr_inputs = [work / "audio.wav"]
     if cfg["asr"].get("use_vocals", True) and stems[0].exists():
@@ -312,9 +314,10 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
             timing_inputs.append(stems[0])
     tts_timing = timing_inputs if pr and pr.get("enabled", True) and pr.get("adaptive_temperature", True) else []
     # Cùng một video gọi bằng link đầy đủ, youtu.be hay mã video (Web UI) đều cho cùng dấu vân tay
-    src_key = str(Path(source).expanduser().resolve()) if download.is_local(source) else work.name
+    local = Path(source).expanduser().resolve() if download.is_local(source) else None
+    src_key = str(local) if local else work.name
     return [
-        Stage("download", [], [work / "video.mp4", work / "audio.wav", work / "meta.json"],
+        Stage("download", [local] if local else [], [work / "video.mp4", work / "audio.wav", work / "meta.json"],
               {"src": src_key, "fmt": cfg["download"].get("format"), "subs": cfg["download"].get("subtitles")},
               lambda: download.run(source, work, cfg["download"])),
         Stage("separate", [work / "audio.wav"], stems, cfg["separate"],
@@ -326,21 +329,82 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
               lambda: segment.run(work, cfg["segment"]), backup=[work / "sentences.json"]),
         Stage("translate", [work / "sentences.json"], [work / "translated.json"], {},
               lambda: _require_manual_translation(work)),
-        Stage("tts", [work / "translated.json", *tts_dict_files, *vad_inputs, *tts_timing], [work / "tts" / "index.json"],
+        Stage("tts", [work / "translated.json", *spoken, *tts_dict_files, *vad_inputs, *tts_timing], [work / "tts" / "index.json"],
               _tts_fingerprint(cfg),
               lambda: tts.run(work, t, ROOT, cfg_prosody=pr, cfg_align=cfg["align"])),
         Stage("align", [work / "translated.json", work / "tts" / "index.json", work / "meta.json",
-                        *vad_inputs, *timing_inputs],
+                        *spoken, *vad_inputs, *timing_inputs],
               [work / "timeline.json", work / "qc_report.json"], {"align": cfg["align"], "tts": t, "prosody": pr},
               lambda: align.run(work, cfg["align"], t, ROOT, cfg_prosody=pr)),
         Stage("mix", [work / "timeline.json", work / "video.mp4", work / "audio.wav", work / "translated.json"]
               + (stems[1:] if mode == "long_tieng" else []),
-              [work / "out" / name for name in ("dubbed.mp4", "vi.srt", "song_ngu.srt", "en.srt")]
-              + ([work / "out" / "nhac_nen.m4a"] if mode == "long_tieng" and cfg["mix"].get("export_background", True) else []),
+              exports.outputs(work, mode == "long_tieng" and cfg["mix"].get("export_background", True)),
               {"mix": cfg["mix"], "mode": mode, "subtitle_layout": subtitles.LAYOUT_VERSION,
                "prosody_energy": {k: pr.get(k) for k in ("enabled", "transfer_energy", "energy_strength", "max_energy_db")}},
               lambda: mix.run(work, cfg["mix"], mode, cfg_prosody=pr)),
     ]
+
+
+def tts_changes(work: Path, cfg: dict, rows: list[dict], *, check_keys: bool = False) -> set[int]:
+    """Kiểm tra WAV mà không nạp mô hình. Khóa chỉ tính các mục IPA dùng trong từng câu."""
+    from dub import tts
+
+    index = read_optional_json(work / "tts/index.json", {})
+    changed = set()
+    for row in rows:
+        sid = row["id"]
+        item = index.get(str(sid), {})
+        if (not tts.qc_complete(item, cfg["tts"].get("qc", {}))
+                or not valid_wav(work / "tts" / f"{sid:04d}.wav", item.get("duration", 0))):
+            changed.add(sid)
+    if check_keys:
+        synth = tts.Synth(cfg["tts"], ROOT, work)
+        pr = cfg.get("prosody", {})
+        segments = {}
+        if pr and pr.get("enabled", True) and pr.get("adaptive_temperature", True):
+            segments = read_optional_json(work / "prosody.json", {}).get("segments", {})
+        short = read_optional_json(work / "shortened.json", {})
+        for job in tts.build_jobs(synth, rows, short, segments):
+            item = index.get(str(job["id"]), {})
+            if item.get("key") != synth._key(job["text"], 1.0, job.get("temperature")):
+                changed.add(job["id"])
+    return changed
+
+
+def stage_problem(stage: Stage, work: Path, cfg: dict, stored: dict | None,
+                  stamp: dict) -> tuple[str, set[int]]:
+    """Cùng phép đối chiếu khi xem dự án và khi chạy CLI. Không ghi lại dấu vân tay."""
+    from dub import exports, sync
+
+    if not all(p.is_file() for p in stage.outputs):
+        return "Thiếu tệp kết quả", set()
+    if not stored:
+        return "Chưa có thông tin đối chiếu", set()
+    reason = ""
+    if stamp["config"] != stored.get("config"):
+        reason = "Thiết lập đã thay đổi"
+    elif stamp != stored:
+        reason = "Dữ liệu đầu vào đã thay đổi"
+    if stage.name == "tts":
+        rows = read_json(work / "translated.json")
+        changed = tts_changes(work, cfg, rows, check_keys=bool(reason))
+        if changed:
+            return f"Cần đọc hoặc kiểm tra lại {len(changed)} câu", changed
+        if reason and stamp["config"] == stored.get("config"):
+            def without_ipa(s):
+                return {k: v for k, v in s.get("inputs", {}).items()
+                        if Path(k).name not in ("phonemes.json", "phonemes_en.csv")}
+            if without_ipa(stamp) == without_ipa(stored):
+                reason = ""
+    elif stage.name == "align" and not reason:
+        try:
+            sync.validate_timeline(work, read_json(work / "translated.json"), read_json(work / "timeline.json"),
+                                   float(read_json(work / "meta.json")["duration"]))
+        except (ValueError, KeyError, OSError) as exc:
+            reason = str(exc)
+    elif stage.name == "mix" and not reason and not exports.current(work, stage.outputs):
+        reason = "Bộ tệp xuất đã thay đổi"
+    return reason, set()
 
 
 def _legacy_download_ok(stored: dict | None, stage: Stage, work_root: Path, source: str, work: Path) -> bool:
@@ -348,16 +412,21 @@ def _legacy_download_ok(stored: dict | None, stage: Stage, work_root: Path, sour
 
     Chấp nhận nếu nó khớp với một cách gọi khác của cùng video, để dự án cũ không phải tải,
     tách nhạc và nhận dạng lại chỉ vì đổi cách gọi nguồn."""
-    if not stored:
+    from dub import download
+
+    if not stored or stage.inputs or download.is_local(source) or len(work.name) != 11:
         return False
     cands = {source, work.name, f"https://www.youtube.com/watch?v={work.name}", f"https://youtu.be/{work.name}"}
     meta_p = work / "meta.json"
     if meta_p.exists():
         try:
-            url = read_json(meta_p).get("url")
+            meta = read_json(meta_p)
+            url = meta.get("url")
         except (OSError, ValueError, AttributeError):
-            url = None
-        if url:
+            return False
+        if download.local_origin(meta):
+            return False
+        if url and (match := download.YT_ID.search(str(url))) and match[1] == work.name:
             cands.add(str(url))
     return any(
         _stamp(replace(stage, fingerprint={**stage.fingerprint, "src": src}), work_root) == stored
@@ -373,7 +442,24 @@ def _project_work(cfg: dict, source: str) -> Path:
     source = str(source)
     if PROJECT_ID_RE.fullmatch(source) and (root / source).is_dir():
         return resolve_project_dir(root, source)
-    return root / video_id(source)
+    target = root / video_id(source)
+    if target.is_symlink() or target.resolve().parent != root:
+        raise ValueError("Thư mục dự án không hợp lệ.")
+    if target.exists() and PROJECT_ID_RE.fullmatch(target.name):
+        return resolve_project_dir(root, target.name)
+    return target
+
+
+@contextmanager
+def _project_lock(work: Path, source: str):
+    from dub import exports
+    from dub.download import check_source, recover_import
+
+    with work_lock(work):
+        recover_import(work)
+        exports.recover(work)
+        check_source(source, work)
+        yield
 
 
 def _command_project(args) -> tuple[dict, Path]:
@@ -385,20 +471,21 @@ def _command_project(args) -> tuple[dict, Path]:
 
 
 def run_pipeline(args) -> int:
-    cfg, work = _command_project(args)
-    work_root = (ROOT / cfg.get("work_dir", "work")).resolve()
-    work.mkdir(parents=True, exist_ok=True)
     try:
-        lock_cm = work_lock(work)
-        lock_cm.__enter__()
-    except WorkLockError as exc:
+        cfg, work = _command_project(args)
+        work_root = (ROOT / cfg.get("work_dir", "work")).resolve()
+        with _project_lock(work, args.source):
+            apply_project_config(cfg, work, args, persist=False)
+            return _run_pipeline_locked(args, cfg, work_root, work)
+    except (WorkLockError, ValueError, OSError) as exc:
         log.error("%s", exc)
         return 1
-    try:
-        apply_project_config(cfg, work, args)
-        return _run_pipeline_locked(args, cfg, work_root, work)
-    finally:
-        lock_cm.__exit__(None, None, None)
+
+
+def _studio_progress(work: Path, stage: str, *, exported: bool = False) -> None:
+    if os.environ.get("VIETDUB_STUDIO") == "1":
+        print(PROGRESS_MARKER + json.dumps({"project_id": work.name, "stage": stage, "exported": exported}),
+              flush=True)
 
 
 def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
@@ -407,15 +494,33 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
 
     stamps_path = work / "stages.json"
     stamps = read_optional_json(stamps_path, {})
+    if not isinstance(stamps, dict):
+        raise ValueError("stages.json không hợp lệ.")
     redo = set(args.redo or [])
     if args.redo_from:
         redo |= set(STAGE_NAMES[STAGE_NAMES.index(args.redo_from):])
-    stages = build_stages(args.source, work, cfg)
+    from dub import download, exports
+
+    source = args.source
+    use_copy = False
+    if source == work.name and not download.is_local(source):
+        meta = read_optional_json(work / "meta.json", {})
+        origin = download.local_origin(meta)
+        if origin or (not meta.get("url") and (work / "video.mp4").is_file()):
+            # Mở theo mã không phụ thuộc vị trí tệp gốc hay cấu hình yt-dlp.
+            use_copy = "download" not in redo
+            if not use_copy:
+                if not origin or not origin.is_file():
+                    raise ValueError("Không tìm thấy tệp gốc để nhập lại. Hãy dùng mã dự án để chạy tiếp.")
+                source = str(origin)
+                download.check_source(source, work)
+    stages = build_stages(source, work, cfg)
     alignment_review = None
     t0 = time.time()
     for stage in stages:
         if not stage.enabled:
             continue
+        _studio_progress(work, stage.name)
         if stage.name == "mix" and getattr(args, "review_qc", False):
             from dub.translate import export_qc_fix_prompt
 
@@ -447,18 +552,22 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
         stamp = _stamp(stage, work_root)
         have = all(p.exists() for p in stage.outputs)
         fresh = have and stamps.get(stage.name) == stamp
+        if stage.name == "download" and use_copy:
+            if not have:
+                raise ValueError("Bản sao của dự án chưa đầy đủ. Hãy kiểm tra video.mp4, audio.wav và meta.json.")
+            fresh = True
         if (not fresh and have and stage.name == "download"
-                and _legacy_download_ok(stamps.get("download"), stage, work_root, args.source, work)):
+                and _legacy_download_ok(stamps.get("download"), stage, work_root, source, work)):
             stamps["download"] = stamp  # nâng cấp dấu vân tay sang dạng mới, không tải lại
             write_json(stamps_path, stamps)
             fresh = True
         if stage.name in redo:
             fresh = False
         elif stage.name == "segment" and have and not fresh:
-            from dub.source_review import current_review
+            from dub.source_review import protected_source
 
-            if current_review(work, read_json(work / "sentences.json")):
-                log.warning("Giữ lời gốc đã duyệt. Dùng --redo segment nếu muốn chia lại từ ASR.")
+            if protected_source(work, read_json(work / "sentences.json")):
+                log.warning("Giữ lời gốc đã sửa hoặc duyệt. Dùng --redo segment nếu muốn chia lại từ ASR.")
                 fresh = True
         if stage.name == "translate" and have:
             from dub.translate import sync_manual
@@ -469,22 +578,11 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
             except (ValueError, KeyError, OSError) as exc:
                 log.error("Chưa thể đọc bản dịch thủ công: %s", exc)
                 return 1
-        if stage.name == "tts" and fresh:
-            from dub.tts import qc_complete
-
-            idx = read_json(work / "tts/index.json")
-            rows = read_json(work / "translated.json")
-            fresh = all(str(r["id"]) in idx and qc_complete(idx[str(r["id"])], cfg["tts"].get("qc", {}))
-                        and (work / "tts" / f"{r['id']:04d}.wav").is_file() for r in rows)
-        if stage.name == "align" and fresh:
-            from dub.sync import validate_timeline
-
-            try:
-                validate_timeline(work, read_json(work / "translated.json"), read_json(work / "timeline.json"),
-                                  float(read_json(work / "meta.json")["duration"]))
-            except (ValueError, KeyError, OSError) as exc:
-                log.warning("Cần căn lại thời gian: %s", exc)
-                fresh = False
+        if stage.name in ("tts", "align", "mix") and stage.name not in redo:
+            reason, _ = stage_problem(stage, work, cfg, stamps.get(stage.name), stamp)
+            fresh = not reason
+            if reason:
+                log.info("Cần chạy %s. %s", STAGE_HELP[stage.name], reason)
         if fresh:
             log.info("— %s: đã có, bỏ qua", STAGE_HELP[stage.name])
         else:
@@ -494,6 +592,9 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
             if missing:
                 log.error("Thiếu đầu vào cho khâu %s: %s", stage.name, ", ".join(map(str, missing)))
                 return 1
+            if stage.name == "segment" and have and stage.name in redo:
+                from dub.source_review import backup_edits
+                backup_edits(work)
             for b in stage.backup:
                 if b.exists():
                     shutil.copyfile(b, b.with_name(b.stem + ".prev" + b.suffix))
@@ -503,6 +604,10 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
                 result = stage.run()
                 if stage.name == "align":
                     alignment_review = result
+                if stage.name == "mix" and result:
+                    stage.outputs = list(result.values())
+                    if not exports.current(work, stage.outputs):
+                        raise ValueError("Chưa xác nhận được bộ tệp vừa xuất.")
             except KeyboardInterrupt:
                 log.error("Đã dừng. Chạy lại cùng lệnh để tiếp tục từ khâu %s.", stage.name)
                 return 130
@@ -515,6 +620,13 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
             stamps[stage.name] = _stamp(stage, work_root)
             write_json(stamps_path, stamps)
             log.info("  xong %s sau %s", stage.name, fmt_time(time.time() - ts))
+        if stage.name == "download":
+            # Chỉ lưu các cờ riêng khi đã có bộ nguồn dùng được.
+            apply_project_config(cfg, work, args)
+        if stage.name == "mix":
+            video = exports.video_path(work)
+            if video.is_file() and video.stat().st_size:
+                _studio_progress(work, "mix", exported=True)
         if args.until and stage.name == args.until:
             log.info("Dừng sau khâu %s theo --until.", stage.name)
             return 0
@@ -651,8 +763,9 @@ def cmd_review_source(args) -> int:
         if run_pipeline(prep):
             return 1
     try:
-        with work_lock(work):
-            apply_project_config(cfg, work, args)
+        with _project_lock(work, args.source):
+            _studio_progress(work, "review-source")
+            apply_project_config(cfg, work, args, persist=not args.preview)
             if not (args.preview or args.apply):
                 result = source_review.export_prompt(work, cfg["align"])
                 if args.clip:
@@ -683,7 +796,13 @@ def cmd_review_source(args) -> int:
 
 
 def cmd_export_translate(args) -> int:
-    from dub.translate import export_manual_prompt
+    from dub.translate import export_manual_prompt, pending_translation, prompt_parts
+    from dub.translation_parts import remaining
+
+    if getattr(args, "part_size", None) is not None and not 1 <= args.part_size <= 500:
+        setup_logging(False)
+        log.error("Số câu mỗi phần phải từ 1 đến 500.")
+        return 1
 
     prep = argparse.Namespace(
         config=args.config, verbose=args.verbose, voice=args.voice,
@@ -696,14 +815,27 @@ def cmd_export_translate(args) -> int:
     cfg = load_config(Path(args.config).resolve(), prep)
     work = _project_work(cfg, args.source)
     try:
-        with work_lock(work):
+        with _project_lock(work, args.source):
+            _studio_progress(work, "export-translate")
             apply_project_config(cfg, work)
             prompt_path, reply_path = export_manual_prompt(
                 work, ROOT, align_cfg=translation_timing(work, cfg),
                 style=cfg["translate"].get("style"),
             )
             pending = read_json(work / "manual/source.json").get("pending", [])
-            n_sents = len(pending) or len(read_json(work / "sentences.json"))
+            sentences = read_json(work / "sentences.json")
+            saved = pending_translation(work, sentences)
+            n_sents = len(remaining(saved)) if saved else len(pending) or len(sentences)
+            if getattr(args, "part_size", None) is not None:
+                parts = prompt_parts(work, ROOT, translation_timing(work, cfg),
+                                     cfg["translate"].get("style"), args.part_size)
+                folder = work / "manual/parts" / str(time.time_ns())
+                folder.mkdir(parents=True)
+                for i, part in enumerate(parts, 1):
+                    (folder / f"{i:03d}.txt").write_text(part["prompt_text"], encoding="utf-8")
+                prompt_path = folder / "001.txt"
+                log.info("Đã chia %d câu thành %d phần tại %s. Gửi từng tệp riêng.", n_sents, len(parts), folder)
+                n_sents = len(parts[0]["ids"])
     except (WorkLockError, OSError, ValueError) as exc:
         log.error("%s", exc)
         return 1
@@ -727,11 +859,12 @@ def cmd_import_translate(args) -> int:
                   work / "sentences.json", args.source)
         return 1
     try:
-        with work_lock(work):
+        with _project_lock(work, args.source):
             apply_project_config(cfg, work, args)
             res = import_manual_reply(
                 work, ROOT,
                 reply_path=Path(args.reply) if args.reply else None,
+                tts_cfg=cfg["tts"],
                 align_cfg=translation_timing(work, cfg),
                 style=cfg["translate"].get("style"),
             )
@@ -739,12 +872,15 @@ def cmd_import_translate(args) -> int:
         log.error("%s", exc)
         return 1
 
+    if res.get("duplicate"):
+        log.info("Phần này đã được nhập. Giữ nguyên bản dịch và IPA hiện tại.")
+        return 0
     if not res["ok"]:
         miss = res["missing"]
         log.error("Thiếu %d/%d câu trong reply (id: %s%s).", len(miss), res["total"],
                   ", ".join(map(str, miss[:20])), "..." if len(miss) > 20 else "")
         log.error("Đã xuất riêng các câu thiếu vào: %s", res["missing_file"])
-        log.error("Hãy dán file đó hỏi bổ sung ChatGPT, dán nối JSON trả về xuống cuối %s rồi chạy lại.",
+        log.error("Đã lưu phần hợp lệ. Hãy hỏi bổ sung, dán JSON mới vào %s rồi chạy lại.",
                   Path(args.reply) if args.reply else (work / "manual" / "reply.txt"))
         return 1
 
@@ -781,9 +917,10 @@ def cmd_audit_terms(args) -> int:
 
     cfg, work = _command_project(args)
     try:
-        apply_project_config(cfg, work, args, persist=False)
-        report = audit_terms(work, ROOT, cfg["tts"], preview=bool(args.preview))
-    except FileNotFoundError as exc:
+        with _project_lock(work, args.source):
+            apply_project_config(cfg, work, args, persist=False)
+            report = audit_terms(work, ROOT, cfg["tts"], preview=bool(args.preview))
+    except (WorkLockError, OSError, ValueError) as exc:
         log.error("%s", exc)
         return 1
 
@@ -805,9 +942,22 @@ def cmd_audit_terms(args) -> int:
 
 
 def cmd_qc_report(args) -> int:
+    cfg, work = _command_project(args)
+    try:
+        if not args.recompute and (work / "qc_report.json").is_file():
+            from dub.download import check_source
+            check_source(args.source, work)
+            return _qc_report(args, cfg, work, cached=True)
+        with _project_lock(work, args.source):
+            return _qc_report(args, cfg, work, cached=False)
+    except (WorkLockError, OSError, ValueError) as exc:
+        log.error("%s", exc)
+        return 1
+
+
+def _qc_report(args, cfg: dict, work: Path, *, cached: bool) -> int:
     from dub.qc import evaluate_timeline, format_qc_summary
 
-    cfg, work = _command_project(args)
     apply_project_config(cfg, work, args, persist=False)
     qc_path = work / "qc_report.json"
     tl_path = work / "timeline.json"
@@ -817,7 +967,7 @@ def cmd_qc_report(args) -> int:
         return 1
     rows = read_json(tr_path)
     by_id = {r["id"]: r for r in rows}
-    if qc_path.exists() and not args.recompute:
+    if cached:
         report = read_json(qc_path)
     else:
         tl = read_json(tl_path)
@@ -836,12 +986,12 @@ def cmd_qc_report(args) -> int:
                                    cfg_tts_qc=cfg["tts"].get("qc"), cfg_pause=pause_cfg,
                                    video_duration=float(meta.get("duration") or 0))
         write_json(qc_path, report)
-        from dub.translate import export_qc_fix_prompt
-
-        try:
-            export_qc_fix_prompt(work, ROOT, cfg["align"])
-        except (ValueError, OSError) as exc:
-            log.warning("Chưa có yêu cầu biên tập mới. %s", exc)
+        if not (work / "manual/qc_request.json").exists():
+            from dub.translate import export_qc_fix_prompt
+            try:
+                export_qc_fix_prompt(work, ROOT, cfg["align"])
+            except (ValueError, OSError) as exc:
+                log.warning("Chưa có yêu cầu biên tập mới. %s", exc)
     print(f"Báo cáo QC tự động ({work.name}):")
     print(format_qc_summary(report, by_id=by_id, limit=10000 if args.all else 20))
     if (work / "anchors.json").exists():
@@ -864,15 +1014,15 @@ def cmd_fix_qc(args) -> int:
     from dub.translate import apply_partial_reply, export_qc_fix_prompt
 
     cfg, work = _command_project(args)
-    apply_project_config(cfg, work, args, persist=False)
     if args.apply:
         reply_p = Path(args.reply) if args.reply else (work / "manual" / "qc_fix_reply.txt")
         if not reply_p.exists():
             log.error("Không tìm thấy file JSON sửa QC: %s. Hãy dán JSON trả về từ ChatGPT vào đó trước.", reply_p)
             return 1
         try:
-            with work_lock(work):
-                res = apply_partial_reply(work, ROOT, reply_p.read_text(encoding="utf-8-sig"))
+            with _project_lock(work, args.source):
+                apply_project_config(cfg, work, args, persist=False)
+                res = apply_partial_reply(work, ROOT, reply_p.read_text(encoding="utf-8-sig"), tts_cfg=cfg["tts"])
         except (WorkLockError, FileNotFoundError, ValueError) as exc:
             log.error("%s", exc)
             return 1
@@ -896,7 +1046,8 @@ def cmd_fix_qc(args) -> int:
         return 0
 
     try:
-        with work_lock(work):
+        with _project_lock(work, args.source):
+            apply_project_config(cfg, work, args, persist=False)
             res = export_qc_fix_prompt(work, ROOT, align_cfg=cfg["align"],
                                        content_ids=getattr(args, "content", ()),
                                        natural_ids=getattr(args, "natural", ()),
@@ -934,6 +1085,8 @@ def cmd_delete(args) -> int:
         vid = raw
     try:
         target = resolve_project_dir(work_root, vid)
+        from dub.download import check_source
+        check_source(raw, target)
     except (ValueError, FileNotFoundError) as exc:
         log.error("%s", exc)
         return 1
@@ -1027,6 +1180,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--ids", type=int, nargs="*", help="chỉ áp dụng ID đã chọn, kể cả đề xuất cần nghe lại")
         elif argv[0] == "export-translate":
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")
+            p.add_argument("--part-size", type=int, help="chia prompt theo cụm ý, tối đa 1–500 câu mỗi phần")
             p.add_argument("--clip", action="store_true", help="copy luôn nội dung prompt.txt vào clipboard")
         elif argv[0] == "import-translate":
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")

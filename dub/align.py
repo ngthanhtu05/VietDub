@@ -24,7 +24,7 @@ import numpy as np
 from dub.timing import measured_rate
 from dub.vad import speech_slot, with_pauses
 
-from dub.utils import fmt_time, log, read_json, read_optional_json, read_wav, time_stretch, write_json, write_wav
+from dub.utils import fmt_time, log, read_json, read_optional_json, read_wav, time_stretch, valid_wav, write_json, write_wav
 
 
 # ---------------------------------------------------------------- logic thuần (có test)
@@ -535,7 +535,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
 
         cached = old_fit_index.get(str(sid))
         if (isinstance(cached, dict) and cached.get("key") == dsp_key
-                and cached.get("file") and (work / cached["file"]).is_file()):
+                and cached.get("file") and valid_wav(work / cached["file"], cached.get("duration", 0))):
             entry["file"] = cached["file"]
             entry["duration"] = cached["duration"]
             if cached.get("internal_pause_ms"):

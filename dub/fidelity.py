@@ -40,7 +40,7 @@ def _value(token: str, vietnamese: bool) -> Decimal:
     return Decimal(token.replace(",", "."))
 
 
-def quantities(text: str, vietnamese: bool) -> list[tuple]:
+def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
     result = []
     text = re.sub(r"\ba (?=thousand|million|billion|trillion)", "one ", text.lower())
     for match in _NUMBER.finditer(text):
@@ -55,8 +55,12 @@ def quantities(text: str, vietnamese: bool) -> list[tuple]:
                 continue  # phiên bản, địa chỉ IP
         value = _value(num, vietnamese) * _SCALES.get(scale, 1)
         canonical = next((k for k, p in _UNITS.items() if re.fullmatch(p, unit or "")), None)
-        result.append((value, "USD" if match["currency"] else canonical, match[0]))
-    return result
+        result.append((value, "USD" if match["currency"] else canonical, match[0], match.start(), match.end()))
+    return text, result
+
+
+def quantities(text: str, vietnamese: bool) -> list[tuple]:
+    return [m[:3] for m in _measurements(text, vietnamese)[1]]
 
 
 # Giữ cả cụm model + phiên bản, tên file và đối số lệnh. Không coi mọi từ viết hoa là tên riêng.
@@ -71,7 +75,7 @@ _TECH = re.compile(
     r")(?!\w)", re.I,
 )
 _MODAL = (
-    ("negation", r"\b(?:not(?! only| just)|never|cannot|without|no(?![,.!]| matter)|nothing|neither)\b|n['’]t\b",
+    ("negation", r"\b(?:not(?! only| just)|never|cannot|without|no(?![,.!]| matter| (?:less|more) than)|nothing|neither)\b|n['’]t\b",
      r"\b(?:không|chẳng|chưa|đừng|chả|khỏi|cấm|tránh|thiếu|ngoại trừ|đâu|miễn|thay vì|chặn)\b", "có thể mất phủ định"),
     ("condition", r"\b(?:if(?! you (?:look|think|remember))|unless|provided that|as long as)\b", r"\b(?:nếu|khi|miễn|trừ|hễ|lỡ|liệu|giả sử|trường hợp|thì|chỉ cần|dù|xem|muốn|không biết)\b",
      "kiểm tra điều kiện"),
@@ -82,6 +86,64 @@ _MODAL = (
      r"\b(?:thường|hay|đôi khi|đôi lúc|có lúc|đa số|nhiều khi|thỉnh thoảng|phần lớn)\b",
      "kiểm tra tần suất"),
 )
+
+
+_RELATIONS = (
+    ("bound", r"at least|no less than|a minimum of", r"at most|no more than|a maximum of|up to",
+     r"ít nhất|tối thiểu|không (?:ít hơn|dưới|thấp hơn)", r"tối đa|nhiều nhất|không (?:quá|trên|hơn|vượt quá)"),
+    ("direction", r"(?:rose|rise[sn]?|grew|grow[sn]?|increas(?:e[ds]?|ing)|went up)",
+     r"(?:fell|falls?|dropped|drops?|decreas(?:e[ds]?|ing)|declined|went down|reduced)",
+     r"tăng|tăng trưởng|tăng thêm|nhích lên", r"giảm|sụt|sụt giảm|hạ|tụt"),
+)
+_NOTES = {"bound": "giới hạn tối thiểu hoặc tối đa", "direction": "chiều tăng giảm",
+          "change": "mức thay đổi hoặc giá trị sau thay đổi"}
+
+
+def _relations(text: str, numbers: list, vi: bool) -> tuple[dict, set]:
+    """Chỉ kết luận khi con số và đơn vị xác định duy nhất cùng một cụm."""
+    counts = Counter((v, u) for v, u, *_ in numbers)
+    hints, ranges = {}, set()
+    for i, (value, unit, raw, start, end) in enumerate(numbers):
+        key = value, unit
+        if counts[key] != 1:
+            continue
+        prev_end = numbers[i-1][4] if i else 0
+        prefix = text[prev_end:start].rstrip()
+        if i and re.fullmatch(r"\s*(?:đến|tới|lên|xuống|còn|xuống còn)" if vi else r"\s*to", prefix):
+            v, u, _, a, _ = numbers[i-1]
+            if (u == unit and counts[v, u] == 1 and
+                    re.search(r"\btừ\s*$" if vi else r"\bfrom\s*$", text[:a])):
+                ranges.add(((v, u), key))
+        for kind, en_pos, en_neg, vi_pos, vi_neg in _RELATIONS:
+            pos, neg = (vi_pos, vi_neg) if vi else (en_pos, en_neg)
+            tail = ""
+            if kind == "direction":
+                tail = (r"(?:\s+(?:xuống còn|xuống|còn|lên|thêm|đi))?" if vi else r"(?:\s+(?:by|to))?")
+            m = re.search(r"\b(?:(?P<pos>" + pos + ")|" + neg + ")" + tail +
+                          (r"(?:\s+(?:khoảng|gần))?$" if vi else r"(?:\s+(?:about|roughly))?$"), prefix)
+            if not m or re.search(r"\b(?:not|never|không|chưa|chẳng)\s*$", prefix[:m.start()]):
+                continue
+            hints[key, kind] = (bool(m["pos"]), raw)
+            if kind == "direction":
+                phrase = m[0]
+                if re.search(r"\b(?:to|còn|xuống)\b", phrase):
+                    hints[key, "change"] = (True, raw)
+                elif re.search(r"\b(?:by|thêm|đi)\b", phrase):
+                    hints[key, "change"] = (False, raw)
+    return hints, ranges
+
+
+def _compare_relations(en: str, vi: str, source: list, actual: list) -> list[dict]:
+    expected, ranges = _relations(en, source, False)
+    observed, translated = _relations(vi, actual, True)
+    result = []
+    for key, (positive, raw) in expected.items():
+        if key in observed and observed[key][0] != positive:
+            kind = key[1]
+            result.append(dict(kind=kind, reason=f"kiểm tra {_NOTES[kind]} ở “{raw}”"))
+    if any((b, a) in translated for a, b in ranges):
+        result.append(dict(kind="range", reason="kiểm tra thứ tự hai mốc từ … đến …"))
+    return result
 
 
 def check(en: str, vi: str) -> list[dict]:
@@ -102,9 +164,13 @@ def check(en: str, vi: str) -> list[dict]:
         flags = 0 if token.startswith("--") else re.I
         if not re.search(r"(?<![\w-])" + pattern + r"(?!\w|[.-]\w)", vi, flags):
             issues.append(dict(kind="technical", reason=f"kiểm tra tên hoặc phiên bản “{token}”"))
-    actual = quantities(vi, True)
+    en_text, src = _measurements(en, False)
+    vi_text, dst = _measurements(vi, True)
+    if src and dst:
+        issues.extend(_compare_relations(en_text, vi_text, src, dst))
+    actual = [m[:3] for m in dst]
     remain = Counter((n, u) for n, u, _ in actual)
-    for value, unit, raw in quantities(en, False):
+    for value, unit, raw, *_ in src:
         if remain[value, unit]:
             remain[value, unit] -= 1
             continue

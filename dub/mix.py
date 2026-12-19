@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
 
+from dub.exports import commit_media as _commit_mp4  # giữ tương thích với mã gọi cũ
 from dub.subtitles import write_srt
 from dub.utils import decode_audio, ffmpeg_exe, log, read_json, read_optional_json, read_wav, rms_db, run_ffmpeg, soft_limit, write_wav
 
@@ -190,23 +191,19 @@ def background_level(bg_path: Path, cfg: dict) -> tuple[float | None, dict]:
     return bg_vol, cfg
 
 
-def _commit_mp4(tmp_path: Path, final_path: Path) -> Path:
-    """Đổi tên file tạm sang dubbed.mp4; nếu file đích đang mở ở trình phát video thì lưu sang dubbed_new.mp4."""
-    try:
-        os.replace(tmp_path, final_path)
-        return final_path
-    except PermissionError:
-        alt = final_path.with_name(final_path.stem + "_new" + final_path.suffix)
-        os.replace(tmp_path, alt)
-        log.warning(
-            "File %s đang được mở ở trình phát video nên không ghi đè được; đã lưu bản mới tại %s. "
-            "Hãy đóng trình phát rồi đổi tên hoặc chạy lại.",
-            final_path.name, alt,
-        )
-        return alt
+def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> dict[str, Path]:
+    from dub import exports
+
+    exports.recover(work)
+    with tempfile.TemporaryDirectory(dir=work, prefix=".mix-") as folder:
+        out = Path(folder)
+        _render(work, out, cfg, mode, cfg_prosody)
+        paths = exports.publish(work, out, mode == "long_tieng" and cfg.get("export_background", True))
+    log.info("Xong: %s", paths[exports.VIDEO])
+    return paths
 
 
-def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> None:
+def _render(work: Path, out: Path, cfg: dict, mode: str, cfg_prosody: dict | None) -> None:
     from dub.tts import effective_text
     from dub.sync import validate_timeline
 
@@ -220,18 +217,16 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> No
     spoken = {sid: effective_text(r, shortened) for sid, r in rows.items()}
     prosody_path = work / "prosody.json"
     prosody_segs = read_json(prosody_path).get("segments") if prosody_path.exists() else None
-    out = work / "out"
-    out.mkdir(exist_ok=True)
 
     log.info("Ghép giọng tiếng Việt...")
     voice = build_voice_track(work, timeline, total, prosody=prosody_segs, cfg_prosody=cfg_prosody)
-    write_wav(work / "vi_voice.wav", voice, VOICE_SR)
+    write_wav(out / "vi_voice.wav", voice, VOICE_SR)
 
     write_subtitle_files(out, subtitle_entries(timeline, rows, spoken), rows, cfg)
 
     sr = int(cfg.get("sample_rate", 48000))
     bitrate = str(cfg.get("audio_bitrate", "192k"))
-    inputs = ["-i", work / "video.mp4", "-i", work / "vi_voice.wav"]
+    inputs = ["-i", work / "video.mp4", "-i", out / "vi_voice.wav"]
     bg_vol_override: float | None = None
     eff_cfg = cfg
     if mode == "long_tieng":
@@ -240,15 +235,14 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> No
             raise FileNotFoundError("Chế độ lồng tiếng cần stems/no_vocals.wav (khâu separate).")
         bg_vol_override, eff_cfg = background_level(bg_path, cfg)
         if cfg.get("export_background", True):
-            tmp_bg = out / "nhac_nen.tmp.m4a"
+            tmp_bg = out / "nhac_nen.m4a"
             run_ffmpeg(["-i", bg_path, "-c:a", "aac", "-b:a", bitrate, "-ar", str(sr), tmp_bg], "xuất nhạc nền")
-            _commit_mp4(tmp_bg, out / "nhac_nen.m4a")
     else:
         bg_path = work / "audio.wav"
     inputs += ["-i", bg_path]
     measured = None
     if cfg.get("loudnorm_two_pass", True):
-        measured = measure_loudnorm(work / "vi_voice.wav", target_lufs=float(cfg.get("voice_lufs", -16)))
+        measured = measure_loudnorm(out / "vi_voice.wav", target_lufs=float(cfg.get("voice_lufs", -16)))
         if measured:
             log.debug("Loudnorm 2-pass tuyến tính: input_I=%.2f LUFS, LRA=%.2f LU, offset=%.2f dB.",
                       measured["input_i"], measured["input_lra"], measured["target_offset"])
@@ -261,7 +255,7 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> No
                     "-metadata:s:s:0", "language=vie", "-metadata:s:s:0", "title=Tiếng Việt",
                     "-metadata:s:s:1", "language=vie", "-metadata:s:s:1", "title=Song ngữ",
                     "-disposition:s:0", "default"]
-    tmp_mp4 = out / "dubbed.tmp.mp4"
+    tmp_mp4 = out / "dubbed.mp4"
     args += [
         "-filter_complex", fc,
         "-map", "0:v:0", "-map", "[mix]", "-map", "0:a:0", *sub_maps,
@@ -278,5 +272,3 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> No
     log.info("Trộn âm thanh và xuất mp4 (%s%s)...",
              "lồng tiếng giữ nhạc nền" if mode == "long_tieng" else "thuyết minh", duck_note)
     run_ffmpeg(args, "xuất mp4")
-    final_mp4 = _commit_mp4(tmp_mp4, out / "dubbed.mp4")
-    log.info("Xong: %s", final_mp4)

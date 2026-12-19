@@ -253,7 +253,14 @@
   .more summary::-webkit-details-marker {display:none}
   .more[open] summary,#moreFilters.filtered summary {background:var(--soft);color:var(--deep)}
   .more>button {position:absolute;z-index:4;right:0;bottom:calc(100% + 5px);width:max-content;box-shadow:0 6px 16px #191a2e1c}
-  #moreFilters>button {left:0;right:auto;top:calc(100% + 5px);bottom:auto}
+  .extra-filters {position:absolute;left:0;top:calc(100% + 5px);z-index:5;display:grid;gap:4px;width:max-content;background:var(--surface);padding:5px;box-shadow:0 6px 16px #191a2e1c;border-radius:10px}
+  .extra-filters .btn {justify-content:space-between}
+  .merge-review {margin:10px 0;overflow-wrap:anywhere}
+  .merge-review .banner {display:block;margin:6px 0}
+  .merge-review .row {margin-top:8px}
+  .part-controls {margin-bottom:10px;gap:7px}
+  .part-controls select {padding:6px 8px;max-width:100%;font-size:12px}
+  #partialStatus {display:block;line-height:1.5;margin-bottom:8px;overflow-wrap:anywhere}
   #sourceList {max-height:320px;overflow:auto;margin:12px 0}
   .source-row {display:grid;grid-template-columns:95px 1fr auto;align-items:center;gap:8px;padding:5px 0}
   .source-row select {font-size:12px;padding:7px;width:auto}
@@ -544,6 +551,7 @@
             <li><span class="step-no">6</span>Xuất MP4</li>
           </ol>
           <div id="nextStepBanner" style="display:none"></div>
+          <div id="renderNotice" class="banner" role="status" hidden></div>
           <div class="grid-overview">
             <div class="studio">
               <div class="player" id="player">
@@ -667,7 +675,11 @@
               </div>
               <details class="more" id="moreFilters">
                 <summary class="btn btn-secondary btn-sm" id="filterTitle">Lọc thêm</summary>
-                <button class="btn btn-secondary btn-sm" id="flt-borrowed" onclick="setFilter('borrowed')">Mượn nhịp <span class="seg-count" id="cnt-borrowed">0</span></button>
+                <div class="extra-filters">
+                  <button class="btn btn-secondary btn-sm" id="flt-source" onclick="setFilter('source')">Rà lời gốc <span class="seg-count" id="cnt-source">0</span></button>
+                  <button class="btn btn-secondary btn-sm" id="flt-rewrite" onclick="setFilter('rewrite')">Trong prompt ③ <span class="seg-count" id="cnt-rewrite">0</span></button>
+                  <button class="btn btn-secondary btn-sm" id="flt-borrowed" onclick="setFilter('borrowed')">Mượn nhịp <span class="seg-count" id="cnt-borrowed">0</span></button>
+                </div>
               </details>
               <div class="search-wrap" style="flex:1;min-width:150px;max-width:220px">
                 <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
@@ -690,6 +702,7 @@
             </div>
           </div>
 
+          <div id="lineConflicts" class="merge-review" role="alert"></div>
           <section id="qcFixPanel" hidden aria-labelledby="qcFixTitle">
             <div class="row-between" style="margin-bottom:10px">
               <div class="grow">
@@ -809,6 +822,15 @@
                   Sao chép prompt
                 </button>
               </div>
+              <div class="row part-controls">
+                <select id="partSize" aria-label="Chia prompt dịch" onchange="loadParts()">
+                  <option value="0">Gửi cả bài</option>
+                  <option value="20">Tối đa 20 câu mỗi phần</option>
+                  <option value="40">Tối đa 40 câu mỗi phần</option>
+                  <option value="80">Tối đa 80 câu mỗi phần</option>
+                </select>
+                <select id="partNumber" hidden aria-label="Chọn phần cần dịch" onchange="showPart()"></select>
+              </div>
               <textarea id="promptBox" rows="13" readonly placeholder="Tạo prompt để lấy lời gốc và hướng dẫn dịch."></textarea>
               <div class="row style-picker">
                 <select id="promptStyle" aria-label="Phong cách dịch"></select>
@@ -819,7 +841,8 @@
               <div class="card-head">
                 <h3 class="card-title"><label for="replyBox">Bản dịch từ ChatGPT hoặc Claude</label></h3>
               </div>
-              <textarea id="replyBox" rows="13" class="mono" oninput="state.replyDirty=true" placeholder="Dán JSON trả về từ prompt dịch vào đây."></textarea>
+              <span id="partialStatus" class="dim" role="status" hidden></span>
+              <textarea id="replyBox" rows="13" class="mono" oninput="state.replyDirty=true" placeholder="Dán JSON cả bài hoặc từng phần vào đây."></textarea>
               <div id="validationBox" style="display:none;margin-top:9px;padding:9px 11px;border-radius:var(--r-md);font-size:12px;line-height:1.5;border:1px solid var(--border);background:var(--surface-2)"></div>
               <div class="row-between render-actions">
                 <span class="dim">Tự dừng nếu cần sửa lời trước khi xuất MP4.</span>
@@ -865,6 +888,7 @@
                   <span>Bảng <code>phonemes.json</code> riêng của video</span>
                   <span id="ipaJsonState" class="pill pill-ok">JSON hợp lệ</span>
                 </div>
+                <div id="ipaConflicts" class="merge-review" role="alert"></div>
                 <textarea id="phonemesBox" rows="9" class="mono" style="font-size:12px" oninput="state.phonemesDirty=true;validatePhonemesJson()"></textarea>
               </div>
 
@@ -890,6 +914,7 @@
           <b id="jobLabel" style="font-size:12px;color:var(--text-primary)">Chưa có tác vụ</b>
         </div>
         <div class="log-preview" id="logPreviewLine"></div>
+        <button class="btn btn-accent-soft btn-xs" id="openJobProject" hidden>Mở kết quả</button>
         <div class="row" style="gap:8px;flex:none">
           <span id="jobElapsed" class="mono dim num" style="font-size:11.5px"></span>
           <button class="btn btn-ghost btn-xs" onclick="event.stopPropagation();copyLog()" title="Copy toàn bộ log">Sao chép</button>
@@ -958,6 +983,12 @@
 const byId = id => document.getElementById(id);
 const state = {
   selection: 0,
+  visit: 0,
+  conflicts: [],
+  savingLines: null,
+  savingIpa: false,
+  savingSource: null,
+  parts: [],
   projects: [],
   voices: [],
   config: {},
@@ -997,7 +1028,7 @@ function toast(msg, ok=true, ms=3400){
 async function api(url, opts={}){
   const res = await fetch(url, {headers:{'Content-Type':'application/json'}, ...opts});
   const data = await res.json().catch(()=>({}));
-  if(!res.ok) throw new Error(data.detail || res.statusText);
+  if(!res.ok) throw Object.assign(new Error(data.detail || res.statusText), {status:res.status});
   return data;
 }
 
@@ -1007,9 +1038,11 @@ async function startJob(action, source, withAudio=false){
     const {voice, mode} = readAudioCfg();
     Object.assign(body, {voice, mode});
   }
-  if(source === state.curId) releaseMediaHandles();
-  await api('/api/jobs/run', {method:'POST', body:JSON.stringify(body)});
-  wasRunning = true;
+  const job = await api('/api/jobs/run', {method:'POST', body:JSON.stringify(body)});
+  if(job.project_id === state.curId) releaseMediaHandles();
+  activeJob = job.job_id;
+  if(lastFinished === activeJob) lastFinished = null;
+  pollJob();
 }
 
 function fmtT(s){
@@ -1099,16 +1132,23 @@ async function refreshAll(opts={}){
   renderConfig();
   renderProjects();
   updateJobUI(b.job || {});
-  if(!state.curId && state.projects.length){
-    await selectProject(state.projects[0].id, {force: true});
-  } else if(state.curId){
-    const exists = state.projects.some(p => p.id === state.curId);
-    if(exists) await selectProject(state.curId, {preserveDrafts, force: true});
-    else if(state.projects.length) await selectProject(state.projects[0].id, {force: true});
-    else showEmptyProject();
-  } else {
-    showEmptyProject();
+  const current = state.projects.find(p => p.id === state.curId);
+  if(current?.error && hasUnsavedDrafts()) return toast(current.error, false);
+  if(current && !current.error) await selectProject(current.id, {preserveDrafts, force:true});
+  else await openFirstAvailable();
+}
+
+async function openFirstAvailable(){
+  for(const p of state.projects){
+    if(p.error) continue;
+    try { await selectProject(p.id, {force:true}); return; }
+    catch(e){
+      if(state.curId === p.id) throw e;
+      p.error = e.message;
+      renderProjects();
+    }
   }
+  showEmptyProject();
 }
 
 function showEmptyProject(){
@@ -1155,7 +1195,11 @@ function showVoiceAdvice(p){
 }
 
 const video = byId('mainVideo');
-const mediaPath = id => '/api/media/' + encodeURIComponent(id) + '/out/dubbed.mp4';
+const mediaPath = p => '/api/media/' + encodeURIComponent(p.id) + '/out/' +
+  encodeURIComponent(p.video_file) + '?v=' + encodeURIComponent(p.video_version);
+const stageNames = {download:'Nhập video', separate:'Tách nền', asr:'Nhận diện', segment:'Chia câu',
+  translate:'Dịch lời', tts:'Tạo giọng', align:'Căn giờ', mix:'Xuất MP4',
+  'review-source':'Rà lời gốc', 'export-translate':'Tạo prompt dịch'};
 const compactView = matchMedia('(max-width:1190px)');
 const projectInfo = document.querySelector('.project-info');
 document.addEventListener('click', e => {
@@ -1231,7 +1275,7 @@ function decodeFrame(){
       if(!large && byId(key)) byId(key).src = data;
     } finally { finish(); }
   };
-  source.src = mediaPath(p.id);
+  source.src = mediaPath(p);
 }
 
 const thumbObserver = new IntersectionObserver(entries => {
@@ -1255,14 +1299,17 @@ function renderProjects(){
   }
   box.innerHTML = list.map(p => {
     const current = p.id === state.curId;
-    const caption = p.has_dubbed ? (p.qc_pass_rate == null ? 'MP4' : 'QC ' + p.qc_pass_rate + '%')
+    const caption = p.error ? 'Cần kiểm tra · ' + p.error
+      : p.needs_export ? (p.next_stage === 'mix' ? 'Cần xuất lại MP4' : 'Cần ' + (stageNames[p.next_stage] || 'xuất lại').toLowerCase())
+      : p.unverified ? 'Bản cũ · Cần kiểm tra'
+      : p.has_dubbed ? (p.qc_pass_rate == null ? 'MP4' : 'QC ' + p.qc_pass_rate + '%')
       : p.qc_failed ? p.qc_failed + ' câu cần nghe lại'
-      : p.needs_export ? 'Cần xuất lại' : p.qc_pass_rate != null ? 'Chờ xuất'
+      : p.qc_pass_rate != null ? 'Chờ xuất'
       : p.has_translated ? 'Chờ đọc' : 'Chờ dịch';
     const key = 'thumb-' + p.id;
     return `
       <div class="proj-item ${current ? 'active' : ''}" data-vid="${esc(p.id)}">
-        <button class="proj-select" aria-current="${current}" title="${esc(p.title)} · ${esc(p.channel)}" onclick="chooseProject(this.parentNode.dataset.vid)">
+        <button class="proj-select" aria-current="${current}" title="${esc(p.error || (p.title + ' · ' + p.channel))}" onclick="chooseProject(this.parentNode.dataset.vid)">
           <span class="thumb"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg>${p.has_dubbed ? `<img alt="" id="${esc(key)}" ${covers.has(key) ? 'src="' + covers.get(key) + '"' : ''}>` : ''}</span>
           <span class="grow">
             <span class="proj-title">${esc(p.title || p.id)}</span>
@@ -1276,6 +1323,8 @@ function renderProjects(){
 }
 
 async function chooseProject(id){
+  const error = state.projects.find(p => p.id === id)?.error;
+  if(error) return toast(error, false, 7000);
   if(compactView.matches) toggleLibrary(false);
   if(id === state.curId) return;
   try { await selectProject(id); }
@@ -1366,29 +1415,46 @@ function drawSpeech(duration, rows){
 video.addEventListener('play',syncPlayback);
 video.addEventListener('pause',syncPlayback);
 video.addEventListener('timeupdate',syncTime);
-video.addEventListener('loadedmetadata', () => drawSpeech(video.duration, state.proj?.rows || []));
+video.addEventListener('loadedmetadata', () => {
+  const p = state.proj;
+  drawSpeech(video.duration, p?.flags?.has_dubbed && !p.flags.unverified ? p.rows : []);
+});
 byId('previewAudio').addEventListener('play', () => {video.pause();stopLineAudio();});
 
 function updateStageVideo(p){
-  const ready = !!p.flags?.has_dubbed;
+  const flags = p.flags;
+  const ready = !!flags.video_file;
+  const previous = ready && (!flags.has_dubbed || flags.unverified);
+  const notice = byId('renderNotice');
+  notice.hidden = !(flags.reason && (ready || flags.needs_export || flags.stale));
+  notice.textContent = (previous ? 'Đang xem bản xuất trước. ' : '') + flags.reason +
+    (flags.next_stage ? ' · Chạy tiếp từ ' + stageNames[flags.next_stage] : '');
   releaseMediaHandles();
   byId('stageEmpty').hidden = ready;
   byId('transport').hidden = video.hidden = byId('downloadVideo').hidden = !ready;
+  byId('downloadVideo').removeAttribute('href');
+  video.removeAttribute('poster');
   if(!ready) return;
-  const link = mediaPath(p.id);
+  const link = mediaPath({id:p.id, ...flags});
+  const label = previous ? 'Tải bản cũ' : 'Tải MP4';
+  byId('downloadVideo').querySelector('span').textContent = label;
+  byId('downloadVideo').setAttribute('aria-label', label);
+  byId('downloadVideo').title = label + ' · ' + flags.video_file;
   byId('downloadVideo').href = link;
   byId('downloadVideo').download = p.id + '-vi.mp4';
   video.poster = covers.get('poster-' + p.id) || '';
-  requestCover({id:p.id,has_dubbed:true}, true);
-  video.src = link + '?t=' + Date.now();
+  requestCover({id:p.id, ...flags}, true);
+  video.src = link;
   byId('speedBtn').textContent = '1×';
-  drawSpeech(p.meta?.duration || 0, p.rows || []);
+  drawSpeech(p.meta?.duration || 0, previous ? [] : p.rows || []);
   syncPlayback();
 }
 
 function projectStep(p){
   if(p.source_mismatch || p.pending_ids?.length) return 3;
   if(p.waiting_source) return 2;
+  if(p.flags?.next_stage === 'download') return 1;
+  if(['asr','separate','segment'].includes(p.flags?.next_stage)) return 2;
   if(p.flags?.has_dubbed) return 6;
   if(p.qc) return 5;
   if(p.rows?.length) return 4;
@@ -1466,7 +1532,7 @@ function renderNextStepBanner(p){
     box.innerHTML = `
       <div class="banner-body">
         <svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-        <span><b>${p.flags?.needs_export ? 'Cần xuất lại video sau khi chỉnh sửa.' : 'Đã có ' + p.rows.length + ' câu dịch.'}</b> Bấm để chạy TTS, căn thời gian và xuất <code>dubbed.mp4</code>.</span>
+        <span><b>${p.flags?.needs_export ? 'Cần xuất lại video sau khi chỉnh sửa.' : 'Đã có ' + p.rows.length + ' câu dịch.'}</b> VietDub sẽ dùng lại các khâu còn hợp lệ.</span>
       </div>
       <button class="btn btn-primary btn-sm" onclick="saveConfig(\'run\')">Dựng video</button>`;
   } else {
@@ -1474,9 +1540,97 @@ function renderNextStepBanner(p){
   }
 }
 
+// Đối chiếu bản nháp, phiên bản lúc bắt đầu sửa và giá trị vừa tải.
+function mergeDrafts(p, ipaText){
+  const prior = state.proj;
+  const previous = new Map(prior.rows.map(r=>[String(r.id),r]));
+  const latest = new Map(p.rows.map(r=>[String(r.id),r]));
+  const conflicts = [];
+  function compare(field,key,base,mine,theirs){
+    if(mine === theirs) return;
+    if(base !== theirs || state.conflicts.some(c=>c.field === field && c.key === key)){
+      conflicts.push({field,key,mine,theirs});
+    }
+  }
+  for(const [field,edits] of [['vi',state.edits],['delivery',state.deliveryEdits]]){
+    for(const [key,mine] of Object.entries(edits)){
+      const a = previous.get(key), b = latest.get(key);
+      if(!a || !b || a.en !== b.en || a.start !== b.start || a.end !== b.end)
+        throw new Error('Câu #' + key + ' đã đổi nguồn hoặc mốc. Hãy sao chép bản nháp trước khi tải lại.');
+      compare(field,key,a[field],mine,b[field]);
+    }
+  }
+  if(ipaText != null){
+    const base = prior.phonemes, remote = p.phonemes;
+    let local;
+    try { local = JSON.parse(ipaText || '{}'); } catch(_){}
+    if(!local || typeof local!=='object' || Array.isArray(local)){
+      if(prior.ipa_revision !== p.ipa_revision) throw new Error('Bảng IPA đã thay đổi. Hãy sửa cú pháp JSON trước khi đối chiếu.');
+      conflicts.push(...state.conflicts.filter(c=>c.field==='ipa'));
+    } else {
+      const merged = new Map(Object.entries(remote));
+      for(const key of new Set([...Object.keys(base),...Object.keys(local)])){
+        const mine = Object.hasOwn(local,key) ? local[key] : undefined;
+        const old = Object.hasOwn(base,key) ? base[key] : undefined;
+        if(mine === old) continue;
+        compare('ipa',key,old,mine,merged.get(key));
+        if(mine === undefined) merged.delete(key);
+        else merged.set(key,mine);
+      }
+      if(prior.ipa_revision !== p.ipa_revision) ipaText = JSON.stringify(Object.fromEntries(merged),null,2);
+    }
+  }
+  state.conflicts = conflicts;
+  return ipaText;
+}
+
+function showConflicts(){
+  for(const [id,ipa] of [['ipaConflicts',true],['lineConflicts',false]]){
+    const box = byId(id);
+    box.replaceChildren();
+    for(const conflict of state.conflicts.filter(c=>(c.field==='ipa')===ipa)){
+      const {field,key,mine,theirs} = conflict;
+      const label = ipa ? 'IPA · ' + key : (field==='delivery' ? 'Ngữ điệu #' : 'Lời Việt #') + key;
+      const display = v=>field==='delivery' ? deliveryLabels[v] || 'Tự động' : v ?? '(đã xóa)';
+      const item = document.createElement('div');
+      item.className = 'banner';
+      item.innerHTML = '<b>' + esc(label) + ' đã thay đổi ở cửa sổ khác</b><div>Nháp · ' +
+        esc(display(mine)) + '</div><div>Đã lưu · ' + esc(display(theirs)) +
+        '</div><div class="row"><button class="btn btn-secondary btn-sm">Giữ bản nháp</button>' +
+        '<button class="btn btn-secondary btn-sm">Dùng bản đã lưu</button></div>';
+      item.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>{
+        if(i===1 && ipa){
+          if(!validatePhonemesJson()) return toast('Cần sửa cú pháp JSON trước.',false);
+          const values = new Map(Object.entries(JSON.parse(byId('phonemesBox').value || '{}')));
+          if(theirs===undefined) values.delete(key);
+          else values.set(key,theirs);
+          byId('phonemesBox').value = JSON.stringify(Object.fromEntries(values),null,2);
+          validatePhonemesJson();
+        } else if(i===1){
+          delete (field==='delivery' ? state.deliveryEdits : state.edits)[key];
+          renderSentences();
+          updateUnsavedPill();
+        }
+        state.conflicts = state.conflicts.filter(c=>c!==conflict);
+        showConflicts();
+      });
+      box.append(item);
+    }
+    box.hidden = !box.childElementCount;
+    if(ipa && !box.hidden) byId('ipaPanel').open = true;
+  }
+}
+
+function unresolved(ipa){
+  if(!state.conflicts.some(c=>(c.field==='ipa')===ipa)) return false;
+  byId(ipa ? 'ipaConflicts' : 'lineConflicts').scrollIntoView({block:'center'});
+  toast('Hãy chọn giá trị cần giữ trước khi lưu.',false);
+  return true;
+}
+
 async function selectProject(vid, opts={}){
   const sameProject = (vid === state.curId);
-  const preserveDrafts = !!opts.preserveDrafts && sameProject;
+  const preserveDrafts = sameProject && !!state.proj;
   if(!sameProject && !opts.force && hasUnsavedDrafts()){
     if(!confirm('Bạn có thay đổi chưa lưu (lời thoại, JSON dịch hoặc bảng IPA). Chuyển dự án sẽ bỏ các thay đổi này — tiếp tục?')){
       return;
@@ -1490,8 +1644,20 @@ async function selectProject(vid, opts={}){
     return;
   }
   const savedReply = preserveDrafts && state.replyDirty ? byId('replyBox').value : null;
-  const savedPhonemes = preserveDrafts && state.phonemesDirty ? byId('phonemesBox').value : null;
+  let savedPhonemes = preserveDrafts && state.phonemesDirty ? byId('phonemesBox').value : null;
+  const editorScroll = byId('tab-sentences').scrollTop;
+  const cursor = document.activeElement;
+  const focused = preserveDrafts && cursor?.matches('textarea.vi-edit') ?
+    [cursor.dataset.sid,cursor.selectionStart,cursor.selectionEnd] : null;
+  if(preserveDrafts) savedPhonemes = mergeDrafts(p, savedPhonemes);
   if(!sameProject){
+    state.visit++;
+    state.parts = [];
+    state.conflicts = [];
+    state.savingLines = null;
+    state.savingIpa = false;
+    state.savingSource = null;
+    byId('partSize').value = '0';
     byId('sentSearch').value = '';
     state.filter = state.ipaFilter = 'all';
     byId('technical').open = false;
@@ -1500,6 +1666,7 @@ async function selectProject(vid, opts={}){
     document.querySelectorAll('.content').forEach(tab => tab.scrollTop = 0);
   }
   state.curId = vid;
+  if(latestJob) setJobLink(latestJob);
   if(!preserveDrafts){
     state.edits = {};
     state.deliveryEdits = {};
@@ -1520,7 +1687,7 @@ async function selectProject(vid, opts={}){
   updateUnsavedPill();
   const item = state.projects.find(project => project.id === vid);
   if(item) Object.assign(item, {
-    has_dubbed: p.flags.has_dubbed, needs_export: p.flags.needs_export,
+    ...p.flags,
     has_translated: !!p.rows?.length, qc_pass_rate: p.qc?.pass_rate, qc_failed: p.qc?.failed
   });
   byId('btnPreviewMix').disabled = !p.flags.has_voice_track;
@@ -1599,6 +1766,16 @@ async function selectProject(vid, opts={}){
   renderNextStepBanner(p);
   renderSentences();
   renderManual({savedReply, savedPhonemes});
+  showConflicts();
+  if(preserveDrafts && state.tab==='sentences') requestAnimationFrame(()=>{
+    if(state.proj!==p) return;
+    if(focused){
+      const el = document.querySelector('textarea[data-sid="'+focused[0]+'"]');
+      el?.focus({preventScroll:true});
+      el?.setSelectionRange(focused[1],focused[2]);
+    }
+    byId('tab-sentences').scrollTop = editorScroll;
+  });
 }
 
 function openEditor(){
@@ -1642,7 +1819,7 @@ function deliveryControl(row){
     class="delivery-select ${value !== row.delivery ? 'is-dirty' : ''}" onchange="editDelivery(${row.id},this)">${options}</select>`;
 }
 function editDelivery(id, el){
-  const changed = el.value !== state.proj.rows.find(r => r.id === id)?.delivery;
+  const changed = id in (state.savingLines?.deliveries || {}) || el.value !== state.proj.rows.find(r => r.id === id)?.delivery;
   if(changed) state.deliveryEdits[id] = el.value;
   else delete state.deliveryEdits[id];
   el.classList.toggle('is-dirty', changed);
@@ -1672,10 +1849,10 @@ function autoResize(el){
 function onEditSentence(id, el){
   autoResize(el);
   const row = (state.proj?.rows || []).find(x => x.id === id);
-  const originalVi = row ? (row.vi || '') : '';
+  const originalVi = state.savingLines?.updates[id] ?? row?.vi ?? '';
   const newVal = el.value;
   const tr = el.closest('tr');
-  if(newVal === originalVi){
+  if(newVal === originalVi && !(id in (state.savingLines?.updates || {}))){
     delete state.edits[id];
     el.classList.remove('is-dirty');
     if(tr) tr.classList.toggle('edited', id in state.deliveryEdits);
@@ -1698,10 +1875,12 @@ function renderSentences(){
   byId('cnt-flagged').textContent = flaggedCount;
   byId('cnt-meaning').textContent = allRows.filter(r => r.fidelity_issues?.length).length;
   byId('cnt-borrowed').textContent = borrowedCount;
-  const borrowed = state.filter === 'borrowed';
-  byId('moreFilters').classList.toggle('filtered', borrowed);
-  byId('filterTitle').textContent = borrowed ? 'Mượn nhịp · ' + borrowedCount : 'Lọc thêm';
-  ['all','flagged','meaning','borrowed'].forEach(k => {
+  byId('cnt-source').textContent = allRows.filter(r=>r.review_source).length;
+  byId('cnt-rewrite').textContent = allRows.filter(r=>r.in_qc_prompt).length;
+  const extra = {borrowed:'Mượn nhịp',source:'Rà lời gốc',rewrite:'Trong prompt ③'}[state.filter];
+  byId('moreFilters').classList.toggle('filtered', !!extra);
+  byId('filterTitle').textContent = extra ? extra + ' · ' + byId('cnt-'+state.filter).textContent : 'Lọc thêm';
+  ['all','flagged','meaning','borrowed','source','rewrite'].forEach(k => {
     byId('flt-'+k).classList.toggle('active', state.filter === k);
     byId('flt-'+k).setAttribute('aria-pressed', String(state.filter === k));
   });
@@ -1710,6 +1889,8 @@ function renderSentences(){
   const rows = allRows.filter(r => {
     if(state.filter === 'flagged' && !r.manual_review) return false;
     if(state.filter === 'meaning' && !r.fidelity_issues?.length) return false;
+    if(state.filter === 'source' && !r.review_source) return false;
+    if(state.filter === 'rewrite' && !r.in_qc_prompt) return false;
     if(state.filter === 'borrowed' && Math.abs(r.borrowed_sec || 0) < 0.08) return false;
     if(!q) return true;
     if(/^#\d+$/.test(q)) return r.id === Number(q.slice(1));
@@ -1752,6 +1933,11 @@ function renderSentences(){
             <span class="chip-mini ${r.passed == null ? 'chip-info' : r.manual_review ? 'chip-warn' : 'chip-ok'}">${r.edited ? 'Cần đọc lại' : r.passed == null ? r.has_wav ? 'Chưa kiểm tra' : 'Chưa đọc' : r.manual_review ? 'Xem lại' : 'Đạt'}</span>
           </div>
           ${issuesHtml}
+          ${r.review_source ? '<div class="dim">Rà lời gốc</div>' : ''}
+          ${r.in_qc_prompt ? '<div class="dim">Trong prompt ③</div>' : ''}
+          ${r.silence ? '<div class="dim num">Dư lặng (ms) · Đo ' + esc(r.silence.raw ?? '—') +
+              ' · Trừ theo VAD ' + esc(r.silence.credited ?? '—') + ' · Còn ' + esc(r.silence.excess ?? '—') +
+              ' · Giới hạn ' + esc(r.silence.limit ?? '—') + '</div>' : ''}
           ${deliveryControl(r)}
           ${r.is_anchor || r.has_wav || r.ratio != null || r.source_tail_ms || r.source_break_ms ? `
             <details class="extras num">
@@ -1871,7 +2057,7 @@ function insertIpaTerm(idx){
 }
 
 async function sourceStep(action, btn){
-  const id = state.curId;
+  const id = state.curId, visit = state.visit;
   const raw = byId('reviewReply').value;
   if(hasSourceChanges()) return toast('Hãy lưu thay đổi lời gốc trước.',false);
   if(action === 'apply' && (state.replyDirty || editedCount() || state.qcFixDirty || state.phonemesDirty))
@@ -1882,7 +2068,7 @@ async function sourceStep(action, btn){
     const data = await api('/api/project/' + encodeURIComponent(id) + '/review-source', {
       method:'POST', body:JSON.stringify({action,reply_text:raw,ids})
     });
-    if(id !== state.curId) return;
+    if(id !== state.curId || state.visit !== visit) return;
     if(action === 'export'){
       byId('reviewPrompt').value = data.prompt_text;
       copyRaw(data.prompt_text, btn);
@@ -1900,6 +2086,8 @@ async function sourceStep(action, btn){
       }).join('') || 'Không có đề xuất thay đổi lời gốc.';
       byId('reviewResult').hidden = false;
     } else {
+      if(byId('reviewReply').value === raw) byId('reviewReply').value = '';
+      byId('reviewResult').hidden = true;
       await selectProject(id, {force:true});
       toast('Đã duyệt ' + data.selected.length + ' thay đổi. Prompt dịch đã sẵn sàng.');
     }
@@ -1998,17 +2186,20 @@ function renderSource(p){
     const id = Number(target.dataset.sourceId);
     const row = rows.find(s => s.id === id);
     if(!row) return;
-    if(row.text === target.value.trim()) delete state.sourceEdits[id];
+    if(row.text === target.value.trim() && !(id in (state.savingSource || {}))) delete state.sourceEdits[id];
     else state.sourceEdits[id] = target.value;
     byId('saveSource').disabled = !hasSourceChanges();
   };
   byId('saveSource').disabled = !hasSourceChanges();
   byId('sourceHint').textContent = !supportsActions ? 'Khởi động lại VietDub để quét ASR, nghe, gộp hoặc bỏ câu.' : p.pending_ids?.length
-    ? 'Chỉ dịch các ID ' + p.pending_ids.join(', ') : 'Gộp hoặc bỏ câu chỉ có hiệu lực khi lưu. Các câu còn lại giữ nguyên ID.';
+    ? 'Đã giữ ' + (p.source_rows.length - p.pending_ids.length) + ' câu dịch. Chỉ dịch các ID ' + p.pending_ids.join(', ')
+    : 'Gộp hoặc bỏ câu chỉ có hiệu lực khi lưu. Các câu còn lại giữ nguyên ID.';
 }
 
 async function saveSource(){
-  const id = state.curId;
+  if(state.savingSource) return;
+  const id = state.curId, visit = state.visit;
+  const updates = {...state.sourceEdits}, submitted = {...state.sourceActions};
   if(state.replyDirty || editedCount() || byId('reviewReply').value.trim())
     return toast('Hãy lưu hoặc bỏ bản dịch đang sửa trước khi đổi lời gốc.',false);
   const actions = Object.entries(state.sourceActions).map(([sid, action]) =>
@@ -2016,17 +2207,53 @@ async function saveSource(){
   if(actions.length && !confirm(actions.join('\n') + '\n\nLưu thay đổi lời gốc và đồng bộ bản dịch?')) return;
   try{
     byId('saveSource').disabled = true;
-    await api('/api/project/' + encodeURIComponent(id) + '/source', {
-      method:'POST', body:JSON.stringify({updates:state.sourceEdits, actions:state.sourceActions, revision:state.proj.source_revision})
+    state.savingSource = updates;
+    const saved = await api('/api/project/' + encodeURIComponent(id) + '/source', {
+      method:'POST', body:JSON.stringify({updates, actions:submitted, revision:state.proj.source_revision})
     });
-    if(state.curId !== id) return;
-    state.sourceEdits = {};
-    state.sourceActions = {};
-    byId('sourcePanel').open = byId('sourceReview').open = false;
+    if(state.curId !== id || visit !== state.visit) return;
+    for(const [k,v] of Object.entries(updates)) if(state.sourceEdits[k]===v) delete state.sourceEdits[k];
+    for(const [k,v] of Object.entries(submitted)) if(state.sourceActions[k]===v) delete state.sourceActions[k];
+    if(hasSourceChanges() && actions.length) return toast('Đã đổi cấu trúc câu. Hãy sao chép các sửa đổi mới trước khi tải lại.',false);
+    state.proj.source_revision = saved.source_revision;
+    if(!hasSourceChanges()) byId('sourcePanel').open = byId('sourceReview').open = false;
     await refreshAll({preserveDrafts:true});
     toast(state.proj.pending_ids?.length ? 'Đã lưu lời gốc. Hãy dịch các câu thay đổi.' : 'Đã lưu lời gốc.');
   }catch(e){ toast(e.message,false); }
-  finally{ byId('saveSource').disabled = !hasSourceChanges(); }
+  finally{ if(visit===state.visit){ state.savingSource=null; byId('saveSource').disabled = !hasSourceChanges(); } }
+}
+
+function showPart(){
+  const part = state.parts[Number(byId('partNumber').value)];
+  byId('promptBox').value = part?.prompt_text || state.proj?.prompt_text || '';
+}
+
+async function loadParts(){
+  const p = state.proj, size = Number(byId('partSize').value);
+  const picker = byId('partNumber');
+  const old = state.parts[Number(picker.value)]?.ids[0];
+  picker.hidden = true;
+  state.parts = [];
+  showPart();
+  byId('partSize').options[0].textContent = p?.pending_ids?.length ? 'Tất cả câu còn thiếu' : 'Gửi cả bài';
+  byId('partSize').disabled = !p?.prompt_text;
+  byId('btnCopyPrompt').disabled = !p?.prompt_text;
+  if(!size || !p?.prompt_text) return;
+  byId('btnCopyPrompt').disabled = true;
+  try{
+    const res = await api('/api/project/'+encodeURIComponent(p.id)+'/prompt-parts?limit='+size);
+    if(state.proj!==p || size!==Number(byId('partSize').value)) return;
+    state.parts = res.parts;
+    picker.replaceChildren(...state.parts.map((part,i)=>new Option(
+      'Phần ' + (i+1) + '/' + state.parts.length + ' · ' + part.ids.length + ' câu · #' + part.ids[0],String(i))));
+    picker.selectedIndex = Math.max(0,state.parts.findIndex(part=>part.ids.includes(old)));
+    picker.hidden = false;
+    showPart();
+  }catch(e){
+    if(state.proj===p){ byId('partSize').value='0'; toast(e.message,false); }
+  }finally{
+    if(state.proj===p) byId('btnCopyPrompt').disabled = !p.prompt_text;
+  }
 }
 
 function renderManual(preserved={}){
@@ -2038,9 +2265,19 @@ function renderManual(preserved={}){
   if(flagged || preserved.savedPhonemes != null) byId('ipaPanel').open = true;
   const pt = p.prompt_text || '';
   byId('promptBox').value = pt;
-  byId('promptStats').textContent = p.pending_ids?.length ? '· Bổ sung ' + p.pending_ids.length + ' câu' :
+  byId('promptStats').textContent = p.pending_ids?.length
+    ? '· Đã giữ ' + (p.source_rows.length - p.pending_ids.length) + ' câu · Bổ sung ' + p.pending_ids.length + ' câu' :
     pt ? '(' + (pt.length/1024).toFixed(1) + ' KB)' : '(chưa tạo)';
 
+  const progress = byId('partialStatus');
+  progress.hidden = !p.partial;
+  if(p.partial){
+    const issues = p.partial.conflicts;
+    progress.textContent = 'Đã nhận ' + p.partial.received + '/' + p.partial.total +
+      ' câu · Thiếu ' + p.pending_ids.length + ' câu. Dán phần tiếp theo vào ô bên dưới.' +
+      (issues.length ? ' Xung đột ở ' + issues.join(', ') + '. Bỏ mục trùng khỏi JSON mới rồi nhập lại.' : '');
+  }
+  loadParts();
   const styleSel = byId('promptStyle');
   if(styleSel && state.stylePresets){
     styleSel.innerHTML = state.stylePresets.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('');
@@ -2117,7 +2354,7 @@ async function saveDefaults(){
   const c = readAudioCfg();
   try{
     await api('/api/config', {method:'POST', body:JSON.stringify(c)});
-    Object.assign(state.config, c);
+    await refreshAll({preserveDrafts:true});
     toast('Đã đổi mặc định chung. Các thiết lập lưu riêng vẫn được giữ.');
   }catch(e){ toast(e.message, false); }
 }
@@ -2129,8 +2366,8 @@ async function saveConfig(action){
     const c = readAudioCfg();
     await api(`/api/project/${encodeURIComponent(project)}/config`, {method:'POST', body:JSON.stringify(c)});
     if(state.curId !== project) return;
-    Object.assign(state.proj.project_config, c, {has_override:true});
-    byId('projCfgBadge').style.display = 'inline-block';
+    await selectProject(project, {preserveDrafts:true, force:true});
+    if(state.curId !== project) return;
     if(!action) return toast('Đã lưu cấu hình cho dự án này.');
     await startJob(action, project);
     toast(action === 'mix' ? 'Đã lưu và đang trộn lại MP4...' : 'Đang chạy TTS, căn thời gian và xuất MP4...');
@@ -2172,26 +2409,44 @@ async function previewMix(){
   }
 }
 
-async function saveSentences(andRun){
-  if(!state.curId || !state.proj?.rows?.length) return;
-  const project = state.curId;
+async function saveSentences(andRun, retry=true){
+  if(!state.curId || !state.proj?.rows?.length || state.savingLines || unresolved(false)) return;
+  const project = state.curId, visit = state.visit, base = state.proj;
   const updates = {...state.edits}, deliveries = {...state.deliveryEdits};
+  state.savingLines = {updates,deliveries};
+  const here = ()=>visit===state.visit && project===state.curId;
   try{
-    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/sentences`, {
-      method:'POST',
-      body:JSON.stringify({updates, deliveries, revision:state.proj.translation_revision}),
+    const res = await api('/api/project/'+encodeURIComponent(project)+'/sentences', {
+      method:'POST', body:JSON.stringify({updates, deliveries, revision:base.translation_revision}),
     });
-    if(state.curId !== project) return;
+    if(!here()) return;
+    for(const r of base.rows){
+      if(r.id in updates) r.vi = updates[r.id].trim();
+      if(r.id in deliveries) r.delivery = deliveries[r.id];
+    }
+    base.translation_revision = res.revision;
     for(const [k,v] of Object.entries(updates)) if(state.edits[k]===v) delete state.edits[k];
     for(const [k,v] of Object.entries(deliveries)) if(state.deliveryEdits[k]===v) delete state.deliveryEdits[k];
+    state.savingLines = null;
     updateUnsavedPill();
-    toast(`Đã lưu ${res.changed} câu sửa đổi.`);
-    if(andRun){
-      await startJob('redo-tts-mix', project, true);
-    } else {
-      await selectProject(state.curId, {preserveDrafts: true, force: true});
+    await selectProject(project, {preserveDrafts:true,force:true});
+    if(!here()) return;
+    toast('Đã lưu ' + res.changed + ' câu sửa đổi.' + (editedCount() ? ' Bản nháp mới vẫn được giữ.' : ''));
+    if(andRun && !editedCount()) await startJob('redo-tts-mix', project, true);
+  }catch(e){
+    if(!here()) return;
+    if(e.status===409 && retry && state.savingLines){
+      state.savingLines = null;
+      try{
+        await selectProject(project,{preserveDrafts:true,force:true});
+        if(!here() || unresolved(false)) return;
+        const unchanged = (sent,now)=>Object.keys(now).every(k=>sent[k]===now[k]);
+        if(unchanged(updates,state.edits) && unchanged(deliveries,state.deliveryEdits))
+          return await saveSentences(andRun,false);
+      }catch(refreshError){ return toast(refreshError.message,false); }
     }
-  }catch(e){ toast(e.message, false); }
+    toast(e.message,false);
+  }finally{ if(here()) state.savingLines = null; }
 }
 
 function toggleQcFixPanel(force){
@@ -2217,6 +2472,11 @@ async function loadQcFixPrompt(){
     if(project !== state.curId) return null;
     byId('qcFixPromptBox').value = res.prompt_text || '';
     const review = res.source_review_ids || [];
+    for(const r of state.proj.rows){
+      r.review_source = review.includes(r.id);
+      r.in_qc_prompt = res.flagged_ids.includes(r.id);
+    }
+    renderSentences();
     byId('qcFixStats').textContent = (res.count
       ? `(${res.count} câu · ${(res.prompt_text.length/1024).toFixed(1)} KB)`
       : 'Không có câu cần viết lại.') + (review.length
@@ -2239,7 +2499,7 @@ async function loadAndCopyQcPrompt(btn){
 }
 
 async function applyQcFix(andRun){
-  const project = state.curId;
+  const project = state.curId, visit = state.visit;
   if(!project) return;
   if(hasSourceChanges() || editedCount() || state.phonemesDirty || state.replyDirty)
     return toast('Hãy lưu lời gốc, bản dịch và IPA trước khi gộp JSON.',false);
@@ -2250,7 +2510,11 @@ async function applyQcFix(andRun){
       method:'POST',
       body:JSON.stringify({reply_text: raw}),
     });
-    if(project !== state.curId) return;
+    if(project !== state.curId || visit !== state.visit) return;
+    if(byId('qcFixReplyBox').value.trim()!==raw){
+      await selectProject(project,{preserveDrafts:true, force:true});
+      return toast('Đã áp dụng bản vừa gửi. Đang giữ nội dung mới trong ô JSON.');
+    }
     state.qcFixDirty = false;
     byId('qcFixPromptBox').value = byId('qcFixStats').textContent = '';
     toggleQcFixPanel(false);
@@ -2285,12 +2549,14 @@ function renderValidation(val){
 
 async function regeneratePrompt(){
   if(!state.curId) return;
+  const visit = state.visit;
   try{
     const style = byId('promptStyle')?.value || 'auto';
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/regenerate-prompt`, {
       method:'POST',
       body:JSON.stringify({style}),
     });
+    if(visit!==state.visit) return;
     const pt = res.prompt_text || '';
     byId('promptBox').value = pt;
     byId('promptStats').textContent = pt ? `(${(pt.length/1024).toFixed(1)} KB)` : '(chưa tạo)';
@@ -2298,7 +2564,8 @@ async function regeneratePrompt(){
       state.proj.prompt_text = pt;
       state.proj.project_config = {...(state.proj.project_config || {}), style: res.style};
     }
-    if(state.proj?.source_mismatch || state.proj?.waiting_source) await refreshAll({preserveDrafts:true});
+    await selectProject(state.curId,{preserveDrafts:true,force:true});
+    if(visit!==state.visit) return;
     byId('sourcePanel').open = byId('llmReview').open = false;
     toast(`Đã tạo lại Prompt (${res.style})!`);
   }catch(e){ toast(e.message, false); }
@@ -2307,14 +2574,19 @@ async function regeneratePrompt(){
 async function importReply(andRun=false){
   if(hasSourceChanges() || editedCount() || state.phonemesDirty || state.qcFixDirty)
     return toast('Hãy lưu các bản nháp đang sửa trước khi nhập dịch.',false);
-  const project = state.curId;
+  const project = state.curId, visit = state.visit;
+  const raw = byId('replyBox').value;
   if(!project) return;
   try{
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/import-reply`, {
       method:'POST',
-      body:JSON.stringify({reply_text: byId('replyBox').value}),
+      body:JSON.stringify({reply_text:raw, source_revision:state.proj.source_revision}),
     });
-    if(project !== state.curId) return;
+    if(project !== state.curId || visit!==state.visit) return;
+    state.replyDirty = raw !== byId('replyBox').value;
+    await selectProject(project, {force:true,preserveDrafts:true});
+    if(project !== state.curId || visit!==state.visit) return;
+    if(res.duplicate) return toast('Phần này đã nhập trước đó. Bản dịch hiện tại được giữ nguyên.');
     if(res.ok){
       const lf = res.length_fix || {};
       const nFix = (lf.short || []).length + (lf.long || []).length;
@@ -2322,38 +2594,56 @@ async function importReply(andRun=false){
       toast('Đã nhập ' + res.total + ' câu và ' + res.phonemes_count + ' mục IPA.' +
         (nFix ? ' Dự báo ' + nFix + ' câu lệch độ dài. Chờ QC trên WAV để quyết định sửa.' : '') +
         (nWarn ? ' Có ' + nWarn + ' cảnh báo nội dung hoặc định dạng.' : ''),true,6500);
-      state.replyDirty = false;
-      await selectProject(state.curId, {force: true});
-      if(project !== state.curId) return;
       renderValidation(res.validation);
-      if(andRun){
+      if(andRun && !state.replyDirty && !editedCount() && !state.phonemesDirty){
         await startJob('review-qc', project, true);
         toast('Đang đọc và căn giờ. Nếu cần sửa lời, VietDub sẽ dừng trước khi trộn.');
       }
     } else {
-      if(res.missing_prompt){
-        byId('promptBox').value = res.missing_prompt;
-        byId('promptStats').textContent = '· Dịch bổ sung rồi dán nối vào ô JSON';
-      }
-      toast(`Còn thiếu ${res.missing.length} câu: ${res.missing.slice(0,8).join(', ')}`, false);
+      toast('Đã lưu phần vừa nhận. Còn thiếu ' + res.missing.length + ' câu.');
     }
-  }catch(e){ toast(e.message, false); }
+  }catch(e){
+    if(visit!==state.visit) return;
+    if(e.message.includes('Xung đột')){
+      byId('partialStatus').hidden = false;
+      byId('partialStatus').textContent = e.message;
+    }
+    toast(e.message, false);
+  }
 }
 
-async function savePhonemes(){
-  if(!state.curId) return;
+async function savePhonemes(retry=true){
+  if(!state.curId || state.savingIpa || unresolved(true)) return;
   if(!validatePhonemesJson()) return toast('JSON bảng phonemes đang sai cú pháp.', false);
   clearTimeout(ipaTimer);
+  const project = state.curId, visit = state.visit, base = state.proj;
+  const raw = byId('phonemesBox').value;
+  const here = ()=>visit===state.visit && project===state.curId;
+  state.savingIpa = true;
   try{
-    const obj = JSON.parse(byId('phonemesBox').value || '{}');
-    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/phonemes`, {
-      method:'POST',
-      body:JSON.stringify({phonemes: obj}),
+    const obj = JSON.parse(raw || '{}');
+    const res = await api('/api/project/'+encodeURIComponent(project)+'/phonemes', {
+      method:'POST', body:JSON.stringify({phonemes:obj,revision:base.ipa_revision}),
     });
-    toast(`Đã lưu ${res.count} mục IPA · ${res.affected_ids.length} câu bị ảnh hưởng.`);
-    state.phonemesDirty = false;
-    await selectProject(state.curId, {preserveDrafts: true, force: true});
-  }catch(e){ toast('Lỗi JSON/IPA: ' + e.message, false); }
+    if(!here()) return;
+    base.phonemes = res.phonemes;
+    base.ipa_revision = res.revision;
+    state.phonemesDirty = raw!==byId('phonemesBox').value;
+    toast('Đã lưu ' + res.count + ' mục IPA · ' + res.affected_ids.length + ' câu bị ảnh hưởng.');
+    await selectProject(project,{preserveDrafts:true,force:true});
+  }catch(e){
+    if(!here()) return;
+    if(e.status===409 && retry){
+      const same = byId('phonemesBox').value===raw;
+      try{
+        await selectProject(project,{preserveDrafts:true,force:true});
+        if(!here() || unresolved(true)) return;
+        state.savingIpa = false;
+        if(same) return await savePhonemes(false);
+      }catch(refreshError){ return toast(refreshError.message,false); }
+    }
+    toast(e.message,false);
+  }finally{ if(here()) state.savingIpa = false; }
 }
 
 async function pickVideo(btn){
@@ -2386,7 +2676,10 @@ async function startNew(){
 }
 
 async function stopJob(){
-  try{ await api('/api/jobs/stop', {method:'POST'}); toast('Đã gửi lệnh dừng tác vụ'); }
+  try{
+    const res = await api('/api/jobs/stop', {method:'POST'});
+    toast(res.ok ? 'Đã gửi lệnh dừng tác vụ' : 'Không còn tác vụ để dừng hoặc không thể dừng.', res.ok);
+  }
   catch(e){ toast(e.message, false); }
 }
 
@@ -2474,11 +2767,7 @@ async function confirmDeleteProject(){
       state.curId = null;
       state.proj = null;
       renderProjects();
-      if(state.projects.length){
-        await selectProject(state.projects[0].id, {force: true});
-      } else {
-        showEmptyProject();
-      }
+      await openFirstAvailable();
     } else {
       renderProjects();
     }
@@ -2491,8 +2780,43 @@ async function confirmDeleteProject(){
 }
 
 /* ================= LIVE JOB POLLING & SHORTCUTS ================= */
-let wasRunning = false;
+let activeJob = null, lastFinished = null, latestJob = null, polling = false;
+async function pollJob(){
+  if(polling) return;
+  polling = true;
+  try {
+    const job = await api('/api/jobs/current');
+    if(!activeJob || job.job_id >= activeJob) updateJobUI(job);
+  }catch(e){ /* lần thăm dò sau sẽ thử lại */ }
+  finally{ polling = false; }
+}
+
+async function refreshAfterJob(j){
+  const b = await api('/api/bootstrap');
+  state.projects = b.projects || [];
+  renderProjects();
+  if(!state.curId) await openFirstAvailable();
+  else if(state.curId === j.project_id) await selectProject(state.curId, {preserveDrafts:true, force:true});
+  setJobLink(j);
+}
+
+function setJobLink(j){
+  const btn = byId('openJobProject');
+  const item = state.projects.find(p => p.id === j.project_id);
+  btn.hidden = j.running || !item || state.curId === j.project_id;
+  // Kết quả trong tiêu đề phải thuộc đúng video đang mở.
+  byId('jobState').hidden = !j.running && !!item && state.curId !== j.project_id;
+  byId('jobState').title = j.label || '';
+  btn.title = item?.title || '';
+  btn.setAttribute('aria-label', 'Mở dự án ' + (item?.title || ''));
+  btn.textContent = ['failed','stopped'].includes(j.outcome) ? 'Mở dự án' : 'Mở kết quả';
+  btn.onclick = async e => { e.stopPropagation(); await chooseProject(j.project_id); btn.hidden = state.curId === j.project_id; };
+}
+
 function updateJobUI(j){
+  if(j.job_id && (j.job_id === lastFinished && j.running || j.job_id < latestJob?.job_id)) return;
+  latestJob = j;
+  setJobLink(j);
   byId('jobLabel').textContent = j.label || 'Chưa có tác vụ';
   byId('jobElapsed').textContent = j.running ? `${j.elapsed}s` : '';
 
@@ -2501,13 +2825,15 @@ function updateJobUI(j){
   const stDot = st.querySelector('.dot');
   const logDot = byId('logDot');
 
-  const failed = !j.running && j.returncode != null && j.returncode !== 0;
+  const stopped = j.outcome === 'stopped';
+  const failed = !stopped && !j.running && j.returncode != null && j.returncode !== 0;
   const pending = !failed && !j.running && j.waiting_qc;
   const color = j.running || pending ? 'warn' : failed ? 'err' : 'ok';
   if(failed && !st.classList.contains('pill-err')) setLogDrawer(true);
   st.className = 'pill pill-' + color;
-  stTxt.textContent = j.running ? 'Đang chạy · ' + j.elapsed + 's'
-    : failed ? 'Có lỗi' : pending ? 'Chờ biên tập' : j.returncode === 0 ? 'Hoàn tất' : 'Sẵn sàng';
+  stTxt.textContent = j.stopping ? 'Đang dừng' : j.running ? (stageNames[j.stage] || 'Đang chạy') + ' · ' + j.elapsed + 's'
+    : stopped ? 'Đã dừng' : failed ? 'Có lỗi' : pending ? 'Chờ biên tập'
+    : j.outcome === 'exported' ? 'Đã xuất MP4' : j.returncode === 0 ? 'Hoàn tất' : 'Sẵn sàng';
   stDot.classList.toggle('dot-pulse', j.running);
   logDot.classList.toggle('dot-pulse', j.running);
   logDot.style.color = 'var(--' + color + '-text)';
@@ -2520,9 +2846,16 @@ function updateJobUI(j){
   pre.scrollTop = pre.scrollHeight;
   byId('logPreviewLine').textContent = logs.length ? logs[logs.length - 1] : '';
 
-  const ended = wasRunning && !j.running;
-  wasRunning = !!j.running;
-  if(ended) refreshAll({preserveDrafts: true}).catch(e=>toast(e.message,false));
+  if(j.running) activeJob = j.job_id;
+  else if(j.job_id && j.job_id !== lastFinished){
+    lastFinished = j.job_id;
+    if(activeJob === j.job_id){
+      activeJob = null;
+      covers.delete('thumb-' + j.project_id);
+      covers.delete('poster-' + j.project_id);
+      refreshAfterJob(j).catch(e=>toast(e.message,false));
+    }
+  }
 }
 
 document.addEventListener('keydown', e => {
@@ -2536,7 +2869,12 @@ document.addEventListener('keydown', e => {
     if(!state.curId || state.deleteTargetId) return;
     if(state.tab === 'overview') saveConfig();
     else if(state.tab === 'sentences') saveSentences(false);
-    else if(state.tab === 'manual') savePhonemes();
+    else if(state.tab === 'manual'){
+      if(state.phonemesDirty) savePhonemes();
+      else if(hasSourceChanges()) saveSource();
+      else if(state.replyDirty) importReply(false);
+      else toast('Không có thay đổi cần lưu.');
+    }
   } else if(e.key === 'Escape'){
     projectInfo.open = false;
     document.querySelectorAll('details.more[open]').forEach(menu => menu.open = false);
@@ -2545,9 +2883,7 @@ document.addEventListener('keydown', e => {
   }
 });
 
-setInterval(async () => {
-  try{ updateJobUI(await api('/api/jobs/current')); }catch(_){}
-}, 1800);
+setInterval(pollJob, 1800);
 
 refreshAll().catch(e => toast('Không kết nối được server cục bộ: ' + e.message, false));
 </script>
