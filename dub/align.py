@@ -16,15 +16,15 @@ import json
 import math
 import os
 import re
-import statistics
 import time
 from pathlib import Path
 
 import numpy as np
 
+from dub.timing import measured_rate
 from dub.vad import speech_slot, with_pauses
 
-from dub.utils import fmt_time, log, read_json, read_wav, time_stretch, write_json, write_wav
+from dub.utils import fmt_time, log, read_json, read_optional_json, read_wav, time_stretch, write_json, write_wav
 
 
 # ---------------------------------------------------------------- logic thuần (có test)
@@ -173,15 +173,6 @@ def place(sentences: list[dict], durations: dict[int, float], total: float, cfg:
                     "drift": round(drift, 3), "notes": notes})
         cursor = end + gap_after
     return out
-
-
-def measured_rate(index: dict) -> float | None:
-    rates = [
-        e["syllables"] / (e["duration"] * e.get("speed", 1.0))
-        for e in index.values()
-        if e.get("duration") and e.get("syllables", 0) >= 5 and 0.5 <= e.get("speed", 1.0) <= 1.5
-    ]
-    return statistics.median(rates) if len(rates) >= 3 else None
 
 
 def find_internal_pause_valleys(wav: np.ndarray, sr: int, min_valley_ms: float = 50.0,
@@ -370,7 +361,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
     meta = read_json(work / "meta.json")
     total = float(meta["duration"])
     shortened_path = work / "shortened.json"
-    shortened = read_json(shortened_path) if shortened_path.exists() else {}
+    shortened = read_optional_json(shortened_path, {})
     synth = Synth(cfg_tts, root, work)
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True):
@@ -403,7 +394,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
     fit_dir = work / "tts_fit"
     fit_dir.mkdir(exist_ok=True)
     fit_index_path = fit_dir / "index.json"
-    old_fit_index = read_json(fit_index_path) if fit_index_path.exists() else {}
+    old_fit_index = read_optional_json(fit_index_path, {})
 
     use_prosody_dsp = bool(cfg_prosody and cfg_prosody.get("enabled", True))
     if use_prosody_dsp:

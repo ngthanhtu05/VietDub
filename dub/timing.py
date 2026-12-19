@@ -9,6 +9,16 @@ from statistics import median
 import numpy as np
 
 
+def measured_rate(index: dict, *, min_samples: int = 3) -> float | None:
+    """Tốc độ trung vị đã bù hệ số đọc. TTS cần 5 mẫu, căn giờ cần 3."""
+    rates = [
+        e["syllables"] / (e["duration"] * e.get("speed", 1.0))
+        for e in index.values()
+        if e.get("duration") and e.get("syllables", 0) >= 5 and 0.5 <= e.get("speed", 1.0) <= 1.5
+    ]
+    return median(rates) if len(rates) >= min_samples else None
+
+
 def _features(text: str, syllables: int) -> list[float]:
     # Số đã chuyển thành chữ. IPA và chữ viết tắt đã được tính trong syllables.
     words = re.findall(r"[^\W\d_]+", text)

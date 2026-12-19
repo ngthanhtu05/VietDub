@@ -7,7 +7,7 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-from dub.utils import read_json, write_json
+from dub.utils import read_json, read_optional_json, write_json
 
 
 def digest(data) -> str:
@@ -76,9 +76,9 @@ def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total:
     if len(by_id) != len(timeline) or set(by_id) != {r["id"] for r in rows}:
         raise ValueError("Thiếu hoặc trùng câu trong timeline. Chạy lại từ bước align.")
     idx_path = work / "tts" / "index.json"
-    idx = read_json(idx_path) if idx_path.exists() else {}
+    idx = read_optional_json(idx_path, {})
     short_path = work / "shortened.json"
-    shortened = read_json(short_path) if short_path.exists() else {}
+    shortened = read_optional_json(short_path, {})
     for r in rows:
         sid = r["id"]
         t = by_id[sid]

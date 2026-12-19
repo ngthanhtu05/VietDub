@@ -104,7 +104,7 @@ def write_srt(path, entries: list[tuple[float, float, str]]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     blocks = []
-    for i, (start, end, text) in enumerate(entries, 1):
+    for start, end, text in entries:
         text = (text or "").strip()
         if not text:
             continue

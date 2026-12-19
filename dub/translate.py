@@ -15,13 +15,21 @@ from pathlib import Path
 from dub import fidelity, sync
 from dub.prosody import DELIVERY_BIAS
 from dub.vad import speech_slot, with_pauses
-from dub.utils import log, read_json, write_json
+from dub.utils import log, read_json, read_optional_json, write_json
 
 ROOT = Path(__file__).resolve().parent.parent
 IPA_FILE = Path("dub/assets/phonemes_en.csv")
 
 
 # ---------------------------------------------------------------- dữ liệu dùng chung
+
+def _ipa_rows(path: Path):
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        lines = (ln for ln in f if ln.strip() and not ln.lstrip().startswith("#"))
+        for raw in csv.DictReader(lines):
+            row = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k}
+            yield row.get("term") or row.get("en") or "", row.get("ipa") or ""
+
 
 def verified_ipa_terms_in_sentences(root: Path, sentences: list[dict]) -> list[str]:
     """Trả về các thuật ngữ ASCII đã có trong từ điển phát âm xác minh phonemes_en.csv và xuất hiện trong video."""
@@ -33,11 +41,7 @@ def verified_ipa_terms_in_sentences(root: Path, sentences: list[dict]) -> list[s
         return []
     found: list[str] = []
     seen: set[str] = set()
-    with open(csv_path, encoding="utf-8-sig", newline="") as f:
-        lines = [ln for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
-    for row in csv.DictReader(lines):
-        row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
-        term = row.get("term") or row.get("en") or ""
+    for term, _ in _ipa_rows(csv_path):
         if not term or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", term):
             continue
         low = term.lower()
@@ -122,12 +126,8 @@ def load_ipa_phonemes(root: Path, work: Path | None = None, filter_redundant: bo
     by_low: dict[str, tuple[str, str]] = {}
     csv_path = root / IPA_FILE
     if csv_path.exists():
-        with open(csv_path, encoding="utf-8-sig", newline="") as f:
-            lines = [ln for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
-        for row in csv.DictReader(lines):
-            row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
-            term = row.get("term") or row.get("en") or ""
-            ipa = sanitize_ipa(row.get("ipa") or "")
+        for term, value in _ipa_rows(csv_path):
+            ipa = sanitize_ipa(value)
             if term and ipa:
                 by_low[term.lower()] = (term, ipa)
     base_map = {orig: ipa for orig, ipa in by_low.values()}
@@ -384,14 +384,6 @@ def _parse_reply(raw: str) -> _Reply:
     return result
 
 
-def items_to_map(data, delivery: dict | None = None) -> dict[int, str]:
-    result = _Reply()
-    result.add(data)
-    if delivery is not None:
-        delivery.update(result.delivery)
-    return result.sentences
-
-
 def _jsonl(rows: list[dict]) -> str:
     return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
 
@@ -522,11 +514,11 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
     if status["stale"] and not dirty:
         raise ValueError("Báo cáo QC đã cũ. Hãy chạy lại TTS trước khi sửa QC.")
     by_id = {r["id"]: r for r in rows}
-    meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
-    shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
-    tts_idx = read_json(work / "tts" / "index.json") if (work / "tts" / "index.json").exists() else {}
+    meta = read_optional_json(work / "meta.json", {})
+    shortened = read_optional_json(work / "shortened.json", {})
+    tts_idx = read_optional_json(work / "tts" / "index.json", {})
     qc_path = work / "qc_report.json"
-    qc = read_json(qc_path) if qc_path.exists() else None
+    qc = read_optional_json(qc_path, None)
     tl_path = work / "timeline.json"
     tl_by = {t["id"]: t for t in read_json(tl_path)} if tl_path.exists() else {}
 
@@ -729,7 +721,7 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
 
     if phonemes_map:
         p_path = work / "phonemes.json"
-        existing_p = read_json(p_path) if p_path.exists() else {}
+        existing_p = read_optional_json(p_path, {})
         if not isinstance(existing_p, dict):
             existing_p = {}
         existing_p.update(phonemes_map)
@@ -749,7 +741,7 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str) -> dict:
 
 MANUAL_FORMAT_PHONEMES = """Chỉ trả về MỘT object JSON hợp lệ (không giải thích thêm). Bắt buộc đặt toàn bộ kết quả JSON trong MỘT khối code Markdown (```json ... ```) và không viết thêm chữ ngoài khối code để hiển thị nút Copy. Object gồm 3 khóa:
 - "source_id": chép đúng mã "{source_id}" để đối chiếu phiên bản lời gốc.
-- "phonemes": từ điển IPA chuẩn espeak/VieNeu (hệ thống ưu tiên: (1) từ điển phát âm xác minh có sẵn -> (2) bộ G2P gốc của VieNeu -> (3) khóa "phonemes" này CHỈ cho từ viết tắt mới, tên ghép hoặc tên sản phẩm/công cụ hiếm dễ bị Việt hóa sai như `RabbitMQ`, `Vite`, `Supabase`, `xAI`, `PyTorch`, `GraphQL`, `kubectl`).
+- "phonemes" chứa IPA chuẩn espeak/VieNeu. Ưu tiên từ điển đã xác minh rồi đến bộ G2P gốc. Chỉ bổ sung cách đọc còn thiếu hoặc dễ sai cho tên riêng, từ viết tắt, tên ghép và phần chữ trong mã. Kiểm tra cách đọc ở mọi lần xuất hiện trước khi thêm khóa một chữ cái.
   - Quy tắc IPA: KHÔNG bọc `/.../`, KHÔNG dùng dấu chấm tách âm tiết, KHÔNG dùng `ɝ` (dùng `ɜː`), đặt trọng âm `ˈ` ngay TRƯỚC nguyên âm (`pˈaɪθən`, `vˈiːt`), và **tách khoảng trắng từng chữ cái** với từ viết tắt đọc rời (`"AMQP": "ˈeɪ ˈɛm kjˈuː pˈiː"`, `"RabbitMQ": "ɹˈæbɪt ˈɛm kjˈuː"`).
   - KHÔNG liệt kê các từ tiếng Anh phổ thông VieNeu đã tự đọc chuẩn (`code`, `file`, `server`, `Docker`, `video`, `terminal`, `runtime`, `API`, `CLI`, `buffer`, `database`, `framework`...). Không có từ hiếm thì để `{}`.
 - "sentences": mảng các câu đã dịch đủ mọi "id"; mỗi phần tử gồm "id" và "vi" (giữ nguyên cách viết tên tiếng Anh để hiện phụ đề). Có thể thêm "delivery" để chọn ngữ điệu.
@@ -787,14 +779,6 @@ def _extract_phonemes(obj) -> dict[str, str]:
     return out
 
 
-def parse_manual_full(raw: str, delivery: dict | None = None) -> tuple[dict[int, str], dict[str, str]]:
-    """Đọc lời dịch và IPA từ JSON, JSONL hoặc các khối dán nối. Bản sau cùng được ưu tiên."""
-    reply = _parse_reply(raw)
-    if delivery is not None:
-        delivery.update(reply.delivery)
-    return reply.sentences, reply.phonemes
-
-
 def _json_blocks(raw: str):
     """Lần lượt mọi khối JSON hợp lệ trong câu trả lời (chịu được rào ```json, chữ thừa, nhiều lượt dán nối)."""
     decoder = json.JSONDecoder()
@@ -816,7 +800,7 @@ def _json_blocks(raw: str):
 
 def parse_manual_replies(raw: str) -> dict[int, str]:
     """Tách tất cả khối JSON hợp lệ từ file reply.txt thành {id: vi}."""
-    return parse_manual_full(raw)[0]
+    return _parse_reply(raw).sentences
 
 
 _VI_QUANTIFIER_PLURAL_RE = re.compile(
@@ -958,7 +942,7 @@ def validate_translation(rows: list[dict], phonemes: dict[str, str] | None = Non
 def save_rows(work: Path, rows: list[dict]) -> None:
     sync.validate_translation(work, rows)
     path = work / "translated.json"
-    old = read_json(path) if path.exists() else []
+    old = read_optional_json(path, [])
     if old == rows:
         return
     if old:
@@ -994,7 +978,7 @@ def _translated_rows(sentences: list[dict], kept: dict, got: dict, delivery: dic
 
 def _remember_source(work: Path, sentences: list[dict], pending: list[int]) -> None:
     manifest = work / "manual/source.json"
-    previous = read_json(manifest) if manifest.exists() else {}
+    previous = read_optional_json(manifest, {})
     reply = work / "manual/reply.txt"
     stale = previous.get("stale_reply")
     if previous.get("source") != sync.digest(sentences) and reply.exists():
@@ -1094,7 +1078,7 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None,
 def build_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg: dict | None,
                         only_ids: list[int] | None, style: str | dict | None, *, plan: dict | None = None) -> str:
     """Tạo nội dung để xem trước hoặc xuất file, không thay đổi dữ liệu dự án."""
-    meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
+    meta = read_optional_json(work / "meta.json", {})
     from dub.source_review import current_review
 
     ac = align_cfg or {}
@@ -1177,7 +1161,7 @@ def _merge_reply(work: Path, source_id: str, current: list, got: dict, delivery:
             original["delivery"][key] = last["delivery"][key]
         delivery[key] = tone
     ipa_path = work / "phonemes.json"
-    ipa = read_json(ipa_path) if ipa_path.exists() else {}
+    ipa = read_optional_json(ipa_path, {})
     for term, value in phonemes.items():
         merged = merge("phonemes", term, ipa.get(term), value)
         if merged:
@@ -1195,7 +1179,7 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     from dub.tts import expand_phoneme_keys, voice_ipa
 
     sentences = read_json(work / "sentences.json")
-    meta = read_json(work / "meta.json") if (work / "meta.json").exists() else {}
+    meta = read_optional_json(work / "meta.json", {})
     rpath = Path(reply_path) if reply_path else (work / "manual" / "reply.txt")
     if raw_text is None and not rpath.exists():
         raise FileNotFoundError(f"Không tìm thấy file câu trả lời: {rpath}. Hãy dán JSON từ ChatGPT vào đó trước.")
@@ -1212,12 +1196,12 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     if invalid:
         raise ValueError(f"ID sai, trùng hoặc câu trống: {sorted(invalid)}.")
     manifest = work / "manual/source.json"
-    state = read_json(manifest) if manifest.exists() else {}
+    state = read_optional_json(manifest, {})
     if state and (state["source"] != source_id or state.get("stale_reply") == sync.digest(raw)):
         raise ValueError("Lời gốc đã thay đổi. Hãy tạo lại prompt và dán phản hồi mới.")
     got, phonemes_map, delivery = reply.sentences, reply.phonemes, reply.delivery
     dst = work / "translated.json"
-    old = read_json(dst) if dst.exists() else []
+    old = read_optional_json(dst, [])
     kept = {}
     if old and not sync.matches_source(sentences, old):
         kept, pending = sync.match_translations(sentences, old)

@@ -20,14 +20,14 @@ Lần đầu sử dụng cần mạng để tải mô hình. Nếu máy chưa c�
 
 ## Làm video đầu tiên
 
-1. Mở [start.bat](start.bat) và vào [VietDub Studio](http://127.0.0.1:8765). Chọn **Dự án mới**, dán liên kết YouTube rồi bấm **Tải và tạo prompt**. Nếu cần rà tên riêng hoặc thuật ngữ, tích ô kiểm tra lời gốc trước khi tải.
+1. Mở [start.bat](start.bat) và vào [VietDub Studio](http://127.0.0.1:8765). Trong **Dự án mới**, dán liên kết YouTube hoặc bấm **Chọn tệp** để dùng video trên máy. Nếu cần rà tên riêng hoặc thuật ngữ, tích ô kiểm tra lời gốc. Bấm **Tạo prompt**.
 2. Trong **Dịch & IPA**, thực hiện các lượt bên dưới. **Chỉ lượt ② bắt buộc.**
 
    | Lượt | Thao tác |
    |---|---|
-   | ① Duyệt lời gốc | Dán phản hồi, chọn **Xem đề xuất**, nghe lại chỗ chưa chắc rồi **Duyệt và tạo prompt ②**. |
-   | ② Dịch tiếng Việt | Sao chép prompt sang ChatGPT hoặc Claude, dán JSON trả về và chọn **Nhập và kiểm tra giọng**. |
-   | ③ Sửa sau khi nghe | Nếu VietDub dừng trước khi trộn, mở **Lời thoại & QC → Sửa nhanh QC**. Bấm **Tạo và sao chép prompt**, dán câu trả lời rồi chọn **Gộp và kiểm tra lại**. |
+   | ① Duyệt lời gốc | Mở **Rà lời gốc**, dán phản hồi, chọn **Xem đề xuất**, nghe lại chỗ chưa chắc rồi **Duyệt và tạo prompt ②**. |
+   | ② Dịch tiếng Việt | Sao chép prompt sang ChatGPT hoặc Claude, dán JSON trả về và chọn **Nhập bản dịch và dựng video**. Để lưu bản dịch trước, chọn **••• → Chỉ nhập JSON**. |
+   | ③ Sửa sau khi nghe | Khi thấy **Chờ biên tập**, mở **Lời thoại & QC → Sửa nhanh QC**. Bấm **Tạo và sao chép prompt**, dán câu trả lời rồi chọn **Áp dụng và kiểm tra lại**. |
 
 3. Khi không còn câu cần biên tập, VietDub tự xuất video. Bạn cũng có thể chọn **Giữ lời và xuất MP4** để bỏ qua lượt ③.
 

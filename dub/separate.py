@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dub.utils import cuda_available, decode_audio, free_gpu, is_oom, log, write_wav
+from dub.utils import atomic_output, cuda_available, decode_audio, free_gpu, is_oom, log, write_wav
 
 
 def _separate(model, mix, device: str, segment: float, shifts: int):
@@ -59,8 +59,9 @@ def run(work: Path, cfg: dict) -> None:
     vocals = sources[model.sources.index("vocals")]
     rest = sources.sum(0) - vocals
     stems = work / "stems"
-    write_wav(stems / "vocals.wav", vocals.T.numpy(), sr)
-    write_wav(stems / "no_vocals.wav", rest.T.numpy(), sr)
-    del model, sources
+    for name, track in (("vocals.wav", vocals), ("no_vocals.wav", rest)):
+        with atomic_output(stems / name) as output:
+            write_wav(output, track.T.numpy(), sr)
+    del model, sources, track
     free_gpu()
     log.info("Đã tách nhạc nền: %s, %s", stems / "vocals.wav", stems / "no_vocals.wav")

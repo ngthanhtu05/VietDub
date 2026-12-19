@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from dub.subtitles import write_srt
-from dub.utils import decode_audio, ffmpeg_exe, log, read_json, read_wav, rms_db, run_ffmpeg, soft_limit, write_wav
+from dub.utils import decode_audio, ffmpeg_exe, log, read_json, read_optional_json, read_wav, rms_db, run_ffmpeg, soft_limit, write_wav
 
 VOICE_SR = 48000
 # Mức nền phòng khi video không có nhạc rõ; xuất MP4, nghe thử và thanh trượt Web dùng chung giá trị này
@@ -216,7 +216,7 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> No
     translated = read_json(work / "translated.json")
     validate_timeline(work, translated, timeline, total)
     rows = {r["id"]: r for r in translated}
-    shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
+    shortened = read_optional_json(work / "shortened.json", {})
     spoken = {sid: effective_text(r, shortened) for sid, r in rows.items()}
     prosody_path = work / "prosody.json"
     prosody_segs = read_json(prosody_path).get("segments") if prosody_path.exists() else None

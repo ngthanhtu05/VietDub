@@ -28,6 +28,28 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def read_optional_json(path: Path, default):
+    """Chỉ dùng giá trị mặc định khi thiếu tệp. JSON hỏng vẫn báo lỗi."""
+    try:
+        return read_json(path)
+    except FileNotFoundError:
+        return default
+
+
+@contextlib.contextmanager
+def atomic_output(path: Path):
+    """Thay tệp khi ghi xong, kể cả khi bản cũ có liên kết cứng ở nơi khác."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=path.suffix, dir=path.parent)
+    os.close(fd)
+    tmp = Path(name)
+    try:
+        yield tmp
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def write_json(path, data) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

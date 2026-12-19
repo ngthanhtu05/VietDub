@@ -28,10 +28,11 @@ from typing import Callable
 
 import yaml
 
-from dub.utils import (WorkLockError, delete_project, fmt_time, log, project_disk_usage, read_json,
+from dub.utils import (WorkLockError, delete_project, fmt_time, log, project_disk_usage, read_json, read_optional_json,
                        resolve_project_dir, set_ffmpeg, work_lock, write_json)
 
 ROOT = Path(__file__).resolve().parent.parent
+QC_PAUSE_MARKER = "[VietDub:waiting_qc]"
 STAGE_NAMES = ["download", "separate", "asr", "segment", "translate", "tts", "align", "mix"]
 STAGE_HELP = {
     "download": "1. tải video", "separate": "2. tách nhạc nền", "asr": "3. nhận dạng", "segment": "4. gom câu",
@@ -365,13 +366,17 @@ def _project_work(cfg: dict, source: str) -> Path:
     return root / video_id(source)
 
 
-def run_pipeline(args) -> int:
-    cfg_path = Path(args.config).resolve()
-    cfg = load_config(cfg_path, args)
+def _command_project(args) -> tuple[dict, Path]:
+    """Chuẩn bị lệnh. Chỉ áp dụng và lưu tùy chọn riêng sau khi lấy khóa ghi."""
+    cfg = load_config(Path(args.config).resolve(), args)
     setup_env(cfg)
-    work_root = (ROOT / cfg.get("work_dir", "work")).resolve()
     setup_logging(args.verbose)
-    work = _project_work(cfg, args.source)
+    return cfg, _project_work(cfg, args.source)
+
+
+def run_pipeline(args) -> int:
+    cfg, work = _command_project(args)
+    work_root = (ROOT / cfg.get("work_dir", "work")).resolve()
     work.mkdir(parents=True, exist_ok=True)
     try:
         lock_cm = work_lock(work)
@@ -391,7 +396,7 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
     log.info("Thư mục làm việc: %s | chế độ: %s | TTS: VieNeu | dịch: thủ công", work, cfg["mode"])
 
     stamps_path = work / "stages.json"
-    stamps = read_json(stamps_path) if stamps_path.exists() else {}
+    stamps = read_optional_json(stamps_path, {})
     redo = set(args.redo or [])
     if args.redo_from:
         redo |= set(STAGE_NAMES[STAGE_NAMES.index(args.redo_from):])
@@ -411,6 +416,8 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
                 log.error("%s", exc)
                 return 1
             if fixes["count"]:
+                if os.environ.get("VIETDUB_STUDIO") == "1":
+                    print(QC_PAUSE_MARKER, flush=True)
                 log.info('Tạm dừng trước khi trộn. Còn %d câu cần biên tập. Chạy python -m dub fix-qc "%s" --clip '
                          'hoặc python -m dub "%s" để xuất luôn.', fixes["count"], work.name, work.name)
                 return 0
@@ -625,10 +632,7 @@ def cmd_review_source(args) -> int:
     from dub import source_review
     from dub.translate import export_manual_prompt
 
-    cfg = load_config(Path(args.config).resolve(), args)
-    setup_env(cfg)
-    setup_logging(args.verbose)
-    work = _project_work(cfg, args.source)
+    cfg, work = _command_project(args)
     if not (work / "sentences.json").exists():
         if args.preview or args.apply:
             log.error("Chưa có lời gốc. Chạy review-source trước.")
@@ -707,11 +711,7 @@ def cmd_export_translate(args) -> int:
 def cmd_import_translate(args) -> int:
     from dub.translate import import_manual_reply
 
-    cfg_path = Path(args.config).resolve()
-    cfg = load_config(cfg_path, args)
-    setup_env(cfg)
-    setup_logging(args.verbose)
-    work = _project_work(cfg, args.source)
+    cfg, work = _command_project(args)
     if not (work / "sentences.json").exists():
         log.error("Chưa thấy %s. Hãy chạy 'python -m dub export-translate \"%s\"' trước.",
                   work / "sentences.json", args.source)
@@ -769,10 +769,7 @@ def cmd_import_translate(args) -> int:
 def cmd_audit_terms(args) -> int:
     from dub.tts import audit_terms
 
-    cfg = load_config(Path(args.config).resolve(), args)
-    setup_env(cfg)
-    setup_logging(args.verbose)
-    work = _project_work(cfg, args.source)
+    cfg, work = _command_project(args)
     try:
         apply_project_config(cfg, work, args, persist=False)
         report = audit_terms(work, ROOT, cfg["tts"], preview=bool(args.preview))
@@ -800,10 +797,7 @@ def cmd_audit_terms(args) -> int:
 def cmd_qc_report(args) -> int:
     from dub.qc import evaluate_timeline, format_qc_summary
 
-    cfg = load_config(Path(args.config).resolve(), args)
-    setup_env(cfg)
-    setup_logging(args.verbose)
-    work = _project_work(cfg, args.source)
+    cfg, work = _command_project(args)
     apply_project_config(cfg, work, args, persist=False)
     qc_path = work / "qc_report.json"
     tl_path = work / "timeline.json"
@@ -818,7 +812,7 @@ def cmd_qc_report(args) -> int:
     else:
         tl = read_json(tl_path)
         idx_path = work / "tts" / "index.json"
-        idx = read_json(idx_path) if idx_path.exists() else {}
+        idx = read_optional_json(idx_path, {})
         qc_cfg = cfg["align"].get("qc", {}) if isinstance(cfg["align"].get("qc"), dict) else {}
         pause_cfg = cfg["align"].get("pause") if isinstance(cfg["align"].get("pause"), dict) else None
         from dub.tts import effective_text
@@ -859,10 +853,7 @@ def cmd_qc_report(args) -> int:
 def cmd_fix_qc(args) -> int:
     from dub.translate import apply_partial_reply, export_qc_fix_prompt
 
-    cfg = load_config(Path(args.config).resolve(), args)
-    setup_env(cfg)
-    setup_logging(args.verbose)
-    work = _project_work(cfg, args.source)
+    cfg, work = _command_project(args)
     apply_project_config(cfg, work, args, persist=False)
     if args.apply:
         reply_p = Path(args.reply) if args.reply else (work / "manual" / "qc_fix_reply.txt")

@@ -328,6 +328,15 @@ def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
     assert "terms_count" not in proj and "topic" not in proj["project_config"]
     assert '"terms"' not in proj["prompt_text"] and "Loại video: tutorial" in proj["prompt_text"]
     assert '"terms"' in old.read_text(encoding="utf-8")
+    legacy = "Lượt ② · Bạn là biên dịch viên kiêm biên tập lời lồng tiếng Việt."
+    old.write_text(legacy, encoding="utf-8")
+    reply_file = work / "manual/reply.txt"
+    reply_file.write_text("Bản nháp đang soạn", encoding="utf-8")
+    preview = client.get("/api/project/dQw4w9WgXcQ").json()
+    assert preview["prompt_text"].startswith("Lượt ② · Biên tập lời")
+    assert preview["source_revision"] in preview["prompt_text"]
+    assert old.read_text(encoding="utf-8") == legacy
+    assert preview["reply_text"] == reply_file.read_text(encoding="utf-8") == "Bản nháp đang soạn"
     old.write_text('Yêu cầu cũ "syl"', encoding="utf-8")
     preview = client.get("/api/project/dQw4w9WgXcQ").json()["prompt_text"]
     assert '"syl"' not in preview and '"syl"' in old.read_text(encoding="utf-8")

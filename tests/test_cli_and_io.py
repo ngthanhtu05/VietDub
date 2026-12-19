@@ -12,7 +12,7 @@ from dub import asr, cli, download
 from dub.segment import build_sentences
 from dub.subtitles import cues_to_asr, parse_vtt
 from dub.tts import Synth
-from dub.utils import read_json, work_lock, write_json
+from dub.utils import atomic_output, read_json, read_optional_json, work_lock, write_json
 
 
 # ---------------------------------------------------------------- cli & lock
@@ -695,7 +695,6 @@ def test_align_exports_two_way_manual_repairs_and_qc_report(tmp_path, monkeypatc
 
     class FakeSynth:
         engine = SimpleNamespace(temperature=0.68)
-        _rate = Synth._rate
 
         def __init__(self, cfg_tts, root, work):
             self.work = work
@@ -882,3 +881,28 @@ def test_export_qc_fix_prompt_apply_partial_and_cli_fix_qc(tmp_path):
             h.close()
         log.handlers.clear()
     assert {r["id"]: r["vi"] for r in read_json(work / "translated.json")}[3] == "Dùng PyTorch ngay bây giờ nhé."
+
+
+def test_optional_json_reports_corruption(tmp_path):
+    path = tmp_path / "data.json"
+    assert read_optional_json(path, []) == []
+    path.write_text("{", encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError):
+        read_optional_json(path, [])
+
+
+def test_atomic_output_protects_shared_source_and_failed_writes(tmp_path):
+    original = tmp_path / "audio.wav"
+    original.write_bytes(b"original")
+    linked = tmp_path / "copy.wav"
+    linked.hardlink_to(original)
+    with pytest.raises(RuntimeError):
+        with atomic_output(linked) as temp:
+            temp.write_bytes(b"partial")
+            raise RuntimeError("Bị gián đoạn")
+    assert not temp.exists() and original.samefile(linked)
+    with atomic_output(linked) as temp:
+        assert temp.suffix == ".wav"
+        temp.write_bytes(b"new")
+    assert linked.read_bytes() == b"new"
+    assert original.read_bytes() == b"original"

@@ -1,10 +1,12 @@
+import json
+
 from dub import cli, translate
 from dub.utils import read_json, write_json
 
 
-def test_items_to_map_wrapped_and_dirty():
+def test_parse_manual_replies_wrapped_and_dirty():
     data = {"items": [{"id": "3", "vi": "  xin   chào "}, {"id": "x", "vi": "bỏ"}, {"vi": "thiếu id"}]}
-    assert translate.items_to_map(data) == {3: "xin chào"}
+    assert translate.parse_manual_replies(json.dumps(data)) == {3: "xin chào"}
 
 
 def test_render_single_pass_and_manual_reply_preserves_metadata(tmp_path):

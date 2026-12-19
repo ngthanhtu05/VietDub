@@ -63,6 +63,9 @@ def test_place_min_atempo_and_measured_rate():
         "3": {"syllables": 15, "duration": 3.0, "speed": 1.0},   # 1.0x rate = 5.0
     }
     assert measured_rate(idx) == 5.0
+    assert measured_rate(idx, min_samples=5) is None
+    idx.update({"4": idx["1"], "5": idx["2"]})
+    assert measured_rate(idx, min_samples=5) == 5.0
 
 
 def test_adaptive_duration_matching_all_bands():

@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path
 
-from dub.utils import ffmpeg_exe, log, media_duration, run_ffmpeg, write_json
+from dub.utils import atomic_output, ffmpeg_exe, log, media_duration, run_ffmpeg, write_json
 
 YT_ID = re.compile(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})")
 
@@ -112,8 +112,9 @@ def run(source: str, work: Path, cfg: dict) -> None:
         log.info("Tải từ YouTube: %s", source)
         meta = _download_youtube(source, work, cfg)
     log.info("Tách audio...")
-    run_ffmpeg(["-i", work / "video.mp4", "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le",
-                work / "audio.wav"], "tách audio")
+    with atomic_output(work / "audio.wav") as audio:
+        run_ffmpeg(["-i", work / "video.mp4", "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le",
+                    audio], "tách audio")
     meta["duration"] = media_duration(work / "audio.wav")
     write_json(work / "meta.json", meta)
     log.info("Đã tải: %s (%.0f giây)%s", meta["title"], meta["duration"],

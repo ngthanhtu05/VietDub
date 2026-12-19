@@ -8,7 +8,7 @@ import yaml
 
 from dub import asr, cli
 from dub.utils import read_json, write_wav
-from dub.web import create_app, list_projects
+from dub.web import JobManager, create_app, list_projects
 
 
 # ---------------------------------------------------------------- Phần A.1: separate trước asr + vocals.wav
@@ -428,3 +428,49 @@ def test_project_audio_toggles_are_independent_of_defaults(tmp_path):
     page = client.get("/").text
     assert "ratio-bar" not in page and "ratioMeta" not in page and "voiceGenderWarn" not in page
     assert "Chi tiết kỹ thuật" in page and "Gợi ý giọng" in page
+
+
+@pytest.mark.parametrize("paused,rc,expected", [(True, 0, True), (False, 0, False), (True, 1, False)])
+def test_studio_distinguishes_qc_pause_from_success_and_error(paused, rc, expected):
+    jobs = JobManager()
+    lines = ["Đang căn giờ\n"]
+    if paused:
+        lines.append(cli.QC_PAUSE_MARKER + "\n")
+    jobs.proc = SimpleNamespace(stdout=lines, wait=lambda: rc)
+    jobs._reader()
+    status = jobs.status()
+    assert status["waiting_qc"] is expected
+    assert status["returncode"] == rc
+    assert status["logs"][0] == "Đang căn giờ"
+    assert cli.QC_PAUSE_MARKER not in status["logs"]
+
+
+def test_studio_local_video_protects_existing_projects(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("work_dir: work\n", encoding="utf-8")
+    project = tmp_path / "work" / "Demo"
+    project.mkdir(parents=True)
+    saved = project / "translated.json"
+    saved.write_bytes(b"[]")
+    source = tmp_path / "Demo.mp4"
+    source.write_bytes(b"video")
+    client = TestClient(create_app(config_path=cfg, root=tmp_path), client=("127.0.0.1", 50000))
+    monkeypatch.setattr(JobManager, "start", lambda *a: pytest.fail("Không được mở tác vụ trùng tên"))
+    for action in ("review-source", "export-translate"):
+        response = client.post("/api/jobs/run", json={"source": str(source), "action": action})
+        assert response.status_code == 409
+    assert saved.read_bytes() == b"[]"
+
+    calls = []
+    def choose(*args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(stdout=str(source) + "\n")
+
+    monkeypatch.setattr(subprocess, "run", choose)
+    assert client.post("/api/pick-video", headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    assert not calls
+    picked = client.post("/api/pick-video", headers={"sec-fetch-site": "same-origin"})
+    assert picked.json() == {"path": str(source)}
+    assert len(calls) == 1

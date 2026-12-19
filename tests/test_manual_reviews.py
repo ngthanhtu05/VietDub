@@ -51,6 +51,31 @@ def test_review_preview_and_split_are_bound_to_whisper_words(project):
         source_review.review(w, raw, apply=True)
 
 
+def test_source_prompt_maps_warnings_to_overlapping_sentences(project):
+    work, _ = project
+    original = read_json(work / "sentences.json")
+    write_json(work / "asr_review.json", {
+        "warnings": [
+            {"start": 2, "end": 2.4, "reasons": ["dày từ"]},
+            {"start": 5.9, "end": 6.1, "reasons": ["dày từ", "ngoài vùng thoại"]},
+        ],
+        "uncertain_terms": [{"start": 6, "term": "DropBot"}],
+    })
+    request = source_review.export_prompt(work, {})
+    rows = [json.loads(line) for line in request["prompt_text"].split("Lời gốc theo thứ tự video\n")[1].splitlines()]
+    assert "asr_warnings" not in rows[0] and "duration_ms" not in rows[0]
+    assert rows[1]["asr_warnings"] == rows[2]["asr_warnings"] == ["dày từ", "ngoài vùng thoại"]
+    assert rows[1]["duration_ms"] == 4000 and rows[2]["duration_ms"] == 2000
+    assert "uncertain" not in rows[1] and rows[2]["uncertain"] == ["DropBot"]
+    assert rows[1]["split_after"] == [1, 2, 3]
+
+    raw = json.dumps({"request_id": request["request_id"], "edits": [
+        {"id": 3, "action": "flag", "confidence": "low", "reason": "Nghe lại đoạn cuối."}]})
+    result = source_review.review(work, raw, apply=True)
+    assert result["edits"][0]["listen"] and not result["selected"]
+    assert read_json(work / "sentences.json") == original
+
+
 def test_review_rejects_unknown_and_untrusted_splits(project):
     w, _ = project
     write_json(w / "asr.json", {"model": "human_subtitles", "segments": []})

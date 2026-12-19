@@ -57,7 +57,7 @@
   .pill-ok,.chip-ok,.is-ok {color:var(--ok-text);background:#e5f8f0}
   .pill-warn,.chip-warn,.is-warn,.is-err,.chip-err,.pill-err {color:var(--warn-text);background:#fff2de}
   .chip-err,.pill-err,.tab-badge.is-err {color:var(--err-text);background:#ffe8ed}
-  .is-info,.chip-info,.pill-accent {color:var(--deep);background:var(--soft)}
+  .is-info,.chip-info {color:var(--deep);background:var(--soft)}
   .dot {width:7px;height:7px;display:inline-block;background:currentColor;border-radius:50%;flex:none}
   .pill-ok .dot {background:#10af7a}
   .dot-pulse {animation:pulse 1s infinite alternate}
@@ -142,8 +142,8 @@
   .controls {display:grid;align-items:center;grid-template-columns:1fr auto 1fr;min-height:74px}
   .time {font-size:13px;color:var(--text-tertiary);word-spacing:3px}
   .time b {color:var(--text-primary);font-weight:650}
-  .playback,.extras {display:flex;align-items:center;gap:11px}
-  .extras {justify-self:end;gap:3px}
+  .playback,div.extras {display:flex;align-items:center;gap:11px}
+  div.extras {justify-self:end;gap:3px}
   .volume {position:relative}
   .volume-control {visibility:hidden;position:absolute;bottom:100%;left:50%;transform:translateX(-50%);padding:10px 12px;display:flex;background:white;border:1px solid var(--border);box-shadow:0 4px 14px #2220441c;border-radius:9px}
   .volume:hover .volume-control,.volume:focus-within .volume-control {visibility:visible}
@@ -215,7 +215,7 @@
   .stat-sub {font-size:12px;color:var(--text-tertiary)}
   /* Transcript and translation */
   .grid-2 {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-  .optional-review {margin:0 0 16px;font-size:13px;line-height:1.55}
+  .optional-review {margin:0 0 16px;padding:15px 19px;font-size:13px;line-height:1.55}
   .optional-review summary {cursor:pointer;color:var(--deep);font-weight:600}
   .optional-review input[type=checkbox],#newModal input[type=checkbox] {width:auto;accent-color:var(--accent)}
   .optional-review textarea {font-size:12px;margin-top:8px}
@@ -225,8 +225,24 @@
   .review-options {display:flex;flex-wrap:wrap;gap:12px;margin:10px 0}
   .review-options label {flex:1;min-width:125px;font-size:12px}
   .review-options input {margin-top:4px;font-size:12px}
-  #sourceReview {margin-bottom:16px;padding:13px 17px;font-size:13px}
-  #sourceReview summary {cursor:pointer;font-weight:600;color:var(--deep)}
+  .optional-review[open]>summary {margin-bottom:14px}
+  #sourcePanel details {padding:12px 0 0;border-top:1px solid var(--border)}
+  #sourcePanel details+details {margin-top:12px}
+  #sourcePanel details summary {color:var(--text-primary)}
+  #sourcePanel details[open] summary {margin-bottom:10px}
+  #voiceAdvice,.style-picker,.render-actions,#ipaPanel .ipa-table-wrap {margin-top:12px}
+  .translation {margin-bottom:16px}
+  .translation .card-head {min-height:36px}
+  .grid-2>* {min-width:0}
+  .translation textarea {font-size:13px;line-height:1.6;resize:vertical}
+  #promptStats,.render-actions .dim {font-size:12px;font-weight:400}
+  .style-picker select {flex:1;min-width:140px;padding:8px;font-size:13px}
+  .more {position:relative}
+  .more summary {cursor:pointer;list-style:none}
+  .more summary::-webkit-details-marker {display:none}
+  .more[open] summary,#moreFilters.filtered summary {background:var(--soft);color:var(--deep)}
+  .more>button {position:absolute;z-index:4;right:0;bottom:calc(100% + 5px);width:max-content;box-shadow:0 6px 16px #191a2e1c}
+  #moreFilters>button {left:0;right:auto;top:calc(100% + 5px);bottom:auto}
   #sourceList {max-height:320px;overflow:auto;margin:12px 0}
   .source-row {display:grid;grid-template-columns:95px 1fr auto;align-items:center;gap:8px;padding:5px 0}
   .source-row select {font-size:12px;padding:7px;width:auto}
@@ -242,13 +258,12 @@
   #sourceNotes {color:var(--warn-text);max-height:155px;overflow:auto;margin-top:8px}
   .banner {padding:14px 16px;background:var(--soft);color:var(--deep);border-radius:12px;margin-bottom:16px;font-size:13px}
   .banner-body {flex:1;flex-wrap:nowrap}
-  .extras {margin-top:8px;font-size:12px;line-height:1.6;color:var(--text-secondary)}
+  details.extras {margin-top:8px;font-size:12px;line-height:1.6;color:var(--text-secondary)}
   .extras summary {cursor:pointer;font-weight:500;width:fit-content}
   .extras summary:hover,.extras[open] summary {color:var(--accent)}
   .extras .stats {margin-top:8px}
   .mixer .set-defaults {display:flex;margin:8px auto 0}
-  .card-footer,.divider {border-top:1px solid var(--border);margin-top:19px;padding-top:18px}
-  .step-num {background:var(--soft);border-radius:50%;font-size:13px;color:var(--accent);min-width:26px;line-height:26px;text-align:center}
+  .card-footer {border-top:1px solid var(--border);margin-top:19px;padding-top:18px}
   .toolbar-sticky {display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;position:sticky;top:calc(-1 * clamp(16px,1.65vw,28px));z-index:2;background:white;padding:13px 17px;border-bottom:1px solid var(--border)}
   #tab-sentences .card {padding:0}
   #qcFixPanel {margin:14px}
@@ -292,7 +307,7 @@
   .modal-target {padding:12px;background:var(--bg-input);margin:13px 0;border-radius:10px;overflow-wrap:anywhere}
   .modal-foot {justify-content:flex-end;margin-top:20px}
   #newModal p {font-size:13px;line-height:1.55;color:var(--text-secondary);margin:12px 0 19px}
-  #newUrl {padding:12px}
+  #newUrl {padding:12px;flex:1 1 210px}
   .toast {position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:30;display:none;padding:13px 18px;gap:10px;align-items:center;background:#23213a;color:white;max-width:92vw;width:max-content;box-shadow:0 4px 18px #12113326;border-radius:12px;font-size:13px;overflow-wrap:anywhere}
   .toast.is-err {background:#932a3f}
   @media (max-width:1330px) {
@@ -469,7 +484,7 @@
         </details>
       </div>
       <div class="header-actions">
-        <span class="pill pill-ok" id="jobState"><span class="dot"></span><span id="jobStateText">Sẵn sàng</span></span>
+        <span class="pill pill-ok" id="jobState" role="status"><span class="dot"></span><span id="jobStateText">Sẵn sàng</span></span>
         <button class="btn btn-danger btn-sm" id="btnStopJob" style="display:none" onclick="stopJob()">Dừng tác vụ</button>
         <a class="btn btn-secondary" id="downloadVideo" hidden download aria-label="Tải MP4" title="Tải video đã lồng tiếng"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> <span>Tải MP4</span></a>
       </div>
@@ -544,10 +559,6 @@
               <div class="field">
                 <label class="field-label" for="cfgVoice">Giọng đọc <span class="dim">VieNeu-TTS</span></label>
                 <div class="voice-select"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg><select id="cfgVoice"></select></div>
-                <details class="extras" id="voiceAdvice" hidden>
-                  <summary>Gợi ý giọng</summary>
-                  <div id="voiceAdviceText"></div>
-                </details>
               </div>
               <div class="field">
                 <div class="field-label">Chế độ trộn</div>
@@ -596,9 +607,10 @@
             </section>
           </div>
           <div class="stats" id="metricCards"></div>
-          <details class="extras">
+          <details class="extras" id="technical">
             <summary>Chi tiết kỹ thuật</summary>
             <div class="stats" id="techCards"></div>
+            <p id="voiceAdvice" hidden><strong>Gợi ý giọng</strong> · <span id="voiceAdviceText"></span></p>
           </details>
         </div>
       </div>
@@ -613,8 +625,11 @@
                 <button class="seg-btn active" id="flt-all" onclick="setFilter('all')">Tất cả <span class="seg-count" id="cnt-all">0</span></button>
                 <button class="seg-btn" id="flt-flagged" onclick="setFilter('flagged')">Cần xem lại <span class="seg-count" id="cnt-flagged">0</span></button>
                 <button class="seg-btn" id="flt-meaning" onclick="setFilter('meaning')">Đối chiếu dịch <span class="seg-count" id="cnt-meaning">0</span></button>
-                <button class="seg-btn" id="flt-borrowed" onclick="setFilter('borrowed')">Mượn nhịp <span class="seg-count" id="cnt-borrowed">0</span></button>
               </div>
+              <details class="more" id="moreFilters">
+                <summary class="btn btn-secondary btn-sm" id="filterTitle">Lọc thêm</summary>
+                <button class="btn btn-secondary btn-sm" id="flt-borrowed" onclick="setFilter('borrowed')">Mượn nhịp <span class="seg-count" id="cnt-borrowed">0</span></button>
+              </details>
               <div class="search-wrap" style="flex:1;min-width:150px;max-width:220px">
                 <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
                 <input id="sentSearch" type="search" placeholder="Tìm EN, VI hoặc #ID..." oninput="renderSentences()" />
@@ -631,7 +646,7 @@
               <button class="btn btn-secondary btn-sm" onclick="saveSentences(false)">Lưu sửa đổi</button>
               <button class="btn btn-primary btn-sm" onclick="saveSentences(true)">
                 <svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                Lưu và xuất MP4
+                Dựng lại video
               </button>
             </div>
           </div>
@@ -663,10 +678,13 @@
               </div>
               <div>
                 <div class="field-label">
-                  <span>2. Dán JSON trả về (chỉ gồm các ID đã sửa)</span>
-                  <div class="row" style="gap:6px">
-                    <button class="btn btn-secondary btn-xs" onclick="applyQcFix(false)">Chỉ gộp JSON</button>
-                    <button class="btn btn-primary btn-xs" onclick="applyQcFix(true)">Gộp và kiểm tra lại</button>
+                  <span>2. Dán JSON đã sửa</span>
+                  <div class="row">
+                    <button class="btn btn-primary btn-sm" onclick="applyQcFix(true)">Áp dụng và kiểm tra lại</button>
+                    <details class="more">
+                      <summary class="btn btn-secondary btn-sm" aria-label="Tùy chọn sửa QC" title="Tùy chọn sửa QC">•••</summary>
+                      <button class="btn btn-secondary btn-sm" onclick="applyQcFix(false)">Chỉ gộp JSON</button>
+                    </details>
                   </div>
                 </div>
                 <textarea id="qcFixReplyBox" rows="6" class="mono" style="font-size:11.5px" oninput="state.qcFixDirty=true" placeholder='Dán JSON chứa request_id, phonemes và sentences…'></textarea>
@@ -695,136 +713,131 @@
     <!-- ============ TAB 3: MANUAL TRANSLATION & IPA AUDIT ============ -->
     <div class="content" id="tab-manual" style="display:none">
       <div class="container">
-        <details class="card optional-review" id="llmReview" hidden>
-          <summary>① Hiệu chỉnh lời gốc · Tùy chọn <span id="reviewStatus" class="dim"></span></summary>
-          <p>Kiểm tra tên riêng, thuật ngữ, câu thiếu, lặp hoặc ngắt sai. Chỉ những thay đổi bạn duyệt mới được dùng để dịch.</p>
+        <details class="card optional-review" id="sourcePanel" hidden>
+          <summary>Rà lời gốc <span id="sourceTitle" class="dim"></span> <span id="reviewStatus" class="dim"></span></summary>
+          <details id="llmReview">
+            <summary>Đề xuất từ ChatGPT hoặc Claude</summary>
+            <p>Kiểm tra tên riêng, thuật ngữ, câu thiếu, lặp hoặc ngắt sai. Chỉ những thay đổi bạn duyệt mới được dùng để dịch.</p>
+            <div class="grid-2">
+              <div>
+                <div class="field-label"><label for="reviewPrompt">Lời gốc và yêu cầu kiểm tra</label>
+                  <button class="btn btn-secondary btn-sm" onclick="sourceStep('export',this)">Tạo và sao chép prompt ①</button>
+                </div>
+                <textarea id="reviewPrompt" readonly rows="5" placeholder="Sao chép prompt sang ChatGPT hoặc Claude."></textarea>
+              </div>
+              <div>
+                <div class="field-label"><label for="reviewReply">Phản hồi của ChatGPT / Claude</label>
+                  <button class="btn btn-secondary btn-sm" onclick="sourceStep('preview',this)">Xem đề xuất</button>
+                </div>
+                <textarea id="reviewReply" rows="5" class="mono" oninput="byId('reviewResult').hidden=true"
+                  placeholder="Dán JSON chứa request_id, context và edits…"></textarea>
+              </div>
+            </div>
+            <div id="reviewResult" hidden>
+              <p id="reviewContext"></p>
+              <div id="reviewChoices"></div>
+              <div class="card-footer">
+                <span class="dim">Nghe lại các mục chưa chắc chắn trước khi chọn.</span>
+                <button class="btn btn-primary btn-sm" onclick="sourceStep('apply',this)">Duyệt và tạo prompt ②</button>
+              </div>
+            </div>
+            <button class="btn btn-ghost btn-sm" onclick="regeneratePrompt()">Bỏ qua và dịch lời gốc hiện tại</button>
+          </details>
+          <details id="sourceReview">
+            <summary>Nghe và sửa trực tiếp</summary>
+            <div class="source-tools">
+              <button class="btn btn-secondary btn-sm" id="rescanSource" onclick="rescanSource()">Quét lại ASR</button>
+              <span class="dim" id="scanStatus" role="status"></span>
+            </div>
+            <div id="sourceNotes"></div>
+            <div id="sourceList"></div>
+            <div class="row-between">
+              <span id="sourceHint" class="dim"></span>
+              <button class="btn btn-secondary btn-sm" id="saveSource" onclick="saveSource()">Lưu lời gốc và tạo prompt</button>
+            </div>
+          </details>
+        </details>
+        <div class="card translation">
           <div class="grid-2">
-            <div>
-              <div class="field-label"><label for="reviewPrompt">Lời gốc và yêu cầu kiểm tra</label>
-                <button class="btn btn-secondary btn-sm" onclick="sourceStep('export',this)">Tạo và sao chép prompt ①</button>
-              </div>
-              <textarea id="reviewPrompt" readonly rows="5" placeholder="Sao chép prompt sang ChatGPT hoặc Claude."></textarea>
-            </div>
-            <div>
-              <div class="field-label"><label for="reviewReply">Phản hồi của ChatGPT / Claude</label>
-                <button class="btn btn-secondary btn-sm" onclick="sourceStep('preview',this)">Xem đề xuất</button>
-              </div>
-              <textarea id="reviewReply" rows="5" class="mono" oninput="byId('reviewResult').hidden=true"
-                placeholder="Dán JSON chứa request_id, context và edits…"></textarea>
-            </div>
-          </div>
-          <div id="reviewResult" hidden>
-            <p id="reviewContext"></p>
-            <div id="reviewChoices"></div>
-            <div class="card-footer">
-              <span class="dim">Nghe lại các mục chưa chắc chắn trước khi chọn.</span>
-              <button class="btn btn-primary btn-sm" onclick="sourceStep('apply',this)">Duyệt và tạo prompt ②</button>
-            </div>
-          </div>
-          <button class="btn btn-ghost btn-sm" onclick="regeneratePrompt()">Bỏ qua và dịch lời gốc hiện tại</button>
-        </details>
-        <details class="card" id="sourceReview" hidden>
-          <summary id="sourceTitle">Kiểm tra lời gốc</summary>
-          <div class="source-tools">
-            <button class="btn btn-secondary btn-sm" id="rescanSource" onclick="rescanSource()">Quét lại ASR</button>
-            <span class="dim" id="scanStatus" role="status"></span>
-          </div>
-          <div id="sourceNotes"></div>
-          <div id="sourceList"></div>
-          <div class="row-between">
-            <span id="sourceHint" class="dim"></span>
-            <button class="btn btn-secondary btn-sm" id="saveSource" onclick="saveSource()">Lưu lời gốc và tạo prompt</button>
-          </div>
-        </details>
-        <div class="grid-2">
-          <!-- Left: 2-Step Guided Translation -->
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">
-                <span class="step-num">2</span>
-                Dịch và biên tập lời thoại
-                <span class="dim num" id="promptStats" style="font-size:11.5px;font-weight:500"></span>
-              </h3>
-              <button class="btn btn-secondary btn-sm" id="btnCopyPrompt" onclick="copyText('promptBox', this)">
-                <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                Sao chép prompt
-              </button>
-            </div>
-            <div class="row" style="gap:8px;margin-bottom:9px;flex-wrap:wrap">
-              <select id="promptStyle" style="flex:1.3;min-width:160px;font-size:12px;padding:6px 9px" title="Phong cách diễn giả & xưng hô đưa vào prompt"></select>
-              <button class="btn btn-secondary btn-sm" onclick="regeneratePrompt()" title="Tạo lại manual/prompt.txt theo phong cách đã chọn">Tạo lại Prompt</button>
-            </div>
-            <textarea id="promptBox" rows="10" readonly placeholder="Bấm “Tạo lại Prompt” để lấy yêu cầu dịch theo lời gốc hiện tại."></textarea>
-
-            <div class="divider"></div>
-
-            <div class="card-head">
-              <h3 class="card-title">
-                Dán JSON bản dịch từ ChatGPT / Claude
-              </h3>
-            </div>
-            <textarea id="replyBox" rows="10" class="mono" style="font-size:12px" oninput="state.replyDirty=true" placeholder='Dán khối JSON {"phonemes": {...}, "sentences": [...]} vào đây...'></textarea>
-
-            <div id="validationBox" style="display:none;margin-top:9px;padding:9px 11px;border-radius:var(--r-md);font-size:12px;line-height:1.5;border:1px solid var(--border);background:var(--surface-2)"></div>
-
-            <div class="card-footer">
-              <span class="dim" style="font-size:11.5px">Tự xuất MP4 nếu QC không yêu cầu biên tập.</span>
-              <div class="row">
-                <button class="btn btn-secondary" onclick="importReply(false)">Chỉ nhập JSON</button>
-                <button class="btn btn-primary" onclick="importReply(true)">
-                  <svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                  Nhập và kiểm tra giọng
+            <section>
+              <div class="card-head">
+                <h3 class="card-title"><label for="promptBox">Prompt dịch</label>
+                  <span class="dim num" id="promptStats"></span>
+                </h3>
+                <button class="btn btn-secondary btn-sm" id="btnCopyPrompt" onclick="copyText('promptBox', this)">
+                  <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  Sao chép prompt
                 </button>
               </div>
-            </div>
+              <textarea id="promptBox" rows="13" readonly placeholder="Tạo prompt để lấy lời gốc và hướng dẫn dịch."></textarea>
+              <div class="row style-picker">
+                <select id="promptStyle" aria-label="Phong cách dịch"></select>
+                <button class="btn btn-secondary btn-sm" onclick="regeneratePrompt()">Tạo lại prompt</button>
+              </div>
+            </section>
+            <section>
+              <div class="card-head">
+                <h3 class="card-title"><label for="replyBox">Bản dịch từ ChatGPT hoặc Claude</label></h3>
+              </div>
+              <textarea id="replyBox" rows="13" class="mono" oninput="state.replyDirty=true" placeholder="Dán JSON trả về từ prompt dịch vào đây."></textarea>
+              <div id="validationBox" style="display:none;margin-top:9px;padding:9px 11px;border-radius:var(--r-md);font-size:12px;line-height:1.5;border:1px solid var(--border);background:var(--surface-2)"></div>
+              <div class="row-between render-actions">
+                <span class="dim">Tự dừng nếu cần sửa lời trước khi xuất MP4.</span>
+                <div class="row">
+                  <button class="btn btn-primary" onclick="importReply(true)">Nhập bản dịch và dựng video</button>
+                  <details class="more">
+                    <summary class="btn btn-secondary" aria-label="Tùy chọn nhập bản dịch" title="Tùy chọn nhập bản dịch">•••</summary>
+                    <button class="btn btn-secondary" onclick="importReply(false)">Chỉ nhập JSON</button>
+                  </details>
+                </div>
+              </div>
+            </section>
           </div>
-
-          <!-- Right: IPA Audit & Dictionary -->
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">
-                <span class="step-num">IPA</span>
-                Kiểm tra phát âm IPA
-              </h3>
-              <div class="row">
+        </div>
+        <details class="card optional-review" id="ipaPanel">
+          <summary>Kiểm tra phát âm IPA <span class="dim" id="ipaStatus"></span></summary>
+          <div class="grid-2">
+            <div>
+              <div class="row-between">
+                <span id="termsSummary" class="muted"></span>
                 <div class="segmented">
                   <button class="seg-btn active" id="ipaFltAll" onclick="setIpaFilter('all')">Tất cả</button>
                   <button class="seg-btn" id="ipaFltFlagged" onclick="setIpaFilter('flagged')">Cần chú ý</button>
                 </div>
               </div>
-            </div>
-            <div id="termsSummary" class="muted" style="margin-bottom:9px;font-size:12px"></div>
-            <div class="ipa-table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th style="width:78px;white-space:nowrap">Trạng thái</th>
-                    <th>Thuật ngữ &amp; Ghi chú</th>
-                    <th>IPA</th>
-                    <th style="width:58px;text-align:right"></th>
-                  </tr>
-                </thead>
-                <tbody id="termsBody"></tbody>
-              </table>
-            </div>
-
-            <div class="field" style="margin-bottom:0">
-              <div class="field-label">
-                <span>Bảng <code>phonemes.json</code> riêng của video</span>
-                <span id="ipaJsonState" class="pill pill-ok">JSON hợp lệ</span>
+              <div class="ipa-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width:78px;white-space:nowrap">Trạng thái</th>
+                      <th>Thuật ngữ &amp; Ghi chú</th>
+                      <th>IPA</th>
+                      <th style="width:58px;text-align:right"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="termsBody"></tbody>
+                </table>
               </div>
-              <textarea id="phonemesBox" rows="9" class="mono" style="font-size:12px" oninput="state.phonemesDirty=true;validatePhonemesJson()"></textarea>
             </div>
+            <div>
+              <div class="field" style="margin-bottom:0">
+                <div class="field-label">
+                  <span>Bảng <code>phonemes.json</code> riêng của video</span>
+                  <span id="ipaJsonState" class="pill pill-ok">JSON hợp lệ</span>
+                </div>
+                <textarea id="phonemesBox" rows="9" class="mono" style="font-size:12px" oninput="state.phonemesDirty=true;validatePhonemesJson()"></textarea>
+              </div>
 
-            <div class="card-footer">
-              <span class="dim" id="ipaImpact" aria-live="polite" style="font-size:12px"></span>
-              <button class="btn btn-accent-soft" onclick="savePhonemes()">
-                <svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-                Lưu &amp; Kiểm tra IPA
-              </button>
+              <div class="card-footer">
+                <span class="dim" id="ipaImpact" aria-live="polite" style="font-size:12px"></span>
+                <button class="btn btn-accent-soft" onclick="savePhonemes()">
+                  <svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+                  Lưu &amp; Kiểm tra IPA
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </details>
       </div>
     </div>
 
@@ -850,19 +863,22 @@
 
 <dialog class="modal-box" id="newModal" aria-labelledby="newHeading">
   <div class="modal-head">
-    <h2 class="modal-title" id="newHeading"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg> Dự án YouTube mới</h2>
+    <h2 class="modal-title" id="newHeading"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg> Dự án mới</h2>
     <button class="icon-btn" aria-label="Đóng" onclick="byId('newModal').close()"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
-  <p>VietDub sẽ tải video và tạo prompt. Dán prompt vào ChatGPT hoặc Claude, rồi nhập bản dịch ở tab Dịch &amp; IPA.</p>
+  <p>Dùng liên kết YouTube hoặc chọn video trên máy. Mỗi tệp cục bộ cần có tên riêng.</p>
   <form onsubmit="event.preventDefault();startNew()">
-    <label class="field-label" for="newUrl">Liên kết YouTube</label>
+    <label class="field-label" for="newUrl">Liên kết hoặc đường dẫn video</label>
     <div class="new-error" role="alert" style="color:var(--err-text)"></div>
-    <input id="newUrl" type="text" required autofocus placeholder="https://www.youtube.com/watch?v=...">
+    <div class="row">
+      <input class="grow" id="newUrl" type="text" required autofocus placeholder="https://youtu.be/… hoặc D:\Video\bai-hoc.mp4">
+      <button type="button" class="btn btn-secondary" onclick="pickVideo(this)">Chọn tệp</button>
+    </div>
     <label class="row" style="margin-top:14px;font-size:13px">
       <input id="newSourceReview" type="checkbox"> Kiểm tra lời gốc với ChatGPT / Claude trước khi dịch
     </label>
     <div class="modal-foot">
-      <button class="btn btn-primary" type="submit"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Tải và tạo prompt</button>
+      <button class="btn btn-primary" type="submit"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Tạo prompt</button>
     </div>
   </form>
 </dialog>
@@ -899,7 +915,8 @@
 <audio id="lineAudio" style="display:none"></audio>
 
 <script>
-let state = {
+const byId = id => document.getElementById(id);
+const state = {
   selection: 0,
   projects: [],
   voices: [],
@@ -926,7 +943,7 @@ function esc(s){
 }
 
 function toast(msg, ok=true, ms=3400){
-  const t = document.getElementById('toast');
+  const t = byId('toast');
   t.className = 'toast ' + (ok ? 'is-ok' : 'is-err');
   t.innerHTML = (ok
     ? '<svg class="ic" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>'
@@ -944,6 +961,17 @@ async function api(url, opts={}){
   return data;
 }
 
+async function startJob(action, source, withAudio=false){
+  const body = {action, source};
+  if(withAudio){
+    const {voice, mode} = readAudioCfg();
+    Object.assign(body, {voice, mode});
+  }
+  if(source === state.curId) releaseMediaHandles();
+  await api('/api/jobs/run', {method:'POST', body:JSON.stringify(body)});
+  wasRunning = true;
+}
+
 function fmtT(s){
   s = Math.max(0, Math.floor(s||0));
   const m = Math.floor(s/60), sec = s%60;
@@ -959,7 +987,7 @@ function switchTab(name){
   state.tab = name;
   document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.tab === name));
   ['overview','sentences','manual'].forEach(t => {
-    document.getElementById('tab-'+t).style.display = (t === name ? 'block' : 'none');
+    byId('tab-'+t).style.display = (t === name ? 'block' : 'none');
   });
   if(name === 'sentences'){
     requestAnimationFrame(() => document.querySelectorAll('#sentTableBody textarea.vi-edit').forEach(autoResize));
@@ -967,12 +995,12 @@ function switchTab(name){
 }
 
 function setLogDrawer(expanded){
-  const d = document.getElementById('logDrawer');
+  const d = byId('logDrawer');
   d.classList.toggle('expanded', expanded);
   d.classList.toggle('collapsed', !expanded);
 }
 function toggleLogDrawer(){
-  const d = document.getElementById('logDrawer');
+  const d = byId('logDrawer');
   setLogDrawer(d.classList.contains('collapsed'));
 }
 
@@ -983,19 +1011,19 @@ function syncSliderTrack(el){
   el.style.background = `linear-gradient(90deg, var(--accent) 0%, var(--accent) ${pct}%, var(--border) ${pct}%)`;
 }
 function onSliderInput(inputId, labelId){
-  const el = document.getElementById(inputId);
-  document.getElementById(labelId).textContent = el.value + '%';
+  const el = byId(inputId);
+  byId(labelId).textContent = el.value + '%';
   syncSliderTrack(el);
 }
 function setMixMode(mode){
-  document.getElementById('cfgMode').value = mode;
+  byId('cfgMode').value = mode;
   const isThuyet = (mode === 'thuyet_minh');
-  document.getElementById('modeBtnLong').classList.toggle('active', !isThuyet);
-  document.getElementById('modeBtnThuyet').classList.toggle('active', isThuyet);
+  byId('modeBtnLong').classList.toggle('active', !isThuyet);
+  byId('modeBtnThuyet').classList.toggle('active', isThuyet);
 
-  const grpOrig = document.getElementById('grpOrigVol');
-  const grpBg = document.getElementById('grpBgVol');
-  const grpWeak = document.getElementById('grpWeakVol');
+  const grpOrig = byId('grpOrigVol');
+  const grpBg = byId('grpBgVol');
+  const grpWeak = byId('grpWeakVol');
   byId('modeBtnLong').setAttribute('aria-pressed', String(!isThuyet));
   byId('modeBtnThuyet').setAttribute('aria-pressed', String(isThuyet));
   grpOrig.classList.toggle('is-active-mode', isThuyet);
@@ -1039,8 +1067,8 @@ async function refreshAll(opts={}){
 }
 
 function showEmptyProject(){
-  document.getElementById('emptyNotice').style.display = 'flex';
-  document.getElementById('overviewBody').style.display = 'none';
+  byId('emptyNotice').style.display = 'flex';
+  byId('overviewBody').style.display = 'none';
   state.curId = null;
   state.proj = null;
   releaseMediaHandles();
@@ -1052,7 +1080,7 @@ function showEmptyProject(){
 }
 
 function renderConfig(){
-  const sel = document.getElementById('cfgVoice');
+  const sel = byId('cfgVoice');
   sel.innerHTML = state.voices.map(v => `<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.desc?.replace("Phong cách ",""))}</option>`).join('');
   applyProjectAudioCfg(state.config);
 }
@@ -1065,30 +1093,31 @@ function applyProjectAudioCfg(c){
   const ov = Math.round((c.original_volume ?? 0.12) * 100);
   const bv = Math.round((c.background_volume ?? 1.0) * 100);
   const wv = Math.round((c.weak_background_volume ?? 0.45) * 100);
-  document.getElementById('cfgOrigVol').value = ov; onSliderInput('cfgOrigVol','lblOrigVol');
-  document.getElementById('cfgBgVol').value = bv; onSliderInput('cfgBgVol','lblBgVol');
-  document.getElementById('cfgWeakVol').value = wv; onSliderInput('cfgWeakVol','lblWeakVol');
-  document.getElementById('cfgDyn').checked = !!c.dynamic_timeline;
-  document.getElementById('cfgProsody').checked = !!c.prosody_enabled;
+  byId('cfgOrigVol').value = ov; onSliderInput('cfgOrigVol','lblOrigVol');
+  byId('cfgBgVol').value = bv; onSliderInput('cfgBgVol','lblBgVol');
+  byId('cfgWeakVol').value = wv; onSliderInput('cfgWeakVol','lblWeakVol');
+  byId('cfgDyn').checked = !!c.dynamic_timeline;
+  byId('cfgProsody').checked = !!c.prosody_enabled;
   byId('projCfgBadge').style.display = c.has_override ? 'inline-block' : 'none';
 }
 
 function showVoiceAdvice(p){
   const advice = byId('voiceAdvice');
-  advice.open = false;
   const names = state.voices.filter(v => v.gender === p.speaker_gender).slice(0, 3).map(v => v.name);
   advice.hidden = !p.speaker_gender || !names.length;
   byId('voiceAdviceText').textContent = advice.hidden ? '' :
     'Dựa trên cao độ ước tính của giọng gốc, bạn có thể nghe thử ' + names.join(', ') + '.';
 }
 
-const byId = id => document.getElementById(id);
 const video = byId('mainVideo');
 const mediaPath = id => '/api/media/' + encodeURIComponent(id) + '/out/dubbed.mp4';
 const compactView = matchMedia('(max-width:1190px)');
 const projectInfo = document.querySelector('.project-info');
 document.addEventListener('click', e => {
   if(!projectInfo.contains(e.target)) projectInfo.open = false;
+  for(const menu of document.querySelectorAll('details.more[open]')){
+    if(!menu.contains(e.target) || e.target.closest('button')) menu.open = false;
+  }
 });
 
 function toggleLibrary(open){
@@ -1311,7 +1340,7 @@ function updateStageVideo(p){
 
 function updateTabBadges(p){
   const qcFlagged = (p.rows || []).filter(r => r.manual_review).length;
-  const bQC = document.getElementById('badgeQC');
+  const bQC = byId('badgeQC');
   if(p.qc && (p.rows || []).length){
     bQC.style.display = 'inline-block';
     bQC.textContent = qcFlagged > 0 ? String(qcFlagged) : 'OK';
@@ -1321,7 +1350,7 @@ function updateTabBadges(p){
   }
 
   const ipaFlagged = p.terms_audit?.flagged ?? 0;
-  const bIPA = document.getElementById('badgeIPA');
+  const bIPA = byId('badgeIPA');
   if(p.waiting_source || p.source_mismatch || (p.prompt_text && !(p.rows || []).length)){
     bIPA.style.display = 'inline-block';
     bIPA.textContent = p.waiting_source ? 'Duyệt lời' : 'Chờ dán';
@@ -1336,7 +1365,7 @@ function updateTabBadges(p){
 }
 
 function renderNextStepBanner(p){
-  const box = document.getElementById('nextStepBanner');
+  const box = byId('nextStepBanner');
   if(p.source_mismatch){
     box.style.display = 'flex';
     box.className = 'banner';
@@ -1373,7 +1402,7 @@ function renderNextStepBanner(p){
         <svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
         <span><b>${p.flags?.needs_export ? 'Cần xuất lại video sau khi chỉnh sửa.' : 'Đã có ' + p.rows.length + ' câu dịch.'}</b> Bấm để chạy TTS, căn thời gian và xuất <code>dubbed.mp4</code>.</span>
       </div>
-      <button class="btn btn-primary btn-sm" onclick="saveConfig(\'run\')">Chạy TTS &amp; Xuất MP4</button>`;
+      <button class="btn btn-primary btn-sm" onclick="saveConfig(\'run\')">Dựng video</button>`;
   } else {
     box.style.display = 'none';
   }
@@ -1399,6 +1428,8 @@ async function selectProject(vid, opts={}){
   if(!sameProject){
     byId('sentSearch').value = '';
     state.filter = state.ipaFilter = 'all';
+    byId('technical').open = false;
+    byId('ipaPanel').open = false;
     byId('qcFixPanel').style.display = 'none';
     document.querySelectorAll('.content').forEach(tab => tab.scrollTop = 0);
   }
@@ -1408,24 +1439,23 @@ async function selectProject(vid, opts={}){
     state.deliveryEdits = {};
     state.sourceEdits = {};
     state.sourceActions = {};
-    byId('sourceReview').open = false;
-    byId('llmReview').open = false;
+    byId('sourcePanel').open = byId('sourceReview').open = byId('llmReview').open = false;
     byId('reviewResult').hidden = true;
     byId('reviewPrompt').value = byId('reviewReply').value = '';
     for(const input of document.querySelectorAll('.review-options input')) input.value = '';
     state.replyDirty = false;
     state.phonemesDirty = false;
     state.qcFixDirty = false;
-    const qfp = document.getElementById('qcFixPromptBox'); if(qfp) qfp.value = '';
-    const qfr = document.getElementById('qcFixReplyBox'); if(qfr) qfr.value = '';
-    const qfs = document.getElementById('qcFixStats'); if(qfs) qfs.textContent = '';
+    const qfp = byId('qcFixPromptBox'); if(qfp) qfp.value = '';
+    const qfr = byId('qcFixReplyBox'); if(qfr) qfr.value = '';
+    const qfs = byId('qcFixStats'); if(qfs) qfs.textContent = '';
   }
   stopLineAudio();
   updateUnsavedPill();
   const item = state.projects.find(project => project.id === vid);
   if(item) Object.assign(item, {
     has_dubbed: p.flags.has_dubbed, needs_export: p.flags.needs_export,
-    has_translated: !!p.rows?.length, qc_pass_rate: p.qc?.pass_rate, qc_failed: p.qc?.failed
+    has_translated: !!p.rows?.length, qc_pass_rate: p.qc?.pass_rate
   });
   byId('btnPreviewMix').disabled = !p.flags.has_voice_track;
   if(!sameProject || !p.flags.has_voice_track){
@@ -1512,6 +1542,7 @@ function jumpToSentences(flt){
 }
 function jumpToIpa(){
   state.ipaFilter = (state.proj?.terms_audit?.flagged > 0) ? 'flagged' : 'all';
+  byId('ipaPanel').open = true;
   switchTab('manual');
   renderTerms();
   byId('termsSummary').scrollIntoView({block:'center'});
@@ -1550,7 +1581,7 @@ function editedCount(){
 }
 function updateUnsavedPill(){
   const n = editedCount();
-  const pill = document.getElementById('unsavedPill');
+  const pill = byId('unsavedPill');
   if(n > 0){
     pill.style.display = 'inline-flex';
     pill.textContent = `${n} câu chưa lưu`;
@@ -1590,20 +1621,23 @@ function renderSentences(){
   const flaggedCount = allRows.filter(r => r.manual_review).length;
   const borrowedCount = allRows.filter(r => Math.abs(r.borrowed_sec || 0) >= 0.08).length;
 
-  document.getElementById('cnt-all').textContent = allRows.length;
-  document.getElementById('cnt-flagged').textContent = flaggedCount;
+  byId('cnt-all').textContent = allRows.length;
+  byId('cnt-flagged').textContent = flaggedCount;
   byId('cnt-meaning').textContent = allRows.filter(r => r.fidelity_issues?.length).length;
-  document.getElementById('cnt-borrowed').textContent = borrowedCount;
-  const qcFixCnt = document.getElementById('qcFixBtnCount');
+  byId('cnt-borrowed').textContent = borrowedCount;
+  const borrowed = state.filter === 'borrowed';
+  byId('moreFilters').classList.toggle('filtered', borrowed);
+  byId('filterTitle').textContent = borrowed ? 'Mượn nhịp · ' + borrowedCount : 'Lọc thêm';
+  const qcFixCnt = byId('qcFixBtnCount');
   if(qcFixCnt){
     qcFixCnt.textContent = flaggedCount;
     qcFixCnt.style.display = flaggedCount > 0 ? 'inline-block' : 'none';
   }
   ['all','flagged','meaning','borrowed'].forEach(k => {
-    document.getElementById('flt-'+k).classList.toggle('active', state.filter === k);
+    byId('flt-'+k).classList.toggle('active', state.filter === k);
   });
 
-  const q = (document.getElementById('sentSearch').value || '').trim().toLowerCase();
+  const q = (byId('sentSearch').value || '').trim().toLowerCase();
   const rows = allRows.filter(r => {
     if(state.filter === 'flagged' && !r.manual_review) return false;
     if(state.filter === 'meaning' && !r.fidelity_issues?.length) return false;
@@ -1615,8 +1649,8 @@ function renderSentences(){
       || (state.edits[r.id] || '').toLowerCase().includes(q);
   });
 
-  document.getElementById('sentCountLbl').textContent = `${rows.length} / ${allRows.length} câu`;
-  const tbody = document.getElementById('sentTableBody');
+  byId('sentCountLbl').textContent = `${rows.length} / ${allRows.length} câu`;
+  const tbody = byId('sentTableBody');
   if(!rows.length){
     tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:34px;color:var(--text-tertiary)">Không có câu thoại nào phù hợp bộ lọc hiện tại.</td></tr>`;
     return;
@@ -1633,7 +1667,6 @@ function renderSentences(){
       <tr class="${rowCls}">
         <td>
           <div class="mono" style="font-weight:700;font-size:12.5px">#${r.id}</div>
-          ${r.is_anchor ? '<span class="chip-mini chip-info" style="display:inline-block;margin-top:5px">Anchor</span>' : ''}
         </td>
         <td>
           <div class="mono num" style="font-size:12px;color:var(--text-primary)">${fmtT(r.start)}–${fmtT(r.end)}</div>
@@ -1646,9 +1679,10 @@ function renderSentences(){
           </div>
           ${issuesHtml}
           ${deliveryControl(r)}
-          ${r.has_wav || r.ratio != null || r.source_tail_ms || r.source_break_ms ? `
+          ${r.is_anchor || r.has_wav || r.ratio != null || r.source_tail_ms || r.source_break_ms ? `
             <details class="extras num">
-              <summary>Thông số</summary>
+              <summary>Chi tiết kỹ thuật</summary>
+            ${r.is_anchor ? '<div>Mốc cố định</div>' : ''}
               ${r.ratio != null ? `<div title="Thời lượng đọc ban đầu chia cho thời gian mục tiêu">R = ${r.ratio}</div>` : ''}
               ${r.has_wav ? `<div>Tốc độ ${r.speed}×</div>` : ''}
               ${r.borrowed_sec ? `<div>Mượn nhịp ${r.borrowed_sec > 0 ? '+' : ''}${r.borrowed_sec} s</div>` : ''}
@@ -1674,7 +1708,7 @@ const STOP_ICON = '<svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="6" y="6" w
 function stopLineAudio(){
   const active = document.querySelector('[data-source-playing]');
   if(active){active.textContent = 'Nghe gốc'; delete active.dataset.sourcePlaying;}
-  const a = document.getElementById('lineAudio');
+  const a = byId('lineAudio');
   if(a){ a.pause(); a.currentTime = 0; }
   if(state.playingLineId != null){
     const oldBtn = document.querySelector(`button[data-play-sid="${state.playingLineId}"]`);
@@ -1686,7 +1720,7 @@ function stopLineAudio(){
 function playLine(id, btn){
   video.pause();
   byId('previewAudio').pause();
-  const a = document.getElementById('lineAudio');
+  const a = byId('lineAudio');
   if(state.playingLineId === id && !a.paused){
     stopLineAudio();
     return;
@@ -1714,7 +1748,7 @@ function validatePhonemesJson(){
   const request = ++ipaRequest;
   const label = byId('ipaImpact');
   label.textContent = 'Bấm Sửa ở bảng trên để chèn thuật ngữ';
-  const badge = document.getElementById('ipaJsonState');
+  const badge = byId('ipaJsonState');
   try{
     const phonemes = JSON.parse(byId('phonemesBox').value || '{}');
     if(!phonemes || Array.isArray(phonemes) || typeof phonemes !== 'object') throw new Error();
@@ -1746,7 +1780,7 @@ function insertIpaTerm(idx){
   if(!it) return;
   const term = it.term;
   const currentIpa = (it.ipas && it.ipas[0]) ? it.ipas[0] : '';
-  const box = document.getElementById('phonemesBox');
+  const box = byId('phonemesBox');
   try{
     const obj = JSON.parse(box.value || '{}');
     if(!(term in obj)) obj[term] = currentIpa || '';
@@ -1833,9 +1867,8 @@ function playSource(btn){
 function renderSource(p){
   const rows = p.source_rows || [];
   const supportsActions = 'can_review_asr' in p;
-  byId('sourceReview').hidden = !rows.length;
-  byId('llmReview').hidden = !rows.length;
-  if(p.waiting_source) byId('llmReview').open = true;
+  byId('sourcePanel').hidden = !rows.length;
+  if(p.waiting_source) byId('sourcePanel').open = byId('llmReview').open = true;
   const reviewed = p.source_review || {};
   byId('reviewStatus').textContent = reviewed.selected ? '· Đã duyệt ' + reviewed.selected.length + ' thay đổi' : '';
   const review = p.asr_review || {};
@@ -1864,7 +1897,7 @@ function renderSource(p){
   byId('scanStatus').textContent = review.human_subtitles ? 'Dự án dùng phụ đề do người làm. Bỏ qua kiểm tra Whisper.' :
     review.source_revision ? 'Đã quét bản ASR đã lưu. ' + notes.length + ' đoạn cần xem. Lời gốc chưa thay đổi.' :
     p.can_review_asr ? 'Kiểm tra bản nhận dạng đã lưu mà không chia lại câu.' : '';
-  byId('sourceTitle').textContent = 'Kiểm tra lời gốc · ' + rows.length + ' câu' +
+  byId('sourceTitle').textContent = '· ' + rows.length + ' câu' +
     (notes.length ? ' · ' + notes.length + ' đoạn cần xem' : '') +
     (terms.length ? ' · ' + terms.length + ' từ chưa chắc chắn' : '');
   byId('sourceNotes').innerHTML = notes.join('');
@@ -1915,7 +1948,7 @@ async function saveSource(){
     if(state.curId !== id) return;
     state.sourceEdits = {};
     state.sourceActions = {};
-    byId('sourceReview').open = false;
+    byId('sourcePanel').open = byId('sourceReview').open = false;
     await refreshAll({preserveDrafts:true});
     toast(state.proj.pending_ids?.length ? 'Đã lưu lời gốc. Hãy dịch các câu thay đổi.' : 'Đã lưu lời gốc.');
   }catch(e){ toast(e.message,false); }
@@ -1926,30 +1959,33 @@ function renderManual(preserved={}){
   const p = state.proj;
   if(!p) return;
   renderSource(p);
+  const flagged = p.terms_audit?.flagged || 0;
+  byId('ipaStatus').textContent = flagged ? '· ' + flagged + ' mục cần chú ý' : '· Tùy chọn';
+  if(flagged || preserved.savedPhonemes != null) byId('ipaPanel').open = true;
   const pt = p.prompt_text || '';
-  document.getElementById('promptBox').value = pt;
+  byId('promptBox').value = pt;
   byId('promptStats').textContent = p.pending_ids?.length ? '· Bổ sung ' + p.pending_ids.length + ' câu' :
     pt ? '(' + (pt.length/1024).toFixed(1) + ' KB)' : '(chưa tạo)';
 
-  const styleSel = document.getElementById('promptStyle');
+  const styleSel = byId('promptStyle');
   if(styleSel && state.stylePresets){
     styleSel.innerHTML = state.stylePresets.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('');
     styleSel.value = p.project_config?.style || state.config?.style || 'auto';
   }
   if(!preserved.keepValidation){
-    const vb = document.getElementById('validationBox');
+    const vb = byId('validationBox');
     if(vb) vb.style.display = 'none';
   }
   if(preserved.savedReply != null){
-    document.getElementById('replyBox').value = preserved.savedReply;
+    byId('replyBox').value = preserved.savedReply;
   } else {
-    document.getElementById('replyBox').value = p.reply_text || '';
+    byId('replyBox').value = p.reply_text || '';
     state.replyDirty = false;
   }
   if(preserved.savedPhonemes != null){
-    document.getElementById('phonemesBox').value = preserved.savedPhonemes;
+    byId('phonemesBox').value = preserved.savedPhonemes;
   } else {
-    document.getElementById('phonemesBox').value = JSON.stringify(p.phonemes || {}, null, 2);
+    byId('phonemesBox').value = JSON.stringify(p.phonemes || {}, null, 2);
     state.phonemesDirty = false;
   }
   validatePhonemesJson();
@@ -1960,17 +1996,17 @@ function renderManual(preserved={}){
 function renderTerms(){
   const p = state.proj;
   if(!p) return;
-  document.getElementById('ipaFltAll').classList.toggle('active', state.ipaFilter === 'all');
-  document.getElementById('ipaFltFlagged').classList.toggle('active', state.ipaFilter === 'flagged');
+  byId('ipaFltAll').classList.toggle('active', state.ipaFilter === 'all');
+  byId('ipaFltFlagged').classList.toggle('active', state.ipaFilter === 'flagged');
 
   const ta = p.terms_audit;
-  document.getElementById('termsSummary').textContent = ta
+  byId('termsSummary').textContent = ta
     ? `Tổng ${ta.total_terms} thuật ngữ tiếng Anh · ${ta.flagged} mục cần chú ý phát âm.`
     : 'Chưa có dữ liệu kiểm toán IPA (sẽ tự sinh sau khi nhập bản dịch).';
 
   const items = (ta?.items || []).filter(it => state.ipaFilter === 'flagged' ? (it.flags && it.flags.length) : true);
   state.ipaItems = items;
-  const tbody = document.getElementById('termsBody');
+  const tbody = byId('termsBody');
   if(!items.length){
     tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:22px;color:var(--text-tertiary)">${ta ? 'Không có thuật ngữ nào cần chú ý.' : 'Chưa có dữ liệu.'}</td></tr>`;
     return;
@@ -1993,13 +2029,13 @@ function renderTerms(){
 /* ================= ACTIONS & API CALLS ================= */
 function readAudioCfg(){
   return {
-    voice: document.getElementById('cfgVoice').value,
-    mode: document.getElementById('cfgMode').value,
-    original_volume: Number(document.getElementById('cfgOrigVol').value) / 100,
-    background_volume: Number(document.getElementById('cfgBgVol').value) / 100,
-    weak_background_volume: Number(document.getElementById('cfgWeakVol').value) / 100,
-    dynamic_timeline: document.getElementById('cfgDyn').checked,
-    prosody_enabled: document.getElementById('cfgProsody').checked,
+    voice: byId('cfgVoice').value,
+    mode: byId('cfgMode').value,
+    original_volume: Number(byId('cfgOrigVol').value) / 100,
+    background_volume: Number(byId('cfgBgVol').value) / 100,
+    weak_background_volume: Number(byId('cfgWeakVol').value) / 100,
+    dynamic_timeline: byId('cfgDyn').checked,
+    prosody_enabled: byId('cfgProsody').checked,
   };
 }
 
@@ -2022,9 +2058,7 @@ async function saveConfig(action){
     Object.assign(state.proj.project_config, c, {has_override:true});
     byId('projCfgBadge').style.display = 'inline-block';
     if(!action) return toast('Đã lưu cấu hình cho dự án này.');
-    releaseMediaHandles();
-    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action, source:project})});
-    setLogDrawer(true);
+    await startJob(action, project);
     toast(action === 'mix' ? 'Đã lưu và đang trộn lại MP4...' : 'Đang chạy TTS, căn thời gian và xuất MP4...');
   }catch(e){ toast(e.message, false); }
 }
@@ -2032,7 +2066,7 @@ async function saveConfig(action){
 async function previewMix(){
   if(!state.curId) return;
   const project = state.curId;
-  const btn = document.getElementById('btnPreviewMix');
+  const btn = byId('btnPreviewMix');
   const prevLabel = btn.innerHTML;
   btn.disabled = true;
   btn.textContent = 'Đang trộn 15s...';
@@ -2041,7 +2075,7 @@ async function previewMix(){
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/preview-mix`, {
       method:'POST',
       body:JSON.stringify({
-        start: Number(document.getElementById('prevStart').value) || 0,
+        start: Number(byId('prevStart').value) || 0,
         duration: 15,
         mode: c.mode,
         original_volume: c.original_volume,
@@ -2052,7 +2086,7 @@ async function previewMix(){
     if(state.curId !== project) return;
     if(res.stale || !state.proj?.flags.has_voice_track)
       return toast('Cần xuất lại giọng Việt trước khi nghe thử.', false);
-    const a = document.getElementById('previewAudio');
+    const a = byId('previewAudio');
     a.src = res.url;
     a.style.display = 'block';
     a.play().catch(()=>{});
@@ -2079,9 +2113,7 @@ async function saveSentences(andRun){
     updateUnsavedPill();
     toast(`Đã lưu ${res.changed} câu sửa đổi.`);
     if(andRun){
-      const c = readAudioCfg();
-      await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'redo-tts-mix', source:state.curId, voice:c.voice, mode:c.mode})});
-      setLogDrawer(true);
+      await startJob('redo-tts-mix', project, true);
     } else {
       await selectProject(state.curId, {preserveDrafts: true, force: true});
     }
@@ -2089,7 +2121,7 @@ async function saveSentences(andRun){
 }
 
 function toggleQcFixPanel(force){
-  const panel = document.getElementById('qcFixPanel');
+  const panel = byId('qcFixPanel');
   if(!panel) return;
   const show = (typeof force === 'boolean') ? force : (panel.style.display === 'none');
   panel.style.display = show ? 'block' : 'none';
@@ -2108,9 +2140,9 @@ async function loadQcFixPrompt(){
       method:'POST',body:JSON.stringify({content:ids('qcContent'),natural:ids('qcNatural'),pronunciation:ids('qcPronunciation')})
     });
     if(project !== state.curId) return null;
-    document.getElementById('qcFixPromptBox').value = res.prompt_text || '';
+    byId('qcFixPromptBox').value = res.prompt_text || '';
     const review = res.source_review_ids || [];
-    document.getElementById('qcFixStats').textContent = (res.count
+    byId('qcFixStats').textContent = (res.count
       ? `(${res.count} câu · ${(res.prompt_text.length/1024).toFixed(1)} KB)`
       : 'Không có câu cần viết lại.') + (review.length
         ? ' Kiểm tra mốc hoặc nghe lại lời gốc, câu ' + review.join(', ') + '.' : '');
@@ -2136,7 +2168,7 @@ async function applyQcFix(andRun){
   if(!project) return;
   if(hasSourceChanges() || editedCount() || state.phonemesDirty || state.replyDirty)
     return toast('Hãy lưu lời gốc, bản dịch và IPA trước khi gộp JSON.',false);
-  const raw = document.getElementById('qcFixReplyBox').value.trim();
+  const raw = byId('qcFixReplyBox').value.trim();
   if(!raw) return toast('Hãy dán JSON sửa QC vào ô trước.', false);
   try{
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/apply-partial`, {
@@ -2148,14 +2180,11 @@ async function applyQcFix(andRun){
     byId('qcFixPromptBox').value = byId('qcFixStats').textContent = '';
     byId('qcFixPanel').style.display = 'none';
     for(const input of document.querySelectorAll('.review-options input')) input.value = '';
-    document.getElementById('qcFixReplyBox').value = '';
+    byId('qcFixReplyBox').value = '';
     const extraIpa = res.phonemes_added ? ` + ${res.phonemes_added} IPA` : '';
     toast(`Đã gộp ${res.updated}/${res.matched} câu sửa QC${extraIpa}!`);
     if(andRun){
-      const c = readAudioCfg();
-      releaseMediaHandles();
-      await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'review-qc', source:state.curId, voice:c.voice, mode:c.mode})});
-      setLogDrawer(true);
+      await startJob('review-qc', project, true);
     } else {
       await selectProject(state.curId, {preserveDrafts: true, force: true});
     }
@@ -2163,7 +2192,7 @@ async function applyQcFix(andRun){
 }
 
 function renderValidation(val){
-  const vb = document.getElementById('validationBox');
+  const vb = byId('validationBox');
   if(!vb) return;
   if(!val){ vb.style.display = 'none'; return; }
   vb.style.display = 'block';
@@ -2182,20 +2211,20 @@ function renderValidation(val){
 async function regeneratePrompt(){
   if(!state.curId) return;
   try{
-    const style = document.getElementById('promptStyle')?.value || 'auto';
+    const style = byId('promptStyle')?.value || 'auto';
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/regenerate-prompt`, {
       method:'POST',
       body:JSON.stringify({style}),
     });
     const pt = res.prompt_text || '';
-    document.getElementById('promptBox').value = pt;
-    document.getElementById('promptStats').textContent = pt ? `(${(pt.length/1024).toFixed(1)} KB)` : '(chưa tạo)';
+    byId('promptBox').value = pt;
+    byId('promptStats').textContent = pt ? `(${(pt.length/1024).toFixed(1)} KB)` : '(chưa tạo)';
     if(state.proj){
       state.proj.prompt_text = pt;
       state.proj.project_config = {...(state.proj.project_config || {}), style: res.style};
     }
     if(state.proj?.source_mismatch || state.proj?.waiting_source) await refreshAll({preserveDrafts:true});
-    byId('llmReview').open = false;
+    byId('sourcePanel').open = byId('llmReview').open = false;
     toast(`Đã tạo lại Prompt (${res.style})!`);
   }catch(e){ toast(e.message, false); }
 }
@@ -2208,7 +2237,7 @@ async function importReply(andRun=false){
   try{
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/import-reply`, {
       method:'POST',
-      body:JSON.stringify({reply_text: document.getElementById('replyBox').value}),
+      body:JSON.stringify({reply_text: byId('replyBox').value}),
     });
     if(project !== state.curId) return;
     if(res.ok){
@@ -2223,10 +2252,7 @@ async function importReply(andRun=false){
       if(project !== state.curId) return;
       renderValidation(res.validation);
       if(andRun){
-        const c = readAudioCfg();
-        releaseMediaHandles();
-        await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:'review-qc', source:state.curId, voice:c.voice, mode:c.mode})});
-        setLogDrawer(true);
+        await startJob('review-qc', project, true);
         toast('Đang đọc và căn giờ. Nếu cần sửa lời, VietDub sẽ dừng trước khi trộn.');
       }
     } else {
@@ -2244,7 +2270,7 @@ async function savePhonemes(){
   if(!validatePhonemesJson()) return toast('JSON bảng phonemes đang sai cú pháp.', false);
   clearTimeout(ipaTimer);
   try{
-    const obj = JSON.parse(document.getElementById('phonemesBox').value || '{}');
+    const obj = JSON.parse(byId('phonemesBox').value || '{}');
     const res = await api(`/api/project/${encodeURIComponent(state.curId)}/phonemes`, {
       method:'POST',
       body:JSON.stringify({phonemes: obj}),
@@ -2255,16 +2281,26 @@ async function savePhonemes(){
   }catch(e){ toast('Lỗi JSON/IPA: ' + e.message, false); }
 }
 
+async function pickVideo(btn){
+  const modal = byId('newModal');
+  btn.disabled = true;
+  modal.querySelector('.new-error').textContent = '';
+  try{
+    const {path} = await api('/api/pick-video', {method:'POST'});
+    if(path && modal.open) byId('newUrl').value = path;
+  }catch(e){ modal.querySelector('.new-error').textContent = e.message; }
+  finally{ btn.disabled = false; }
+}
+
 async function startNew(){
   const modal = byId('newModal');
-  const url = document.getElementById('newUrl').value.trim();
+  const url = byId('newUrl').value.trim().replace(/^"(.+)"$/, '$1');
   if(!url){
     byId('newUrl').value = '';
     return byId('newUrl').reportValidity();
   }
   try{
-    await api('/api/jobs/run', {method:'POST', body:JSON.stringify({action:byId('newSourceReview').checked ? 'review-source' : 'export-translate', source:url})});
-    setLogDrawer(true);
+    await startJob(byId('newSourceReview').checked ? 'review-source' : 'export-translate', url);
     byId('newModal').close();
     byId('newSourceReview').checked = false;
     byId('newUrl').value = '';
@@ -2289,12 +2325,12 @@ function copyRaw(text, btn){
   navigator.clipboard.writeText(text || '').then(() => { flashCopied(btn); toast('Đã copy vào clipboard'); });
 }
 function copyText(id, btn){
-  const val = document.getElementById(id).value || '';
+  const val = byId(id).value || '';
   if(!val) return toast('Chưa có nội dung để copy', false);
   copyRaw(val, btn);
 }
 function copyLog(){
-  const txt = document.getElementById('jobLog').textContent || '';
+  const txt = byId('jobLog').textContent || '';
   if(!txt) return toast('Chưa có nhật ký để copy', false);
   navigator.clipboard.writeText(txt).then(() => toast('Đã copy nhật ký chạy nền'));
 }
@@ -2307,9 +2343,9 @@ function openDeleteModal(vid){
   const item = (state.projects || []).find(p => p.id === targetId);
   const isCurrent = targetId === state.curId && state.proj;
   const title = (isCurrent ? state.proj.meta?.title : item?.title) || targetId;
-  document.getElementById('delProjTitle').textContent = title;
-  document.getElementById('delProjPath').textContent = 'work/' + targetId;
-  const sizeEl = document.getElementById('delProjSize');
+  byId('delProjTitle').textContent = title;
+  byId('delProjPath').textContent = 'work/' + targetId;
+  const sizeEl = byId('delProjSize');
   if(isCurrent && state.proj.disk_bytes != null){
     sizeEl.textContent = (state.proj.disk_bytes / (1024 * 1024)).toFixed(1) + ' MB';
   } else {
@@ -2322,21 +2358,21 @@ function openDeleteModal(vid){
       if(state.deleteTargetId === targetId) sizeEl.textContent = '—';
     });
   }
-  document.getElementById('btnConfirmDelete').disabled = false;
-  document.getElementById('btnConfirmDelete').textContent = 'Xóa vĩnh viễn';
-  document.getElementById('deleteModal').classList.add('open');
+  byId('btnConfirmDelete').disabled = false;
+  byId('btnConfirmDelete').textContent = 'Xóa vĩnh viễn';
+  byId('deleteModal').classList.add('open');
 }
 
 function closeDeleteModal(){
   state.deleteTargetId = null;
-  document.getElementById('deleteModal').classList.remove('open');
+  byId('deleteModal').classList.remove('open');
 }
 
 function releaseMediaHandles(){
   stopLineAudio();
-  const mv = document.getElementById('mainVideo');
+  const mv = byId('mainVideo');
   if(mv){ mv.pause(); mv.removeAttribute('src'); mv.load(); }
-  const pa = document.getElementById('previewAudio');
+  const pa = byId('previewAudio');
   if(pa){ pa.pause(); pa.removeAttribute('src'); pa.load(); pa.style.display = 'none'; }
 }
 
@@ -2344,7 +2380,7 @@ async function confirmDeleteProject(){
   const vid = state.deleteTargetId;
   if(!vid) return;
   const wasCurrent = vid === state.curId;
-  const btn = document.getElementById('btnConfirmDelete');
+  const btn = byId('btnConfirmDelete');
   btn.disabled = true;
   btn.textContent = 'Đang xóa...';
   if(wasCurrent) releaseMediaHandles();
@@ -2382,45 +2418,36 @@ async function confirmDeleteProject(){
 /* ================= LIVE JOB POLLING & SHORTCUTS ================= */
 let wasRunning = false;
 function updateJobUI(j){
-  document.getElementById('jobLabel').textContent = j.label || 'Chưa có tác vụ';
-  document.getElementById('jobElapsed').textContent = j.running ? `${j.elapsed}s` : '';
+  byId('jobLabel').textContent = j.label || 'Chưa có tác vụ';
+  byId('jobElapsed').textContent = j.running ? `${j.elapsed}s` : '';
 
-  const st = document.getElementById('jobState');
-  const stTxt = document.getElementById('jobStateText');
+  const st = byId('jobState');
+  const stTxt = byId('jobStateText');
   const stDot = st.querySelector('.dot');
-  const logDot = document.getElementById('logDot');
+  const logDot = byId('logDot');
 
-  if(j.running){
-    st.className = 'pill pill-warn';
-    stTxt.textContent = `Đang chạy · ${j.elapsed}s`;
-    stDot.classList.add('dot-pulse');
-    logDot.style.color = 'var(--warn-text)';
-    logDot.classList.add('dot-pulse');
-    if(!wasRunning) setLogDrawer(true);
-  } else if(j.returncode != null && j.returncode !== 0){
-    st.className = 'pill pill-err';
-    stTxt.textContent = 'Có lỗi';
-    stDot.classList.remove('dot-pulse');
-    logDot.style.color = 'var(--err-text)';
-    logDot.classList.remove('dot-pulse');
-  } else {
-    st.className = 'pill pill-ok';
-    stTxt.textContent = j.returncode === 0 ? 'Hoàn tất' : 'Sẵn sàng';
-    stDot.classList.remove('dot-pulse');
-    logDot.style.color = 'var(--ok-text)';
-    logDot.classList.remove('dot-pulse');
-  }
+  const failed = !j.running && j.returncode != null && j.returncode !== 0;
+  const pending = !failed && !j.running && j.waiting_qc;
+  const color = j.running || pending ? 'warn' : failed ? 'err' : 'ok';
+  if(failed && !st.classList.contains('pill-err')) setLogDrawer(true);
+  st.className = 'pill pill-' + color;
+  stTxt.textContent = j.running ? 'Đang chạy · ' + j.elapsed + 's'
+    : failed ? 'Có lỗi' : pending ? 'Chờ biên tập' : j.returncode === 0 ? 'Hoàn tất' : 'Sẵn sàng';
+  stDot.classList.toggle('dot-pulse', j.running);
+  logDot.classList.toggle('dot-pulse', j.running);
+  logDot.style.color = 'var(--' + color + '-text)';
 
-  document.getElementById('btnStopJob').style.display = j.running ? 'inline-flex' : 'none';
+  byId('btnStopJob').style.display = j.running ? 'inline-flex' : 'none';
 
   const logs = j.logs || [];
-  const pre = document.getElementById('jobLog');
+  const pre = byId('jobLog');
   pre.textContent = logs.join('\n');
   pre.scrollTop = pre.scrollHeight;
-  document.getElementById('logPreviewLine').textContent = logs.length ? logs[logs.length - 1] : '';
+  byId('logPreviewLine').textContent = logs.length ? logs[logs.length - 1] : '';
 
-  if(wasRunning && !j.running) refreshAll({preserveDrafts: true}).catch(()=>{});
+  const ended = wasRunning && !j.running;
   wasRunning = !!j.running;
+  if(ended) refreshAll({preserveDrafts: true}).catch(e=>toast(e.message,false));
 }
 
 document.addEventListener('keydown', e => {
@@ -2437,6 +2464,7 @@ document.addEventListener('keydown', e => {
     else if(state.tab === 'manual') savePhonemes();
   } else if(e.key === 'Escape'){
     projectInfo.open = false;
+    document.querySelectorAll('details.more[open]').forEach(menu => menu.open = false);
     closeDeleteModal();
     setLogDrawer(false);
   }

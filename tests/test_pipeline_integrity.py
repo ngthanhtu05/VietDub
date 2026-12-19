@@ -365,7 +365,8 @@ def test_pending_ipa_change_invalidates_export_and_qc_prompt(tmp_path):
         translate.export_qc_fix_prompt(tmp_path, cli.ROOT)
 
 
-def test_review_qc_reuses_fresh_alignment_and_rechecks_cached_timeline(tmp_path, monkeypatch):
+def test_review_qc_reuses_fresh_alignment_and_rechecks_cached_timeline(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("VIETDUB_STUDIO", raising=False)
     work = tmp_path / "sample"
     write_json(work / "translated.json", [])
     write_json(work / "timeline.json", [])
@@ -390,9 +391,12 @@ def test_review_qc_reuses_fresh_alignment_and_rechecks_cached_timeline(tmp_path,
     monkeypatch.setattr(translate, "export_qc_fix_prompt", review)
     assert cli._run_pipeline_locked(args, cfg, tmp_path, work) == 0
     assert calls == ["align", "export"]
+    assert cli.QC_PAUSE_MARKER not in capsys.readouterr().out
+    monkeypatch.setenv("VIETDUB_STUDIO", "1")
     calls.clear()
     assert cli._run_pipeline_locked(args, cfg, tmp_path, work) == 0
     assert calls == ["validate", "export"]
+    assert cli.QC_PAUSE_MARKER in capsys.readouterr().out.splitlines()
 
 
 def test_cached_stage_rechecks_unfinished_legacy_qc(tmp_path, monkeypatch):

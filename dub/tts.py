@@ -12,14 +12,14 @@ import json
 import math
 import re
 import shutil
-import statistics
 import time
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
 from dub.textnorm import count_syllables_bilingual, expand_numbers, normalize_bilingual, sanitize_ipa
-from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, trim_silence,
+from dub.timing import measured_rate
+from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, read_optional_json, trim_silence,
                        write_json, write_wav)
 
 SR = 48000
@@ -155,7 +155,7 @@ def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list
     new = voice_ipa(expand_phoneme_keys(load_ipa_phonemes(root, work, overrides=overrides)))
     if old == new:
         return []
-    shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
+    shortened = read_optional_json(work / "shortened.json", {})
     changed = []
     for row in read_json(work / "translated.json"):
         text = normalize_bilingual(effective_text(row, shortened))
@@ -472,14 +472,14 @@ class Synth:
         write_wav(out, wav, SR)
         return wav.size / SR, max_internal_silence(wav, SR)
 
-    def ensure(self, jobs: list[dict], subdir: str = "tts") -> dict:
+    def ensure(self, jobs: list[dict]) -> dict:
         """jobs: [{"id", "text" (đã chuẩn hóa), "speed", optional "temperature"}]. Trả về index của thư mục."""
         from tqdm import tqdm
 
-        folder = self.work / subdir
+        folder = self.work / "tts"
         folder.mkdir(parents=True, exist_ok=True)
         index_path = folder / "index.json"
-        index = read_json(index_path) if index_path.exists() else {}
+        index = read_optional_json(index_path, {})
         todo = []
         recheck = []
         migrated = False
@@ -591,14 +591,6 @@ class Synth:
         return index
 
     # -- kiểm tra chất lượng và đọc lại câu lỗi
-    def _rate(self, index: dict) -> float | None:
-        rates = [
-            e["syllables"] / (e["duration"] * e.get("speed", 1.0))
-            for e in index.values()
-            if e.get("duration") and e.get("syllables", 0) >= 5 and 0.5 <= e.get("speed", 1.0) <= 1.5
-        ]
-        return statistics.median(rates) if len(rates) >= 5 else None
-
     def _duration_badness(self, entry: dict, rate: float | None) -> float:
         dur = float(entry.get("duration") or 0.0)
         if entry.get("text") and dur <= 0.05:
@@ -659,7 +651,7 @@ class Synth:
             return
         jobs = [j for j in todo if j["text"]]
         self._listen(jobs, index, {j["id"]: j["path"] for j in jobs})
-        rate = self._rate(index)
+        rate = measured_rate(index, min_samples=5)
         bad = [j for j in jobs if self._is_bad(index[str(j["id"])], rate)]
         for attempt in range(1, self.retries + 1):
             if not bad:
@@ -667,35 +659,30 @@ class Synth:
             log.info("Đọc lại %d câu nghi lỗi (lần %d)...", len(bad), attempt)
             cand_paths, cand_entries = {}, {}
             seed = (self.seed or 0) + attempt * 1000
+
+            def record_retry(job, tmp, duration, gap):
+                sid = job["id"]
+                entry = {**index[str(sid)], "duration": round(duration, 3), "seed": seed}
+                if gap >= 0.4:
+                    entry["max_gap"] = round(gap, 3)
+                else:
+                    entry.pop("max_gap", None)
+                cand_paths[sid], cand_entries[str(sid)] = tmp, entry
+
             if getattr(self.engine, "batch_size", 1) > 1 and len(bad) > 1 and hasattr(self.engine, "synth_many"):
                 def on_retry(job: dict, wav) -> None:
                     tmp = folder / f"{job['id']:04d}.retry.wav"
                     trimmed = trim_silence(wav, SR)
                     write_wav(tmp, trimmed, SR)
-                    entry = dict(index[str(job["id"])])
-                    entry["duration"] = round(trimmed.size / SR, 3)
                     gap = round(max_internal_silence(trimmed, SR), 3)
-                    if gap >= 0.4:
-                        entry["max_gap"] = gap
-                    else:
-                        entry.pop("max_gap", None)
-                    entry["seed"] = seed
-                    cand_paths[job["id"]], cand_entries[str(job["id"])] = tmp, entry
+                    record_retry(job, tmp, trimmed.size / SR, gap)
 
                 self.engine.synth_many(bad, on_retry, seed=seed)
             else:
                 for job in bad:
                     tmp = folder / f"{job['id']:04d}.retry.wav"
-                    entry = dict(index[str(job["id"])])
-                    dur, gap = self._gen(job["text"], seed, tmp,
-                                         temperature=job.get("temperature"))
-                    entry["duration"] = round(dur, 3)
-                    if gap >= 0.4:
-                        entry["max_gap"] = round(gap, 3)
-                    else:
-                        entry.pop("max_gap", None)
-                    entry["seed"] = seed
-                    cand_paths[job["id"]], cand_entries[str(job["id"])] = tmp, entry
+                    dur, gap = self._gen(job["text"], seed, tmp, temperature=job.get("temperature"))
+                    record_retry(job, tmp, dur, gap)
             self._listen(bad, cand_entries, cand_paths)
             still = []
             for job in bad:
@@ -765,7 +752,7 @@ def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> N
 
     rows = read_json(work / "translated.json")
     sync.validate_translation(work, rows)
-    shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
+    shortened = read_optional_json(work / "shortened.json", {})
     synth = Synth(cfg, root, work)
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True) and cfg_prosody.get("adaptive_temperature", True):
@@ -785,7 +772,7 @@ def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None) -> N
     total = sum(e.get("duration", 0) for e in index.values())
     sample = {k: e for k, e in index.items() if not e.get("qc_warning") and e.get("syllables", 0) >= 5
               and e.get("duration", 0) > 0}
-    rate = synth._rate(sample)
+    rate = measured_rate(sample, min_samples=5)
     rate_path = work / "tts" / "rate.json"
     if rate and len(sample) >= 10:
         write_json(rate_path, {"voice": synth.engine.voice, "mode": synth.engine.mode,
@@ -878,7 +865,7 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
     if not trans_path.exists():
         raise FileNotFoundError(f"Chưa thấy {trans_path}. Hãy dịch hoặc import-translate trước.")
     rows = read_json(trans_path)
-    shortened = read_json(work / "shortened.json") if (work / "shortened.json").exists() else {}
+    shortened = read_optional_json(work / "shortened.json", {})
     raw_ipa = load_ipa_phonemes(root, work)
     raw_ipa_lower = {k.lower() for k in raw_ipa}
     expanded_ipa = voice_ipa(expand_phoneme_keys(raw_ipa))

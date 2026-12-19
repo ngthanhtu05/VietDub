@@ -210,7 +210,7 @@ def smart_min_gap(prev_text: str, orig_gap: float, cfg_align: dict | None = None
     if not c.get("smart_pause", False):
         return base
     pause_cfg = c.get("pause", {}) if isinstance(c.get("pause"), dict) else {}
-    ptype, target = classify_pause(orig_gap, prev_text, pause_cfg)
+    ptype, _ = classify_pause(orig_gap, prev_text, pause_cfg)
     g = max(0.0, float(orig_gap))
     if ptype == "clause":
         want = float(pause_cfg.get("clause_min", 0.10))
