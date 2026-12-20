@@ -17,7 +17,51 @@ def test_sentence_end_rules():
     assert not is_sentence_end("Mr.")
     assert not is_sentence_end("U.S.")
     assert not is_sentence_end("so...")
+
+
+def test_whisper_astronomy_term_preserves_raw_words_and_times(tmp_path):
+    from dub import source_review
+    from dub.segment import _review_words, join_words
+    from dub.utils import write_json
+
+    text = "Astronomers observed a sunlight star."
+    original = words_from(text)
+    data = {"model": "whisper", "language": "en", "segments": [{"text": text, "words": original}]}
+    words, report = _review_words(data, [], True)
+    assert join_words(words) == "Astronomers observed a Sun-like star."
+    assert join_words(original) == report["recovered"][0]["text"] == text
+    write_json(tmp_path / "asr.json", data)
+    assert source_review._split_points(tmp_path, build_sentences(words))[1][2][1] == "a Sun-like star."
+    assert [(w["start"], w["end"]) for w in words] == [(w["start"], w["end"]) for w in original]
+    assert _review_words(data, [], False)[0] == original
+    assert _review_words({**data, "model": "human_subtitles"}, [], True)[0] == original
+    for other in ("We saw a sunlight star.", "Astronomers study sunlight.", "Astronomers like sunlight. Stars shine."):
+        data["segments"] = [{"text": other, "words": words_from(other)}]
+        assert join_words(_review_words(data, [], True)[0]) == other
     assert not is_sentence_end("hello,")
+
+
+def test_lowercase_whisper_warning_and_contextual_correction():
+    from dub.segment import _review_words, join_words
+
+    def review(text, probability, model="large-v3-turbo"):
+        words = words_from(text)
+        words[-1]["p"] = probability
+        data = {"model": model, "language": "en", "segments": [{"words": words, "text": text}]}
+        selected, report = _review_words(data, [], True)
+        assert join_words(words) == text
+        return join_words(selected), report
+
+    phrase = "The elephants have really long fronts."
+    text, report = review(phrase, .447)
+    assert text.endswith("long trunks.")
+    assert report["uncertain_terms"][0]["term"] == "fronts"
+    assert report["recovered"][0]["text"] == phrase
+    assert review(phrase, .9)[0] == phrase
+    assert review(phrase, .1, "human_subtitles")[0] == phrase
+    text, report = review("There are long fronts.", .15)
+    assert text.endswith("long fronts.") and not report["recovered"]
+    assert report["uncertain_terms"][0]["p"] == .15
 
 
 def test_split_on_punctuation():

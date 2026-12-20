@@ -18,6 +18,7 @@ from dub.utils import decode_audio, ffmpeg_exe, log, read_json, read_optional_js
 VOICE_SR = 48000
 # Mức nền phòng khi video không có nhạc rõ; xuất MP4, nghe thử và thanh trượt Web dùng chung giá trị này
 WEAK_BACKGROUND_VOLUME = 0.45
+BACKGROUND_VERSION = 2
 
 
 def build_voice_track(work: Path, timeline: list[dict], total: float, sr: int = VOICE_SR,
@@ -82,13 +83,14 @@ def write_subtitle_files(out: Path, subs: list[tuple], rows: dict, cfg: dict) ->
     max_chars = int(cfg.get("subtitle_max_chars", 42))
     max_lines = int(cfg.get("subtitle_max_lines", 2))
     min_dur = float(cfg.get("subtitle_min_duration", 1.2))
+    wrap_overflow = bool(cfg.get("subtitle_wrap_bilingual_overflow", False))
     vi_cues: list[tuple[float, float, str]] = []
     bi_cues: list[tuple[float, float, str]] = []
     for start, end, vi, en, speech_end in subs:
         vi_cues += split_cue(start, end, vi, max_chars, max_lines, min_dur, speech_end=speech_end)
         bi_cues += [(a, b, f"{v}\n{e}" if e else v)
                     for a, b, v, e in split_bilingual_cue(start, end, vi, en, max_chars, 1, min_dur,
-                                                          speech_end=speech_end)]
+                                                          speech_end=speech_end, wrap_overflow=wrap_overflow)]
     en_cues: list[tuple[float, float, str]] = []
     for r in sorted(rows.values(), key=lambda r: r["start"]):
         en_cues += split_cue(r["start"], r["end"], r["en"], max_chars, max_lines, min_dur)
@@ -151,6 +153,10 @@ def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None,
     else:
         ln_flt = f"loudnorm=I={lufs}:TP=-1.5:LRA=11"
     voice_chain = f"[{voice_idx}:a]highpass=f=75,{ln_flt},aresample={sr},aformat=channel_layouts=stereo"
+    bg_chain = f"[{bg_idx}:a]aresample={sr},aformat=channel_layouts=stereo"
+    if mode == "long_tieng":
+        bg_chain += ",highpass=f=20"
+    bg_chain += f",volume={bg_vol:.4f}"
     if duck:
         threshold = float(cfg.get("duck_threshold", 0.02))
         ratio = float(cfg.get("duck_ratio", 4.0))
@@ -158,13 +164,13 @@ def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None,
         release = float(cfg.get("duck_release", 350))
         return (
             f"{voice_chain},asplit=2[vi][vi_sc];"
-            f"[{bg_idx}:a]aresample={sr},aformat=channel_layouts=stereo,volume={bg_vol:.4f}[bg_raw];"
+            f"{bg_chain}[bg_raw];"
             f"[bg_raw][vi_sc]sidechaincompress=threshold={threshold}:ratio={ratio}:attack={attack}:release={release}:makeup=1[bg];"
             f"[vi][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[mix]"
         )
     return (
         f"{voice_chain}[vi];"
-        f"[{bg_idx}:a]aresample={sr},aformat=channel_layouts=stereo,volume={bg_vol:.4f}[bg];"
+        f"{bg_chain}[bg];"
         f"[vi][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[mix]"
     )
 
@@ -175,13 +181,27 @@ def background_level(bg_path: Path, cfg: dict) -> tuple[float | None, dict]:
     Trả về (bg_vol_override, cfg hiệu lực). bg_vol_override là None khi tắt normalize_background."""
     if not cfg.get("normalize_background", True):
         return None, cfg
-    bg_wav, _ = read_wav(bg_path)
+    bg_wav, sr = read_wav(bg_path)
+    # Demucs có thể để lại độ lệch DC lớn trên nền. Không tính phần này như tiếng nhạc.
+    if bg_wav.size:
+        bg_wav -= bg_wav.mean(dtype=np.float64)
     bg_rms = rms_db(bg_wav)
     target_db = float(cfg.get("background_target_db", -24.0))
     min_active = float(cfg.get("background_min_active_db", -34.0))
     gain = auto_bg_gain(bg_rms, target_db=target_db, min_active_db=min_active)
     bg_vol = float(cfg.get("background_volume", 1.0)) * gain
     if bg_rms < min_active and cfg.get("duck_background", True):
+        # Nền hiện trường có tiếng động rõ từng đợt. Tránh hạ cả đoạn như tiếng phòng
+        # đều đều hoặc dìm thêm khi giọng Việt vang lên.
+        size = max(1, sr // 4)
+        frames = bg_wav.size // size
+        if frames >= 8:
+            blocks = bg_wav[:frames * size].reshape(frames, size)
+            levels = 10 * np.log10(blocks.var(axis=1) + 1e-12)
+            quiet, active = np.percentile(levels, [10, 90])
+            if active >= min_active and active - quiet >= 3:
+                log.debug("Giữ tiếng môi trường (RMS %.1f dBFS, phân vị 90%% %.1f dBFS).", bg_rms, active)
+                return bg_vol, {**cfg, "duck_background": False}
         # Video chỉ có nền phòng yếu (không có nhạc rõ): giảm nhẹ nền phòng tránh lạo xạo và bỏ ducking phập phồng
         bg_vol *= float(cfg.get("weak_background_volume", WEAK_BACKGROUND_VOLUME))
         log.debug("Nền phòng yếu (RMS=%.1f dBFS < %.1f): đặt âm lượng %.2f, bỏ ducking tránh phập phồng.",
@@ -236,7 +256,8 @@ def _render(work: Path, out: Path, cfg: dict, mode: str, cfg_prosody: dict | Non
         bg_vol_override, eff_cfg = background_level(bg_path, cfg)
         if cfg.get("export_background", True):
             tmp_bg = out / "nhac_nen.m4a"
-            run_ffmpeg(["-i", bg_path, "-c:a", "aac", "-b:a", bitrate, "-ar", str(sr), tmp_bg], "xuất nhạc nền")
+            run_ffmpeg(["-i", bg_path, "-af", "highpass=f=20", "-c:a", "aac", "-b:a", bitrate,
+                        "-ar", str(sr), tmp_bg], "xuất nhạc nền")
     else:
         bg_path = work / "audio.wav"
     inputs += ["-i", bg_path]

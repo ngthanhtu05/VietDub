@@ -259,7 +259,11 @@ def test_web_can_correct_transcript_and_prepare_incremental_prompt(tmp_path):
     assert data["pending_ids"] == [1]
     assert "Claude." in data["prompt_text"] and "Hi." not in data["prompt_text"]
     assert read_json(w / "sentences.prev.json")[0]["text"] == "Cloud."
-    assert client.post(url + "/import-reply", json={"reply_text": '[{"id":1,"vi":"Claude."}]'}).json()["ok"]
+    raw = '[{"id":1,"vi":"Claude."}]'
+    response = client.post(url + "/import-reply", json={"reply_text": raw})
+    assert response.is_success and response.json()["ok"], response.text
+    assert (w / "manual/partial_reply.txt").read_text(encoding="utf8") == raw
+    assert [s["vi"] for s in read_json(w / "manual/reply.txt")["sentences"]] == ["Claude.", "Chào."]
     assert [x["vi"] for x in read_json(w / "translated.json")] == ["Claude.", "Chào."]
     data = client.get(url).json()
     assert "Claude." in data["prompt_text"] and "Hi." in data["prompt_text"]
@@ -320,6 +324,19 @@ def test_timeline_rejects_changes_to_effective_speech(tmp_path):
     write_json(tmp_path / "shortened.json", {"1": dict(src=tts.text_hash(row["vi"]), vi="Xin chào.")})
     with pytest.raises(ValueError):
         sync.validate_timeline(tmp_path, [row], [line], 1)
+
+
+def test_old_allcaps_must_match_exact_legacy_normalization(tmp_path):
+    row = dict(id=1, start=0, end=1, en="File.", vi="Mở AGENTS chấm md.")
+    line = dict(id=1, start=0, orig_start=0, orig_end=1, file="tts/0001.wav", duration=.8)
+    write_wav(tmp_path / line["file"], np.ones(38400, dtype=np.float32) * .1, 48000)
+    path = tmp_path / "tts/index.json"
+    write_json(path, {"1": {"text": row["vi"]}})
+    sync.validate_timeline(tmp_path, [row], [line], 1)
+    for invalid in ({"text": "Mở Agents chấm md."}, {"text": row["vi"], "qc_key": "modern"}):
+        write_json(path, {"1": invalid})
+        with pytest.raises(ValueError, match="TTS"):
+            sync.validate_timeline(tmp_path, [row], [line], 1)
 
 
 def test_smart_pause_budget_is_stable_when_translation_changes_punctuation():

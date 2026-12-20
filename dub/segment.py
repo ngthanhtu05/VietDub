@@ -233,6 +233,23 @@ def build_sentences(words: list[dict], max_pause: float = 0.7, max_duration: flo
     return out
 
 
+def contextual_terms(words: list[dict]) -> list[dict]:
+    """Chỉ sửa khi có ngữ cảnh trong cùng đoạn. Giữ mốc từ, không ghi đè lời Whisper."""
+    text = join_words(words)
+    astronomy = re.search(r"\b(?:astronomers?|black holes?|exoplanets?|stellar)\b", text, re.I)
+    result = list(words)
+    for i, word in enumerate(words):
+        if (astronomy and i + 1 < len(words) and _clean(word["word"]) == "sunlight"
+                and _bare(words[i + 1]["word"]) in {"star", "stars"}
+                and words[i + 1]["start"] - word["end"] <= 0.25):
+            result[i] = {**word, "word": re.sub("sunlight", "Sun-like", word["word"], flags=re.I)}
+        if (i and word.get("p", 1) < 0.45 and _bare(word["word"]) in {"front", "fronts"}
+                and _clean(words[i-1]["word"]) == "long" and word["start"] - words[i-1]["end"] <= 0.5
+                and any(_bare(w["word"]) in {"elephant", "elephants"} for w in words[max(0, i-20):i])):
+            result[i] = {**word, "word": re.sub("front", "trunk", word["word"], flags=re.I)}
+    return result
+
+
 def _review_words(asr: dict, vad_segments: list, enabled: bool, *, preview=False) -> tuple[list, dict]:
     from dub.asr import suspect_segments
 
@@ -250,10 +267,18 @@ def _review_words(asr: dict, vad_segments: list, enabled: bool, *, preview=False
                 report["quarantined"].append(item)
                 continue
             report["warnings"].append(item)
+        selected = retry or seg["words"]
+        if review and asr.get("language") == "en":
+            corrected = contextual_terms(selected)
+            if corrected != selected:
+                report["recovered"].append({"start": selected[0]["start"], "end": selected[-1]["end"],
+                                            "text": join_words(selected), "replacement": join_words(corrected),
+                                            "reasons": ["ngữ cảnh trong đoạn"], "term_fix": True})
+                selected = corrected
+        words.extend(selected)
         for word in retry or seg["words"]:
-            words.append(word)
-            token = word["word"].strip(" .,!?")
-            if review and word.get("p", 1) < 0.45 and len(token) >= 3 and any(c.isupper() for c in token):
+            token = word["word"].strip(" .,!?;:\"'()")
+            if review and word.get("p", 1) < 0.45 and len(token) >= 3:
                 report["uncertain_terms"].append({"term": token, "start": word["start"], "p": word["p"]})
     return words, report
 

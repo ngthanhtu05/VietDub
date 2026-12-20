@@ -303,6 +303,26 @@ def test_auto_bg_gain_and_commit_mp4_fallback(tmp_path, monkeypatch):
     assert saved.read_bytes() == b"NEW_MP4"
 
 
+def test_dc_does_not_trigger_ducking_or_hide_ambient_sound(tmp_path):
+    from dub.mix import background_level, build_mix_filter
+    from dub.utils import write_wav
+
+    sr = 24000
+    t = np.arange(sr * 4) / sr
+    signal = np.sin(2 * np.pi * 440 * t) * np.where(t % 1 < .25, .034, .014)
+    cfg = {"background_volume": .8, "weak_background_volume": .45, "duck_background": True}
+    for offset in (0, -.116):
+        bg = tmp_path / "ambient.wav"
+        write_wav(bg, signal + offset, sr)
+        vol, effective = background_level(bg, cfg)
+        assert vol == pytest.approx(.8) and effective["duck_background"] is False
+        assert "highpass=f=20," in build_mix_filter(effective, "long_tieng", vol)
+        assert background_level(bg, {**cfg, "background_volume": 0})[0] == 0
+    assert cfg["duck_background"]
+    write_wav(bg, signal * 0 - .116, sr)
+    assert background_level(bg, cfg)[0] == pytest.approx(.8 * .45)
+
+
 def test_background_level_weak_room_default_matches_web_slider(tmp_path):
     from dub.mix import background_level
     from dub.utils import write_wav

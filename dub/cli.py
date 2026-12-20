@@ -340,6 +340,7 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
               + (stems[1:] if mode == "long_tieng" else []),
               exports.outputs(work, mode == "long_tieng" and cfg["mix"].get("export_background", True)),
               {"mix": cfg["mix"], "mode": mode, "subtitle_layout": subtitles.LAYOUT_VERSION,
+               "background_version": mix.BACKGROUND_VERSION if mode == "long_tieng" else None,
                "prosody_energy": {k: pr.get(k) for k in ("enabled", "transfer_energy", "energy_strength", "max_energy_db")}},
               lambda: mix.run(work, cfg["mix"], mode, cfg_prosody=pr)),
     ]
@@ -366,9 +367,25 @@ def tts_changes(work: Path, cfg: dict, rows: list[dict], *, check_keys: bool = F
         short = read_optional_json(work / "shortened.json", {})
         for job in tts.build_jobs(synth, rows, short, segments):
             item = index.get(str(job["id"]), {})
-            if item.get("key") != synth._key(job["text"], 1.0, job.get("temperature")):
+            if (item.get("key") != synth._key(job["text"], 1.0, job.get("temperature"))
+                    or item.get("qc_key", synth.qc_key) != synth.qc_key):
                 changed.add(job["id"])
     return changed
+
+
+def _legacy_timing_inputs(stage: Stage, work: Path, stored: dict, stamp: dict) -> bool:
+    """Nhận diện đúng bộ đầu vào trước khi bổ sung phụ thuộc nhịp và ngữ điệu."""
+    if stage.name not in ("tts", "align") or stored.get("config") != stamp["config"]:
+        return False
+    names = {"sentences.json", "video.mp4", "audio.wav", "stems/vocals.wav"}
+    if stage.name == "align":
+        names.add("meta.json")
+    extra = {_rel(work / name, work.parent) for name in names} & stamp["inputs"].keys()
+    if not extra or stored.get("inputs") != {k: v for k, v in stamp["inputs"].items() if k not in extra}:
+        return False
+    # Không nâng cấp dấu vân tay trên đĩa. Tệp thêm vào sau lần dựng vẫn phải chạy lại.
+    oldest_output = min(p.stat().st_mtime_ns for p in stage.outputs)
+    return all(isinstance(sig := stamp["inputs"][k], list) and sig[1] <= oldest_output for k in extra)
 
 
 def stage_problem(stage: Stage, work: Path, cfg: dict, stored: dict | None,
@@ -385,21 +402,25 @@ def stage_problem(stage: Stage, work: Path, cfg: dict, stored: dict | None,
         reason = "Thiết lập đã thay đổi"
     elif stamp != stored:
         reason = "Dữ liệu đầu vào đã thay đổi"
+    legacy_timing = bool(reason) and _legacy_timing_inputs(stage, work, stored, stamp)
     if stage.name == "tts":
         rows = read_json(work / "translated.json")
         changed = tts_changes(work, cfg, rows, check_keys=bool(reason))
         if changed:
             return f"Cần đọc hoặc kiểm tra lại {len(changed)} câu", changed
+        if legacy_timing:
+            reason = ""
         if reason and stamp["config"] == stored.get("config"):
             def without_ipa(s):
                 return {k: v for k, v in s.get("inputs", {}).items()
                         if Path(k).name not in ("phonemes.json", "phonemes_en.csv")}
             if without_ipa(stamp) == without_ipa(stored):
                 reason = ""
-    elif stage.name == "align" and not reason:
+    elif stage.name == "align" and (not reason or legacy_timing):
         try:
             sync.validate_timeline(work, read_json(work / "translated.json"), read_json(work / "timeline.json"),
                                    float(read_json(work / "meta.json")["duration"]))
+            reason = ""
         except (ValueError, KeyError, OSError) as exc:
             reason = str(exc)
     elif stage.name == "mix" and not reason and not exports.current(work, stage.outputs):
@@ -440,7 +461,7 @@ def _project_work(cfg: dict, source: str) -> Path:
 
     root = (ROOT / cfg.get("work_dir", "work")).resolve()
     source = str(source)
-    if PROJECT_ID_RE.fullmatch(source) and (root / source).is_dir():
+    if PROJECT_ID_RE.fullmatch(source) and not source.startswith("_") and (root / source).is_dir():
         return resolve_project_dir(root, source)
     target = root / video_id(source)
     if target.is_symlink() or target.resolve().parent != root:
@@ -893,6 +914,8 @@ def cmd_import_translate(args) -> int:
     if lf.get("short") or lf.get("long"):
         log.info("Dự báo trước khi đọc có %d câu ngắn và %d câu dài. Chờ QC trên WAV để quyết định sửa.",
                  len(lf["short"]), len(lf["long"]))
+        if lf["short"]:
+            log.info("Câu có nguy cơ dư khoảng lặng: %s", ", ".join(f"#{i}" for i in lf["short"]))
         if res["over_budget"]:
             log.debug("Các câu có thể vượt tốc độ tối đa: %s", [r["id"] for r in res["over_budget"]])
     val = res.get("validation") or {}

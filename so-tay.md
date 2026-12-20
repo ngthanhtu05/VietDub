@@ -36,6 +36,10 @@ Khi bật **Giữ ngữ điệu gốc**, hai câu nối ý có thể được l�
 
 **Chỉ lượt ② bắt buộc.** Chạy PowerShell tại thư mục dự án. Thay ví dụ bằng đường dẫn video hoặc liên kết YouTube. Với tệp trên máy, dùng tên riêng để tránh trùng dự án.
 
+Nếu mã YouTube bắt đầu bằng `_` hoặc `-`, hãy nhập liên kết đầy đủ. Khi chạy tiếp, dùng liên kết đó hoặc tên thư mục có thêm `yt_`, chẳng hạn `yt_-abcdefghij`. Thư mục nội bộ có tên bắt đầu bằng `_` vẫn được giữ riêng.
+
+Khi chia câu, VietDub đánh dấu từ có ít nhất ba ký tự mà Whisper nhận diện với độ tin cậy dưới 45%, kể cả từ viết thường. Trong ngữ cảnh phù hợp, VietDub có thể sửa “sunlight star” thành “Sun-like star” khi nói về thiên văn, hoặc “long fronts” thành “long trunks” khi nói về voi và Whisper không chắc về từ “fronts”. Xem **Dịch & IPA → Rà lời gốc → Nghe và sửa trực tiếp** để nghe lại. Bản nhận diện thô nằm trong `asr.json`, cặp lời trước và sau khi sửa nằm trong `asr_review.json`. Quét lại ASR chỉ hiện gợi ý, không thay lời đã lưu.
+
 ```powershell
 $py = ".venv\Scripts\python.exe"
 $src = "D:\Video\bai-hoc.mp4"
@@ -98,9 +102,11 @@ Khâu trộn tạo ba tệp trong `work/<id>/out/`. Phụ đề Việt đi theo 
 | `vi.srt` và `en.srt` | Tối đa hai dòng mỗi khung. |
 | `song_ngu.srt` | Một dòng Việt và một dòng Anh nếu có lời gốc. |
 
-VietDub ưu tiên ngắt ở dấu câu và trước từ nối. Khi có đủ chỗ, các cụm như “phần mềm”, “thị trường”, “Hà Nội” và “1,5 GB” được giữ liền cả khi xuống dòng lẫn khi chuyển khung. Quy tắc này có thể bỏ sót cụm từ lạ. Luôn kiểm tra tên riêng và những đoạn nói nhanh.
+VietDub ưu tiên ngắt ở dấu câu và trước từ nối. Khi có đủ chỗ, các cụm như “phần mềm”, “nhà thiên văn”, “hố đen”, “ngôi sao”, “Hà Nội” và “1,5 GB” được giữ liền cả khi xuống dòng lẫn khi chuyển khung. Nếu còn đủ thời gian nói, VietDub có thể thêm một khung để tránh tách cụm. Quy tắc này có thể bỏ sót cụm từ lạ. Luôn kiểm tra tên riêng và những đoạn nói nhanh.
 
 Trong [cấu hình nâng cao](config.advanced.yaml), mục `mix` có `subtitle_max_chars` (42 ký tự), `subtitle_max_lines` (2 dòng cho từng ngôn ngữ khi xuất riêng) và `subtitle_min_duration` (1,2 giây cho mỗi phần khi chia câu). Nếu thời lượng không đủ hoặc có từ quá dài, dòng có thể vượt 42 ký tự để giữ đủ chữ. Câu vốn ngắn hơn 1,2 giây giữ mốc gốc. Chỉ khung cuối giữ thêm khoảng lặng sau lời đọc.
+
+Với màn hình hẹp, đặt `subtitle_wrap_bilingual_overflow: true` trong mục `mix`. Khi thiếu thời gian để chuyển khung, phần tiếng Việt hoặc tiếng Anh quá dài sẽ xuống thêm dòng. Hai tiếng vẫn hiện cùng lúc. Một từ dài hơn giới hạn vẫn được giữ nguyên. Để luôn có một dòng mỗi tiếng, giữ giá trị mặc định `false`.
 
 Muốn cập nhật phụ đề của video cũ, kiểm tra thiết lập âm thanh rồi chọn **Phòng thu → Lưu & xuất lại MP4** hoặc chạy `& $py -m dub $src --redo mix`. Cách ngắt mới chỉ ảnh hưởng lần xuất tiếp theo. Có thể dùng lại WAV và timeline còn hợp lệ.
 

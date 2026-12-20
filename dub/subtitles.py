@@ -115,7 +115,7 @@ def write_srt(path, entries: list[tuple[float, float, str]]) -> None:
 
 # ---------------------------------------------------------------- tách câu dài thành nhiều phụ đề ngắn
 
-LAYOUT_VERSION = 2  # Chỉ làm mới khâu mix khi thay quy tắc trình bày SRT.
+LAYOUT_VERSION = 4  # Chỉ làm mới khâu mix khi thay quy tắc trình bày SRT.
 _SENT_END = (".", "?", "!", "…")
 _CLAUSE_END = (",", ";", ":", "—", "–")
 _CLOSERS = "\"')]”’»"
@@ -143,6 +143,10 @@ _PAIRS = {
     "trí tuệ", "nhân tạo", "học máy", "học sâu", "tốc độ", "xử lý", "phát triển", "thiết kế",
     "giọng nói", "lồng tiếng", "phụ đề", "phần trăm", "triệu đồng", "tỷ đồng", "tỷ lệ", "số liệu",
     "huấn luyện", "trước khi", "sau khi", "phù hợp", "kế hoạch", "kinh tế", "xã hội", "giáo dục",
+    "hố đen", "lỗ đen", "ngôi sao", "nhà thiên", "thiên văn", "vệ tinh", "lực hấp", "hấp dẫn",
+    "thủy triều", "mặt trời", "trái đất", "hành tinh", "vũ trụ", "black hole", "black holes",
+    "sun-like star", "sun-like stars", "tidal disruption",
+    "thú vị", "thật sự", "chính là", "đứng trước", "cái vòi", "chú voi", "rất dài",
     "such as", "as well", "more than", "less than", "at least", "up to", "per cent",
 }
 _UNITS = {
@@ -293,6 +297,17 @@ def _plan_cues(start: float, end: float, speech_end: float | None, token_lists: 
     needed = max((_greedy_lines(t, max_chars) + max_lines - 1) // max_lines for t in token_lists)
     n = max(1, min(needed, limit))
     parts = [_partition(t, n, _fit_width(t, max_chars, n * max_lines), max_lines) for t in token_lists]
+
+    # Khi xếp vừa khít, mọi cách chia n khung đều có thể cắt giữa một cụm.
+    # Chỉ thêm một khung nếu còn đủ thời gian nói và thực sự bớt chỗ cắt xấu.
+    def broken_phrases(plan):
+        return sum(_break_cost([left[-1], right[0]], 0) >= 6
+                   for chunks in plan for left, right in zip(chunks, chunks[1:]))
+
+    if 1 < n < limit and (broken := broken_phrases(parts)):
+        alternative = [_partition(t, n + 1, max_chars, max_lines) for t in token_lists]
+        if broken_phrases(alternative) < broken:
+            parts = alternative
     bounds = _bounds(start, end, s_end, [len(" ".join(p)) for p in parts[0]], min_dur)
     return bounds, parts
 
@@ -315,7 +330,7 @@ def split_cue(start: float, end: float, text: str, max_chars: int = 42, max_line
 
 
 def split_bilingual_cue(start: float, end: float, vi: str, en: str, max_chars: int = 42, lines_per_lang: int = 1,
-                        min_dur: float = 1.2, speech_end: float | None = None
+                        min_dur: float = 1.2, speech_end: float | None = None, *, wrap_overflow: bool = False
                         ) -> list[tuple[float, float, str, str]]:
     """Tách câu song ngữ thành các phụ đề (start, end, phần Việt, phần Anh) cùng số phần cho hai thứ tiếng."""
     vi_tokens, en_tokens = str(vi or "").split(), str(en or "").split()
@@ -325,7 +340,14 @@ def split_bilingual_cue(start: float, end: float, vi: str, en: str, max_chars: i
         return [(a, b, t, "") for a, b, t in split_cue(start, end, vi, max_chars, lines_per_lang, min_dur, speech_end)]
     bounds, (vi_parts, en_parts) = _plan_cues(start, end, speech_end, [vi_tokens, en_tokens],
                                               max_chars, lines_per_lang, min_dur)
+    def render(tokens: list[str]) -> str:
+        # Chia khung theo thời gian nói trước. Chỉ xuống thêm dòng khi không còn
+        # đủ thời gian cho khung tiếp theo, giữ chung mốc Việt–Anh và đủ chữ.
+        if wrap_overflow:
+            return wrap_lines(" ".join(tokens), max_chars)
+        return _wrap_part(tokens, max_chars, lines_per_lang)
+
     return [
-        (bounds[k], bounds[k + 1], _wrap_part(v, max_chars, lines_per_lang), _wrap_part(e, max_chars, lines_per_lang))
+        (bounds[k], bounds[k + 1], render(v), render(e))
         for k, (v, e) in enumerate(zip(vi_parts, en_parts))
     ]

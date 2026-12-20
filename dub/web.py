@@ -1037,9 +1037,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         else:
             raise HTTPException(status_code=400, detail=f"Tác vụ không hỗ trợ: {action}")
         try:
-            from dub.download import YT_ID, is_local, video_id
+            from dub.download import YT_CODE, YT_ID, is_local, video_id
             project_id = src if PROJECT_ID_RE.fullmatch(src) else None
-            if is_local(src) or YT_ID.search(src):
+            if is_local(src) or YT_ID.search(src) or YT_CODE.fullmatch(src):
                 project_id = video_id(src)
             job_id = jobs.start(label, args, app_root, project_id)
             return {"ok": True, "job_id": job_id, "project_id": project_id}

@@ -72,6 +72,38 @@ def test_bilingual_cues_keep_compounds_and_aligned_times():
     assert cues[0][1] == cues[1][0]
 
 
+def test_astronomy_terms_when_three_bilingual_cues_are_too_tight():
+    vi = ("Nhờ vệ tinh Swift của NASA, các nhà thiên văn phát hiện một hố đen liên tục nuốt "
+          "từng phần của một ngôi sao giống Mặt Trời.")
+    en = "Astronomers spotted a black hole repeatedly munching on a Sun-like star thanks to NASA's SWIFT satellite."
+    cues = split_bilingual_cue(0, 7.28, vi, en)
+    assert all(e - s >= 1.2 and max(len(v), len(t)) <= 42 for s, e, v, t in cues)
+    assert " ".join(c[3] for c in cues) == en
+    for chunks in ([c[2] for c in cues], [line for _, _, v in split_cue(0, 7.28, vi) for line in v.splitlines()]):
+        assert " ".join(chunks) == vi
+        for phrase in ("nhà thiên văn", "hố đen", "ngôi sao"):
+            assert any(phrase in chunk for chunk in chunks)
+    assert len(split_bilingual_cue(0, 7.28, vi, en, speech_end=3.7)) == 3
+
+
+def test_phrase_and_short_bilingual_overflow_keep_text_and_times(tmp_path):
+    vi = "Mà các bạn biết điều gì thú vị ở mấy chú voi này không?"
+    en = "The cool thing about these guys is that they have really, really, really long trunks."
+    for _, _, text in split_cue(4.82, 8.035, vi):
+        assert "thú vị" in text
+    cues = split_bilingual_cue(4.82, 12.34, vi + " Chúng có những cái vòi dài, rất, rất dài luôn ấy.", en)
+    assert any("thú vị" in v for _, _, v, _ in cues)
+    vi, en = "Rồi, giờ mình đang đứng trước mấy chú voi.", "All right, so here we are, in front of the elephants."
+    subs = [(1.2, 3.4, vi, en, 3.4)]
+    rows = {1: dict(start=1.2, end=3.4, en=en)}
+    write_subtitle_files(tmp_path, subs, rows, {"subtitle_wrap_bilingual_overflow": True})
+    block = (tmp_path / "song_ngu.srt").read_text(encoding="utf8").splitlines()
+    assert block[1] == "00:00:01,200 --> 00:00:03,400"
+    assert " ".join(block[2:]) == vi + " " + en
+    assert max(map(len, block[2:])) <= 42
+    assert split_bilingual_cue(1.2, 3.4, vi, en) == [(1.2, 3.4, vi, en)]
+
+
 def test_short_window_limits_lines_without_losing_text_or_extending_time(tmp_path):
     text = "Một hai ba bốn năm sáu bảy tám chín mười."
     [(s, e, block)] = split_cue(2, 3, text, max_chars=10)

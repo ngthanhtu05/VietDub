@@ -34,6 +34,57 @@ def run(cfg, source, *options):
     return cli.main([str(source), "--config", str(cfg), "--until", "download", *options])
 
 
+@pytest.mark.parametrize("vid", ["_abcdefghij", "-abcdefghij", "aBcdefghij_"])
+def test_youtube_project_id_roundtrip(project, monkeypatch, vid):
+    w, cfg = project
+    url = f"https://youtu.be/{vid}"
+    key = download.video_id(url)
+    assert not key.startswith(("_", "-"))
+    assert download.video_id(vid) == download.video_id(f"https://www.youtube.com/watch?v={vid}") == key
+    calls = []
+
+    def remote(source, incoming, config):
+        calls.append(source)
+        video(incoming / "video.mp4")
+        return {"id": vid, "url": url, "title": "Thử"}
+
+    monkeypatch.setattr(download, "_download_youtube", remote)
+    assert run(cfg, url) == run(cfg, key) == run(cfg, url) == 0
+    assert calls == [url]
+    assert read_json(w.parent / key / "meta.json")["id"] == vid
+    with TestClient(web.create_app(cfg)) as client:
+        assert key in [i["id"] for i in client.get("/api/bootstrap").json()["projects"]]
+        assert client.get("/api/project/" + key).status_code == 200
+        monkeypatch.setattr(web.JobManager, "start", lambda self, label, args, root, pid: "1")
+        for source in (url, key):
+            response = client.post("/api/jobs/run", json={"action": "run", "source": source})
+            assert response.json()["project_id"] == key
+        assert client.post("/api/jobs/run", json={"action": "run", "source": "-abcdefghij"}).status_code == 400
+    if key != vid:
+        assert run(cfg, key, "--redo", "download") == 0
+        assert calls == [url, url]
+
+
+def test_youtube_alias_does_not_expose_internal_folder_or_accept_different_id(project, monkeypatch):
+    w, cfg = project
+    vid = "_abcdefghij"
+    internal = w.parent / vid
+    write_json(internal / "meta.json", {"title": "Nội bộ"})
+    key = download.video_id(vid)
+    assert cli._project_work(cli.load_config(cfg, None), vid) == w.parent / key
+
+    def wrong_id(source, incoming, config):
+        assert source == "https://youtu.be/" + vid
+        return {"id": "abcdefghij", "title": "Khác mã"}
+
+    monkeypatch.setattr(download, "_download_youtube", wrong_id)
+    assert run(cfg, vid) == 1
+    assert not (w.parent / key / "meta.json").exists()
+    assert read_json(internal / "meta.json") == {"title": "Nội bộ"}
+    with TestClient(web.create_app(cfg)) as client:
+        assert client.get("/api/project/" + vid).status_code == 404
+
+
 def snapshot(work):
     return {p.relative_to(work): p.read_bytes() for p in work.rglob("*")
             if p.is_file() and p.name not in ("run.log", ".lock")}

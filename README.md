@@ -18,6 +18,10 @@ py -3.11 -m venv .venv
 
 Lần đầu sử dụng cần mạng để tải mô hình. Nếu máy chưa có FFmpeg, VietDub dùng bản đi kèm `imageio-ffmpeg`.
 
+Để bổ sung hỗ trợ tải YouTube cho môi trường cũ đang báo thiếu `impersonation`, chạy `.venv\Scripts\python.exe -m pip install -c constraints.txt "yt-dlp[default,curl-cffi]"`. Cài mới từ `requirements.txt` đã bao gồm gói này.
+
+VietDub dùng trực tiếp bộ đọc VieNeu. Lệnh `pip check` có thể báo VieNeu thiếu Gradio vì quy trình cài đặt bỏ qua giao diện riêng của thư viện này. Dùng `python -m dub check` trong môi trường ảo để kiểm tra các thành phần Studio sử dụng.
+
 ## Làm video đầu tiên
 
 Trong **Phòng thu**, thanh tiến độ hiển thị sáu bước từ **Nhập video** đến **Xuất MP4**. Bấm **5 Biên tập** để mở các câu cần nghe lại, kể cả khi đã có MP4. Tab **Biên tập** trên thanh chính cho phép quay lại bảng lời thoại và bộ lọc đang dùng.
@@ -45,11 +49,13 @@ Trong **Bộ trộn âm**, **Lưu** và **Lưu & xuất lại MP4** chỉ áp d�
 
 Dùng **Tải MP4** trong Studio hoặc mở `work/<id>/out/dubbed.mp4`. Mặc định, bạn có thể chuyển giữa tiếng Việt và tiếng gốc, bật phụ đề Việt hoặc song ngữ. Cùng thư mục có `vi.srt`, `song_ngu.srt`, `en.srt` và, ở chế độ lồng tiếng, `nhac_nen.m4a`.
 
+Với liên kết YouTube có mã bắt đầu bằng `_` hoặc `-`, VietDub thêm `yt_` trước mã để đặt tên thư mục dự án mới. Mã video gốc vẫn nằm trong `meta.json`.
+
 Nếu trình phát đang khóa tệp, bản mới có thể mang tên `dubbed_new.mp4` hoặc `nhac_nen_new.m4a`. Studio đọc `work/<id>/export.json` để phát và tải đúng bản. Khi hiện **Tải bản cũ**, hãy xem lý do và khâu cần chạy lại trong Phòng thu. Đổi riêng âm lượng cho phép giữ giọng và QC còn hợp lệ.
 
 Nhật ký cho biết khâu đang chạy. **Chờ biên tập** là lúc cần xem lại lời trước khi trộn. Khi tác vụ kết thúc trong lúc bạn đang sửa video khác, bấm **Mở kết quả** để chuyển đến dự án vừa xử lý.
 
-Phụ đề ưu tiên giữ liền cụm từ, tên riêng và số kèm đơn vị. Để áp dụng cách ngắt mới cho video cũ, vào **Phòng thu → Lưu & xuất lại MP4**. Chỉ mở dự án sẽ giữ nguyên bản xuất cũ. Xem [quy tắc ngắt phụ đề](so-tay.md#phụ-đề).
+Phụ đề ưu tiên giữ liền cụm từ, tên riêng và số kèm đơn vị. Nếu cần giới hạn chiều rộng phụ đề song ngữ ngay cả khi câu quá ngắn để chia khung, bật `mix.subtitle_wrap_bilingual_overflow` trong [cấu hình nâng cao](config.advanced.yaml). Để áp dụng cách ngắt mới cho video cũ, vào **Phòng thu → Lưu & xuất lại MP4**. Chỉ mở dự án sẽ giữ nguyên bản xuất cũ. Xem [quy tắc ngắt phụ đề](so-tay.md#phụ-đề).
 
 Để nhập tệp trên máy, đổi giọng, sửa phát âm hoặc chạy lại một khâu, xem [sổ tay thao tác và xử lý lỗi](so-tay.md).
 

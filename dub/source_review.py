@@ -59,9 +59,12 @@ def _split_points(work: Path, rows: list[dict]) -> dict:
     asr = read_json(path) if path.is_file() else {}
     if not asr or asr.get("model") == "human_subtitles":
         return {}
-    words = [w for i, s in enumerate(asr["segments"])
-             for w in (asr.get("retry_words", {}).get(str(i)) or s.get("words", []))
-             if w.get("word", "").strip()]
+    words, corrected = [], []
+    for i, s in enumerate(asr["segments"]):
+        raw = asr.get("retry_words", {}).get(str(i)) or s.get("words", [])
+        group = [w for w in raw if w.get("word", "").strip()]
+        words.extend(group)
+        corrected.extend(segment.contextual_terms(group) if asr.get("language") == "en" else group)
     points = {}
     offset = 0
     for s in sorted(rows, key=lambda r: r["start"]):
@@ -71,6 +74,8 @@ def _split_points(work: Path, rows: list[dict]) -> dict:
         while stop < len(words) and words[stop]["end"] <= s["end"]:
             stop += 1
         group = words[offset:stop]
+        if segment.join_words(group) != s["text"]:
+            group = corrected[offset:stop]
         if not group or segment.join_words(group) != s["text"]:
             continue
         for i in range(1, len(group)):

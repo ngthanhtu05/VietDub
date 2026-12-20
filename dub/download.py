@@ -11,6 +11,15 @@ from pathlib import Path
 from dub.utils import ffmpeg_exe, log, media_duration, read_json, read_optional_json, run_ffmpeg, write_json
 
 YT_ID = re.compile(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})")
+YT_CODE = re.compile(r"[A-Za-z0-9_-]{11}")
+_YT_ALIAS = re.compile(r"yt_([-_][A-Za-z0-9_-]{10})")
+
+
+def _youtube_project_id(vid: str) -> str:
+    """Giữ nguyên ID trên YouTube, tránh tiền tố thư mục nội bộ và cờ CLI."""
+    if not YT_CODE.fullmatch(vid):
+        return slug(vid)
+    return "yt_" + vid if vid.startswith(("_", "-")) else vid
 
 
 def slug(text: str) -> str:
@@ -71,14 +80,14 @@ def video_id(source: str) -> str:
         return slug(Path(source).stem)
     m = YT_ID.search(source)
     if m:
-        return m.group(1)
-    if re.fullmatch(r"[A-Za-z0-9_-]{11}", source):
-        return source
+        return _youtube_project_id(m[1])
+    if YT_CODE.fullmatch(source):
+        return _youtube_project_id(source)
     import yt_dlp
 
     with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "noplaylist": True}) as ydl:
         info = ydl.extract_info(source, download=False)
-    return slug(info["id"])
+    return _youtube_project_id(str(info["id"]))
 
 
 def _download_youtube(source: str, work: Path, cfg: dict) -> dict:
@@ -201,9 +210,14 @@ def run(source: str, work: Path, cfg: dict) -> None:
             meta = _import_local(source, incoming)
             meta["local_signature"] = signature
         else:
+            # Khi tải lại bằng mã Studio, yt-dlp cần ID gốc, kể cả dấu đầu tiên.
+            alias = _YT_ALIAS.fullmatch(work.name)
+            if alias and source in (work.name, alias[1]):
+                source = f"https://youtu.be/{alias[1]}"
             log.info("Tải từ YouTube: %s", source)
             meta = _download_youtube(source, incoming, cfg)
-            if meta.get("id") and slug(str(meta["id"])) != slug(work.name):
+            vid = str(meta.get("id") or "")
+            if (alias and vid != alias[1]) or (vid and _youtube_project_id(vid) != work.name):
                 raise ValueError("Mã video tải về không trùng dự án. Đã giữ nguyên bản trước.")
         video = incoming / "video.mp4"
         audio = incoming / "audio.wav"

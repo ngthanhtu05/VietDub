@@ -89,6 +89,45 @@ def info(client):
     return project
 
 
+def test_old_timing_dependencies_reuse_verified_audio_only(project):
+    w, cfg, run, calls, client = project
+    path = w / "stages.json"
+    stamps = read_json(path)
+    for name in ("sentences.json", "meta.json"):
+        del stamps["align"]["inputs"][str(Path(w.name) / name)]
+    write_json(path, stamps)
+    before = snapshot(w)
+    assert info(client)["flags"]["has_dubbed"]
+    assert run() == 0 and not calls
+    assert snapshot(w) == before
+    (w / "meta.json").touch()
+    assert info(client)["flags"]["next_stage"] == "align"
+
+
+def test_legacy_tts_keys_and_new_dependencies_still_checked(project, monkeypatch):
+    w, cfg, run, calls, client = project
+    settings = cli.load_config(cfg, None)
+    settings["prosody"]["enabled"] = True
+    stage = next(s for s in cli.build_stages(w.name, w, settings) if s.name == "tts")
+    previous = cli._stamp(stage, w.parent)
+    for name in ("sentences.json", "audio.wav"):
+        del previous["inputs"][str(Path(w.name) / name)]
+
+    def problem():
+        return cli.stage_problem(stage, w, settings, previous, cli._stamp(stage, w.parent))
+
+    assert problem() == ("", set())
+    with monkeypatch.context() as m:
+        m.setattr(tts.Synth, "_key", lambda *a: "new_key")
+        assert problem()[1] == {1, 2}
+    (w / "audio.wav").touch()
+    assert problem()[0]
+    index = read_json(w / "tts/index.json")
+    index["1"]["qc_key"] = "previous"
+    write_json(w / "tts/index.json", index)
+    assert problem()[1] == {1}
+
+
 def test_real_mix_locked_video_reopen_and_cache(project, monkeypatch):
     w, cfg, run, calls, client = project
     out = w / "out"

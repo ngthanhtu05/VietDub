@@ -271,7 +271,7 @@ EMOTION_CUES_RE = re.compile(
 )
 
 
-def normalize_bilingual(text: str) -> str:
+def normalize_bilingual(text: str, *, legacy_allcaps: bool = False) -> str:
     """Chuẩn hóa nhẹ cho TTS song ngữ Việt–Anh (VieNeu v3 Turbo): giữ nguyên tiếng Anh,
     giữ nguyên thẻ biểu cảm gốc ([cười], [thở dài], [hắng giọng]), sửa cụm dễ bị sea-g2p Việt hóa sai."""
     cues: list[str] = []
@@ -287,7 +287,8 @@ def normalize_bilingual(text: str) -> str:
     for pat, rep in BILINGUAL_PRE_FIXES:
         masked = re.sub(pat, rep, masked, flags=re.IGNORECASE)
     masked = _fix_bilingual_extensions(masked)
-    masked = _fix_bilingual_allcaps(masked)
+    if not legacy_allcaps:
+        masked = _fix_bilingual_allcaps(masked)
     out = split_camel_case(_normalize_text(masked))
     for i, cue in enumerate(cues):
         out = re.sub(rf"\b{_tag(i)}\b", cue, out)

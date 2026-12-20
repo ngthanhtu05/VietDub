@@ -2149,7 +2149,7 @@ function renderSource(p){
   };
   const notes = [...removed.map(s => note(s, 'Tạm loại')),
     ...(review.warnings || []).map(s => note(s, 'Cần nghe lại')),
-    ...(review.recovered || []).map(s => note(s, 'Đã nhận dạng lại'))];
+    ...(review.recovered || []).map(s => note(s, s.term_fix ? 'Gợi ý thuật ngữ' : 'Đã nhận dạng lại'))];
   for(const e of reviewed.edits || []){
     if(e.listen && !reviewed.selected.includes(e.id)){
       notes.push(note({...e, text:e.reason || e.original, source_ids:[e.id]}, '① Cần nghe lại'));

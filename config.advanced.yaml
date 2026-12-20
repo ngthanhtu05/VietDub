@@ -144,3 +144,4 @@ mix:
   subtitle_max_chars: 42      # giới hạn mỗi dòng, có thể nới khi thiếu thời gian hoặc gặp từ quá dài
   subtitle_max_lines: 2       # số dòng tối đa mỗi phụ đề (vi.srt, en.srt)
   subtitle_min_duration: 1.2  # số giây tối thiểu mỗi phần khi chia câu, không kéo dài câu gốc
+  subtitle_wrap_bilingual_overflow: false  # true nếu muốn thêm dòng thay vì nới chiều rộng khi thiếu thời gian

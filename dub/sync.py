@@ -94,7 +94,10 @@ def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total:
             raise ValueError(f"Câu {sid} trong timeline vượt thời lượng video. Kiểm tra trước khi xuất.")
         entry = idx.get(str(sid), {})
         if not t.get("spoken_digest") and entry.get("text") != normalize_bilingual(spoken):
-            raise ValueError(f"Lời đọc TTS cũ của câu {sid} không khớp bản dịch.")
+            # Chỉ mục trước quy tắc hạ chữ HOA phải khớp chính xác cách chuẩn hóa cũ.
+            # Không bỏ qua khác biệt hoa/thường tùy ý của tên riêng và từ viết tắt.
+            if "qc_key" in entry or entry.get("text") != normalize_bilingual(spoken, legacy_allcaps=True):
+                raise ValueError(f"Lời đọc TTS cũ của câu {sid} không khớp bản dịch.")
         if (t.get("tts_key") and t["tts_key"] != entry.get("key")) or entry.get("qc_key", True) is None:
             raise ValueError(f"Câu {sid} chưa hoàn thành TTS hoặc QC. Chạy lại từ bước TTS.")
     if edit_state(work, False)["stale"]:

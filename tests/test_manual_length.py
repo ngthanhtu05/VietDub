@@ -14,6 +14,21 @@ def test_default_length_budget_uses_calibrated_floor_and_target():
     assert _syllable_plan(sents, total=6.0)[1] == (20, 22, 28)
 
 
+def test_forecast_warns_when_sparse_long_sentence_would_finish_early():
+    from dub.translate import _length_forecast
+
+    ac = cli.read_config(ROOT / "config.yaml")["align"]
+    for sec, n in ((7.52, 28), (9.095, 30)):
+        item = dict(id=2, start=0, sec=sec, anchor=True, min_syllables=22, target_syllables=round(4.3 * sec),
+                    max_syllables=46, en="They have really, really, really long trunks and that's cool.")
+        def forecast(duration):
+            return _length_forecast([item], {2: "Lời thử."}, {2: n}, ac, {2: duration}, {})["short"]
+        assert forecast(n / 4.7) == [2]
+        assert not forecast(sec * .95)
+        item.update(sec=5.0, frame_sec=sec)
+        assert not forecast(n / 4.7)
+
+
 def test_config_uses_calibrated_length_ratios():
     align = cli.load_config(ROOT / "config.yaml", None)["align"]
     assert align["min_syllable_ratio"] == 0.85

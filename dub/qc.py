@@ -16,6 +16,14 @@ from dub import fidelity
 from dub.vad import classify_pause
 
 
+def silence_limit_ms(slot: float, qc: dict) -> float:
+    """Cùng ngưỡng cho dự báo trước khi đọc và kiểm tra trên WAV."""
+    base = float(qc.get("max_excess_silence_ms", 500))
+    ratio = float(qc.get("excess_silence_slot_ratio", 0.08))
+    cap = float(qc.get("max_excess_silence_cap_ms", 900))
+    return max(base, min(cap, round(slot * ratio * 1000))) if ratio > 0 else base
+
+
 def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: dict | None = None,
                       cfg_qc: dict | None = None, cfg_tts_qc: dict | None = None,
                       cfg_pause: dict | None = None, video_duration: float | None = None) -> dict:
@@ -129,11 +137,7 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
         elif is_end_anchor and end > orig_end + max_end_ms / 1000.0:
             over_ms = round((end - orig_end) * 1000)
             flag("end", f"lệch kết thúc +{over_ms}ms > {int(max_end_ms)}ms")
-        seg_max_excess_ms = (
-            max(max_excess_sil_ms, min(excess_cap_ms, round(orig_slot * excess_slot_ratio * 1000)))
-            if excess_slot_ratio > 0
-            else max_excess_sil_ms
-        )
+        seg_max_excess_ms = silence_limit_ms(orig_slot, qc)
         if excess_silence_ms > seg_max_excess_ms:
             flag("silence", f"im lặng dư thừa {excess_silence_ms}ms > {int(seg_max_excess_ms)}ms")
 

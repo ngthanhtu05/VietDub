@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -1298,7 +1299,12 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     phonemes_path = work / "phonemes.json"
     if phonemes_map:
         save_phonemes(work, root, phonemes_map, tts_cfg)
-    if staged:
+    # Khi dịch bổ sung, không ghi phản hồi thiếu câu vào reply.txt rồi lập tức
+    # thay lần nữa. Giữ riêng phần vừa nhận, chỉ công bố bản đầy đủ một lần.
+    partial = bool(kept and state.get("pending") and rpath == work / "manual/reply.txt")
+    if partial:
+        (work / "manual/partial_reply.txt").write_text(raw, encoding="utf-8")
+    if staged or partial:
         write_json(work / "manual/reply.txt", {"source_id": source_id, "phonemes": phonemes_map,
                    "sentences": [{k: r[k] for k in ("id", "vi", "delivery") if k in r} for r in rows]})
     elif raw_text is not None:
@@ -1312,11 +1318,6 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     (work / translation_parts.PENDING).unlink(missing_ok=True)
     if state.get("pending"):
         write_json(manifest, {"source": sync.digest(sentences)})
-        if kept and reply_path in (None, work / "manual/reply.txt"):
-            # Lưu phản hồi từng phần và dựng lại bản đầy đủ để người dùng đối chiếu.
-            (work / "manual/partial_reply.txt").write_text(raw, encoding="utf-8")
-            write_json(work / "manual/reply.txt", {"source_id": source_id, "phonemes": phonemes_map,
-                       "sentences": [{k: r[k] for k in ("id", "vi", "delivery") if k in r} for r in rows]})
         export_manual_prompt(work, root, align_cfg, style=style)
     (work / "manual/missing.txt").unlink(missing_ok=True)
 
@@ -1368,6 +1369,7 @@ def _length_forecast(sentences: list[dict], got: dict[int, str], syllables: dict
                      align_cfg: dict, estimates: dict[int, float], plan: dict[int, float | None]) -> dict:
     """Dự báo trong bộ nhớ. Chỉ xuất yêu cầu sửa lời sau khi đo WAV và căn giờ."""
     from dub.align import syllable_goal
+    from dub.qc import silence_limit_ms
 
     # Prompt nhắm sàn 0,85 nhưng chỉ cảnh báo câu ngắn RÕ RỆT (sàn 0,80, vẫn giữ giới hạn chống độn chữ):
     # đo trên 4 video, mức này bắt 39/51 câu lỗi im lặng thật và báo nhầm 37 câu (sàn 0,85: báo nhầm 77).
@@ -1382,6 +1384,13 @@ def _length_forecast(sentences: list[dict], got: dict[int, str], syllables: dict
         floor, _ = syllable_goal(s["sec"], mx, s["en"], rate, floor_cfg)
         n = syllables[sid]
         correction = round(estimates[sid] * rate) - n
+        # Câu dài ít từ có thể vượt sàn theo số từ nhưng vẫn hụt nhiều thời gian.
+        # Chỉ cảnh báo trước, không thêm lời hay thay đổi điều kiện dừng QC.
+        if s["sec"] >= 6 and len(s["en"].split()) >= 8 and s.get("anchor", True):
+            limit = silence_limit_ms(s.get("frame_sec", s["sec"]), align_cfg.get("qc") or {}) / 1000
+            slowest = float(align_cfg.get("min_atempo", 0.90))
+            if slowest > 0 and s["sec"] - estimates[sid] / slowest > limit:
+                floor = max(floor, min(s["target_syllables"], math.ceil(s["sec"] * rate * check_ratio)))
         if sid in plan and plan[sid] is None:
             continue
         if sid not in plan and floor <= n + correction <= mx:
