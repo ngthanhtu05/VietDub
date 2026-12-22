@@ -210,6 +210,11 @@ def _check_import(d: Path) -> None:
         raise ValueError("Lần nhập chưa xong. Chạy lại lệnh nhập để phục hồi.")
 
 
+def _draft_scope(work: Path) -> str:
+    """Tách các thư mục dự án trùng ID trên cùng địa chỉ Studio, không gửi đường dẫn cho trình duyệt."""
+    return sync.digest([str(work.resolve()), work.stat().st_ino])
+
+
 def _project_summary(d: Path, cfg_path: Path | None = None) -> dict:
     from dub.cli import apply_project_config, load_config
 
@@ -242,6 +247,7 @@ def _project_summary(d: Path, cfg_path: Path | None = None) -> dict:
         qc = None
     return {
         "id": d.name,
+        "draft_scope": _draft_scope(d),
         "title": str(meta.get("title") or d.name),
         "channel": str(meta.get("channel") or ""),
         "duration": round(duration, 1),
@@ -479,6 +485,15 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    def _check_edit_source(work: Path, body: dict) -> None:
+        """Kiểm tra lại dưới khóa, kể cả khi lời dịch hoặc IPA vẫn giữ nguyên phiên bản."""
+        if "draft_scope" in body and body["draft_scope"] != _draft_scope(work):
+            raise HTTPException(status_code=409, detail="Thư mục dự án đã thay đổi. Hãy đối chiếu bản nháp.")
+        if "source_revision" in body:
+            source = read_optional_json(work / "sentences.json", [])
+            if body["source_revision"] != sync.digest(source):
+                raise HTTPException(status_code=409, detail="Lời gốc đã thay đổi. Hãy đối chiếu bản nháp.")
+
     @contextmanager
     def _edit_project(vid: str):
         try:
@@ -689,6 +704,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "disk_bytes": disk_bytes,
             "rows": merged_rows,
             "source_rows": sentences,
+            "draft_scope": _draft_scope(work),
             "source_revision": sync.digest(sentences),
             "translation_revision": sync.digest(rows),
             "ipa_revision": sync.digest(phonemes),
@@ -828,6 +844,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     @app.post("/api/project/{vid}/sentences")
     def api_save_sentences(vid: str, body: dict = Body(...)):
         with _edit_project(vid) as work:
+            _check_edit_source(work, body)
             tr_p = work / "translated.json"
             if not tr_p.exists():
                 raise FileNotFoundError("Chưa có translated.json")
@@ -925,10 +942,13 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         from dub.tts import affected_ipa_ids
 
         with _edit_project(vid) as work:
-            raw_p = body.get("phonemes") or {}
+            _check_edit_source(work, body)
+            raw_p = body.get("phonemes")
+            if not isinstance(raw_p, dict):
+                raise ValueError("Bảng IPA phải là một đối tượng JSON. Dùng {} nếu muốn xóa hết các mục.")
             clean = {str(k).strip(): ipa for k, v in raw_p.items()
                      if str(k).strip() and (ipa := sanitize_ipa(str(v)))}
-            cfg = apply_project_config(_load_cfg(), work)
+            cfg = apply_project_config(_load_cfg(), work, persist=not body.get("preview"))
             if body.get("preview"):
                 return {"affected_ids": affected_ipa_ids(work, app_root, cfg.get("tts") or {}, clean)}
             previous = read_optional_json(work / "phonemes.json", {})

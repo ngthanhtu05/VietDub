@@ -258,6 +258,14 @@
   .merge-review {margin:10px 0;overflow-wrap:anywhere}
   .merge-review .banner {display:block;margin:6px 0}
   .merge-review .row {margin-top:8px}
+  .draft-bar {display:flex;align-items:center;gap:10px;flex:none;padding:6px var(--space);font-size:13px;
+    color:var(--deep);background:var(--soft);border-bottom:1px solid var(--accent-border)}
+  .draft-bar.failed {color:var(--err-text);background:#fff3f4;border-color:#f6d6db}
+  .draft-bar span {flex:1;line-height:1.4}
+  .draft-mark {color:var(--deep);font-weight:600}
+  #draftText {min-height:136px;max-height:36dvh;white-space:pre-wrap;line-height:1.6;resize:vertical}
+  #draftDialog .modal-foot {justify-content:space-between}
+  #draftPicker {width:100%}
   .part-controls {margin-bottom:10px;gap:7px}
   .part-controls select {padding:6px 8px;max-width:100%;font-size:12px}
   #partialStatus {display:block;line-height:1.5;margin-bottom:8px;overflow-wrap:anywhere}
@@ -588,6 +596,11 @@
         Biên tập <span class="tab-badge is-warn" id="badgeQC" hidden></span>
       </button>
     </nav>
+    <div class="draft-bar" id="draftBar" hidden>
+      <svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg>
+      <span id="draftStatus" role="status"></span>
+      <button class="btn btn-secondary btn-sm" id="showDrafts" onclick="openDrafts()">Xem nháp</button>
+    </div>
     <div class="content" id="tab-overview">
       <div class="container">
         <div id="emptyNotice" class="empty-state" style="display:none">
@@ -967,7 +980,7 @@
                   <span id="ipaJsonState" class="pill pill-ok">JSON hợp lệ</span>
                 </div>
                 <div id="ipaConflicts" class="merge-review" role="alert"></div>
-                <textarea id="phonemesBox" rows="9" class="mono" style="font-size:12px" oninput="state.phonemesDirty=true;validatePhonemesJson()"></textarea>
+                <textarea id="phonemesBox" rows="9" class="mono" style="font-size:12px" oninput="editPhonemes()"></textarea>
               </div>
 
               <div class="card-footer">
@@ -1101,6 +1114,23 @@
   </div>
   <p class="review-hint" id="cueStatus" role="status"></p>
   <div class="review-scroll" id="cueList"></div>
+</dialog>
+<dialog class="modal-box review-dialog" id="draftDialog" aria-labelledby="draftTitle">
+  <div class="modal-head">
+    <h2 class="modal-title" id="draftTitle">Bản nháp trên máy</h2>
+    <button class="btn btn-ghost btn-xs" onclick="this.closest('dialog').close()">Đóng</button>
+  </div>
+  <div class="review-controls">
+    <select id="draftPicker" aria-label="Chọn bản nháp" onchange="previewDraft()"></select>
+  </div>
+  <p class="review-hint" id="draftHint" role="status"></p>
+  <div class="review-scroll">
+    <textarea id="draftText" readonly aria-label="Nội dung nháp để sao chép"></textarea>
+  </div>
+  <div class="modal-foot">
+    <button class="btn btn-danger btn-sm" id="discardDraft" onclick="discardDraft()">Bỏ bản nháp</button>
+    <button class="btn btn-primary btn-sm" id="restoreDraft" onclick="restoreDraft()">Khôi phục</button>
+  </div>
 </dialog>
 <dialog class="modal-box review-dialog" id="historyDialog" aria-labelledby="historyTitle">
   <div class="modal-head">
@@ -1275,11 +1305,14 @@ async function refreshAll(){
   if(state.curId && (!current || current.error) && hasUnsavedDrafts())
     throw new Error(current?.error || 'Không tìm thấy video đang sửa. Hãy sao chép bản nháp trước khi chuyển video.');
   if(current && !current.error) await selectProject(current.id);
-  else await openFirstAvailable();
+  else await openFirstAvailable(!state.curId);
 }
 
-async function openFirstAvailable(){
-  for(const p of state.projects){
+async function openFirstAvailable(preferDraft=false){
+  const recent = preferDraft && latestDraftScope();
+  const projects = recent ? [...state.projects].sort((a,b)=>
+    Number(b.draft_scope===recent)-Number(a.draft_scope===recent)) : state.projects;
+  for(const p of projects){
     if(p.error) continue;
     try { await selectProject(p.id); return; }
     catch(e){
@@ -1298,6 +1331,7 @@ function showEmptyProject(){
   byId('overviewBody').style.display = 'none';
   state.curId = null;
   state.proj = null;
+  leaveDraft();
   releaseMediaHandles();
   byId('vidTitle').textContent = 'VietDub Studio';
   document.querySelector('.project-info').hidden = true;
@@ -1457,13 +1491,14 @@ function renderProjects(){
           <span class="thumb"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg>${p.has_dubbed ? `<img alt="" id="${esc(key)}" ${covers.has(key) ? 'src="' + covers.get(key) + '"' : ''}>` : ''}</span>
           <span class="grow">
             <span class="proj-title">${esc(p.title || p.id)}</span>
-            <span class="proj-meta">${fmtT(p.duration)}<span class="dot"></span>${esc(caption)}</span>
+            <span class="proj-meta"><span class="draft-mark" hidden>Nháp · </span>${fmtT(p.duration)}<span class="dot"></span>${esc(caption)}</span>
           </span>
         </button>
         <button class="icon-btn proj-del-btn" title="Xóa dự án" aria-label="Xóa dự án ${esc(p.id)}" onclick="openDeleteModal(this.parentNode.dataset.vid)"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg></button>
       </div>`;
   }).join('');
   box.querySelectorAll('.proj-item').forEach(item => thumbObserver.observe(item));
+  markDraftProjects();
 }
 
 async function chooseProject(id){
@@ -1694,33 +1729,294 @@ function renderNextStepBanner(p){
   }
 }
 
+/* Bản nháp chỉ nằm trong trình duyệt. Mỗi lần mở trình biên tập có khóa riêng,
+   kể cả khi nhân đôi tab. Chỉ lưu mốc đối chiếu của những câu đang sửa. */
+const draftPrefix = 'vietdub:editor:1:';
+const draftFields = {edits:'vi',deliveryEdits:'delivery',focusEdits:'emphasis'};
+let activeDraft = '', draftFailed = false, draftKeys = [], viewedDraft = null;
+
+function draftScope(p){
+  return draftPrefix + p.draft_scope + ':';
+}
+function latestDraftScope(){
+  refreshDraftBar();
+  let latest;
+  for(const key of draftKeys){
+    try{
+      const d = JSON.parse(localStorage.getItem(key));
+      if(Number.isFinite(d.saved) && (!latest || d.saved>latest.saved) &&
+         key.startsWith(draftScope(d)) && state.projects.some(p=>p.draft_scope===d.draft_scope)) latest = d;
+    }catch(_){ /* Nháp hỏng vẫn có thể mở để sao chép trong đúng video. */ }
+  }
+  return latest?.draft_scope || state.projects.find(p=>draftKeys.some(k=>k.startsWith(draftScope(p))))?.draft_scope;
+}
+function editingDraft(){
+  return editedCount()>0 || state.phonemesDirty;
+}
+function draftRecord(){
+  const p = state.proj;
+  const ids = new Set(Object.keys(draftFields).flatMap(field=>Object.keys(state[field])));
+  const rows = p.rows.filter(r=>ids.has(String(r.id))).map(({id,en,start,end,vi,delivery,emphasis})=>
+    ({id,en,start,end,vi,delivery:delivery??'',emphasis:emphasis??''}));
+  return {
+    id:p.id, draft_scope:p.draft_scope, saved:Date.now(), rows,
+    source_revision:p.source_revision, translation_revision:p.translation_revision, ipa_revision:p.ipa_revision,
+    edits:state.edits, deliveryEdits:state.deliveryEdits, focusEdits:state.focusEdits,
+    raw:state.phonemesDirty ? byId('phonemesBox').value : null,
+    phonemes:state.phonemesDirty ? p.phonemes : null,
+    conflicts:state.conflicts
+  };
+}
+function markDraftProjects(){
+  const scopes = new Set(draftKeys.map(k=>k.slice(0,k.lastIndexOf(':')+1)));
+  const videos = new Set(state.projects.filter(p=>scopes.has(draftScope(p))).map(p=>p.id));
+  for(const item of byId('projectList').querySelectorAll('.proj-item')){
+    item.querySelector('.draft-mark').hidden = !videos.has(item.dataset.vid);
+  }
+}
+function refreshDraftBar(){
+  draftKeys = [];
+  try{
+    const storage = window.localStorage;
+    for(let i=0;i<storage.length;i++){
+      const key = storage.key(i);
+      if(key?.startsWith(draftPrefix)) draftKeys.push(key);
+    }
+  }catch(_){ draftFailed = true; }
+  markDraftProjects();
+  const p = state.proj, bar = byId('draftBar');
+  const keys = p ? draftKeys.filter(k=>k.startsWith(draftScope(p))) : [];
+  const others = keys.filter(k=>k!==activeDraft);
+  bar.hidden = !p || (!keys.length && !draftFailed);
+  bar.classList.toggle('failed',draftFailed);
+  byId('showDrafts').hidden = !keys.length;
+  byId('draftStatus').textContent = draftFailed
+    ? 'Không thể cập nhật nháp trên máy. Hãy lưu hoặc sao chép trước khi đóng trang.'
+    : others.length ? 'Có ' + others.length + ' bản nháp ' + (activeDraft ? 'khác ' : '') + 'trên trình duyệt này.'
+    : 'Đã lưu nháp · Dự án chưa đổi';
+}
+function leaveDraft(){
+  activeDraft = '';
+  draftFailed = false;
+  viewedDraft = null;
+  byId('draftText').value = '';
+  byId('draftBar').hidden = true;
+}
+function saveLocalDraft(){
+  if(!state.proj || state.proj.id!==state.curId) return false;
+  const oldKey = activeDraft, failed = draftFailed;
+  try{
+    if(editingDraft()){
+      const key = activeDraft || draftScope(state.proj) + crypto.getRandomValues(new Uint32Array(4)).join('-');
+      localStorage.setItem(key,JSON.stringify(draftRecord()));
+      activeDraft = key;
+    }else if(activeDraft){
+      localStorage.removeItem(activeDraft);
+      activeDraft = '';
+    }
+    draftFailed = false;
+  }catch(_){ draftFailed = true; }
+  if(oldKey!==activeDraft || failed!==draftFailed) refreshDraftBar();
+  return !draftFailed;
+}
+window.addEventListener('storage',event=>{
+  if(event.key && !event.key.startsWith(draftPrefix)) return;
+  // Cửa sổ khác có thể đã nhận bản sao trong lúc cửa sổ này vẫn đang gõ.
+  if(event.key===activeDraft && event.newValue===null && editingDraft()) saveLocalDraft();
+  refreshDraftBar();
+});
+
+function draftDescription(d){
+  const count = d.rows.length;
+  return [new Date(d.saved).toLocaleString('vi-VN'), count ? count+' câu' : '', d.raw!==null ? 'IPA' : '']
+    .filter(Boolean).join(' · ');
+}
+function draftContents(d){
+  const lines = [];
+  for(const r of d.rows){
+    const id = r.id;
+    lines.push('Câu #'+id+' · '+fmtT(r.start)+' · '+r.en);
+    if(Object.hasOwn(d.edits,id)) lines.push('Lời Việt · '+d.edits[id]);
+    if(Object.hasOwn(d.deliveryEdits,id)) lines.push('Ngữ điệu · '+(deliveryLabels[d.deliveryEdits[id]] || 'Tự động'));
+    if(Object.hasOwn(d.focusEdits,id)) lines.push('Nhấn cụm · '+focusLabel(d.focusEdits[id]));
+    lines.push('');
+  }
+  if(d.raw!==null) lines.push('Bảng IPA',d.raw);
+  return lines.join('\n');
+}
+function openDrafts(){
+  refreshDraftBar();
+  const picker = byId('draftPicker');
+  picker.replaceChildren();
+  const records = [];
+  try{
+    for(const key of draftKeys.filter(k=>k.startsWith(draftScope(state.proj)))){
+      const raw = localStorage.getItem(key);
+      if(raw===null) continue;
+      try{
+        const d = JSON.parse(raw);
+        records.push({key,label:draftDescription(d),saved:d.saved});
+      }catch(_){ records.push({key,label:'Nháp không đọc được',saved:0}); }
+    }
+  }catch(_){ return toast('Không thể đọc bản nháp của trình duyệt.',false); }
+  if(!records.length) return;
+  records.sort((a,b)=>b.saved-a.saved);
+  for(const r of records) picker.add(new Option((r.key===activeDraft ? 'Đang sửa · ' : '')+r.label,r.key));
+  previewDraft();
+  byId('draftDialog').showModal();
+}
+
+// Dữ liệu trình duyệt có thể bị sửa, thiếu trường hoặc thuộc phiên bản cũ.
+function recoveryPlan(d,p){
+  if(d.id!==p.id || d.draft_scope!==p.draft_scope || p.source_mismatch ||
+     d.source_revision!==p.source_revision)
+    throw new Error('Dự án, lời gốc hoặc mốc thời gian đã đổi. Hãy sao chép phần cần giữ.');
+  const invalid = new Error('Không thể đối chiếu bản nháp. Hãy sao chép phần cần giữ.');
+  const map = v=>v && typeof v==='object' && !Array.isArray(v);
+  if(!Array.isArray(d.rows) || !Array.isArray(d.conflicts) || !Number.isFinite(d.saved) ||
+     d.conflicts.some(c=>!map(c) || !['ipa','vi','delivery','emphasis'].includes(c.field) || typeof c.key!=='string') ||
+     typeof d.translation_revision!=='string' || typeof d.ipa_revision!=='string' ||
+     (d.raw!==null && (typeof d.raw!=='string' || !map(d.phonemes)))) throw invalid;
+  const ids = new Set(d.rows.map(r=>String(r.id)));
+  if(ids.size!==d.rows.length || d.rows.some(r=>!Number.isSafeInteger(r.id) ||
+    Object.values(draftFields).some(field=>typeof r[field]!=='string'))) throw invalid;
+  for(const field of Object.keys(draftFields)){
+    if(!map(d[field]) || Object.entries(d[field]).some(([id,v])=>!ids.has(id) || typeof v!=='string')) throw invalid;
+  }
+  let ipa = mergeDrafts(p,d.raw,d,d);
+  if(ipa===JSON.stringify(p.phonemes,null,2)) ipa = null;
+  pruneSaved(p,d);
+  return {draft:d,ipa};
+}
+
+function previewDraft(){
+  const key = byId('draftPicker').value;
+  const hint = byId('draftHint'), text = byId('draftText');
+  text.rows = 6;
+  const current = key===activeDraft;
+  viewedDraft = null;
+  text.value = '';
+  byId('restoreDraft').disabled = byId('discardDraft').disabled = true;
+  try{
+    const raw = localStorage.getItem(key);
+    if(raw===null) throw new Error();
+    viewedDraft = {key,raw};
+    byId('discardDraft').disabled = !!(state.savingLines || state.savingIpa || (current && draftFailed));
+    text.value = raw;
+    const d = JSON.parse(raw);
+    text.value = draftContents(d);
+    text.rows = Math.min(14, Math.max(6,text.value.split('\n').length));
+    if(current){
+      hint.textContent = draftFailed ? 'Đây là lần lưu nháp thành công gần nhất. Phần mới gõ có thể chưa có ở đây.'
+        : 'Bạn đang sửa bản nháp này. Lưu lời và IPA riêng để cập nhật dự án.';
+      return;
+    }
+    if(hasUnsavedDrafts() || state.savingLines || state.savingIpa || state.savingSource){
+      hint.textContent = 'Hãy lưu hoặc bỏ phần đang sửa trước khi khôi phục bản khác.';
+      return;
+    }
+    const p = state.proj;
+    try{ recoveryPlan(d,p); }catch(e){ hint.textContent = e.message; return; }
+    const changed = d.translation_revision!==p.translation_revision || d.ipa_revision!==p.ipa_revision;
+    hint.textContent = (changed || d.conflicts.length ? 'Dữ liệu đã thay đổi. Hãy đối chiếu các mục khác nhau. ' : '') +
+      'Khôi phục chỉ đưa nháp vào ô sửa. Bạn quyết định khi nào lưu vào dự án.';
+    byId('restoreDraft').disabled = false;
+  }catch(_){ hint.textContent = 'Không đọc được bản nháp. Hãy sao chép nội dung còn lại nếu cần.'; }
+}
+function checkViewedDraft(record){
+  if(!record || !record.key.startsWith(draftScope(state.proj)) || localStorage.getItem(record.key)!==record.raw)
+    throw new Error('Bản nháp đã thay đổi ở cửa sổ khác. Hãy mở lại danh sách nháp.');
+}
+function draftError(error){
+  if(!byId('draftDialog').open) return toast(error.message,false,6500);
+  byId('draftHint').textContent = error.message;
+  byId('restoreDraft').disabled = byId('discardDraft').disabled = true;
+}
+async function restoreDraft(){
+  const record = viewedDraft, visit = state.visit;
+  if(!record || hasUnsavedDrafts() || state.savingLines || state.savingIpa || state.savingSource) return;
+  byId('draftPicker').disabled = byId('discardDraft').disabled = byId('restoreDraft').disabled = true;
+  try{
+    // Đọc lại dữ liệu đã duyệt trước khi ghép. Không gửi nội dung nháp lên máy chủ.
+    const p = await selectProject(state.curId,record);
+    if(!p || visit!==state.visit || state.proj!==p || hasUnsavedDrafts()) return;
+    checkViewedDraft(record);
+    const {draft,ipa} = recoveryPlan(JSON.parse(record.raw),p);
+    for(const field of Object.keys(draftFields)) state[field] = draft[field];
+    state.conflicts = draft.conflicts;
+    if(ipa!==null){
+      byId('phonemesBox').value = ipa;
+      byId('ipaPanel').open = true;
+      state.phonemesDirty = true;
+      validatePhonemesJson(false);
+    }
+    updateUnsavedPill();
+    showConflicts();
+    if(editedCount()) jumpToSentences('all');
+    else if(state.phonemesDirty) jumpToIpa();
+    if(saveLocalDraft() && localStorage.getItem(record.key)===record.raw)
+      localStorage.removeItem(record.key);
+    toast(!editingDraft() ? 'Dự án đã có các thay đổi này.' :
+      state.conflicts.length ? 'Hãy đối chiếu các mục xung đột trước khi lưu.' : 'Đã khôi phục nháp. Dự án chưa thay đổi.');
+  }catch(e){ draftError(e); }
+  finally{
+    byId('draftPicker').disabled = false;
+    refreshDraftBar();
+  }
+}
+function discardDraft(){
+  const record = viewedDraft;
+  if(!record || state.savingLines || state.savingIpa || (record.key===activeDraft && draftFailed)) return;
+  if(!confirm('Bỏ bản nháp này? Dữ liệu đã lưu trong dự án sẽ được giữ nguyên.')) return;
+  try{
+    checkViewedDraft(record);
+    localStorage.removeItem(record.key);
+    if(record.key===activeDraft){
+      activeDraft = '';
+      for(const field of Object.keys(draftFields)) state[field] = {};
+      state.phonemesDirty = draftFailed = false;
+      state.conflicts = [];
+      byId('phonemesBox').value = JSON.stringify(state.proj.phonemes,null,2);
+      validatePhonemesJson(false);
+      showConflicts();
+      renderSentences();
+      updateUnsavedPill();
+    }
+    byId('draftDialog').close();
+    refreshDraftBar();
+  }catch(e){ draftError(e); }
+}
+
 // Đối chiếu bản nháp, phiên bản lúc bắt đầu sửa và giá trị vừa tải.
-function mergeDrafts(p, ipaText){
-  const prior = state.proj;
+function mergeDrafts(p, ipaText, prior=state.proj, draft=state){
   const previous = new Map(prior.rows.map(r=>[String(r.id),r]));
   const latest = new Map(p.rows.map(r=>[String(r.id),r]));
   const conflicts = [];
   function compare(field,key,base,mine,theirs){
     if(mine === theirs) return;
-    if(base !== theirs || state.conflicts.some(c=>c.field === field && c.key === key)){
+    if(base !== theirs || draft.conflicts.some(c=>c.field === field && c.key === key)){
       conflicts.push({field,key,mine,theirs});
     }
   }
-  for(const [field,edits] of [['vi',state.edits],['delivery',state.deliveryEdits],['emphasis',state.focusEdits]]){
+  for(const [field,edits] of [['vi',draft.edits],['delivery',draft.deliveryEdits],['emphasis',draft.focusEdits]]){
     for(const [key,mine] of Object.entries(edits)){
       const a = previous.get(key), b = latest.get(key);
       if(!a || !b || a.en !== b.en || a.start !== b.start || a.end !== b.end)
         throw new Error('Câu #' + key + ' đã đổi nguồn hoặc mốc. Hãy sao chép bản nháp trước khi tải lại.');
+      // Lưu lời mới có thể tự bỏ cụm nhấn không còn trong câu. Không tự ghi đè lựa chọn vừa duyệt.
+      if(field==='vi' && b.emphasis && b.emphasis!=='-' && !validFocus(mine,b.emphasis) &&
+         (a.emphasis!==b.emphasis || draft.conflicts.some(c=>c.field==='emphasis' && c.key===key)))
+        throw new Error('Lời nháp câu #'+key+' không còn cụm nhấn vừa lưu. Hãy sao chép lời để đối chiếu.');
       compare(field,key,a[field],mine,b[field]);
     }
   }
   if(ipaText != null){
     const base = prior.phonemes, remote = p.phonemes;
     let local;
-    try { local = JSON.parse(ipaText || '{}'); } catch(_){}
-    if(!local || typeof local!=='object' || Array.isArray(local)){
+    try { local = parsePhonemes(ipaText); } catch(_){}
+    if(!local){
       if(prior.ipa_revision !== p.ipa_revision) throw new Error('Bảng IPA đã thay đổi. Hãy sửa cú pháp JSON trước khi đối chiếu.');
-      conflicts.push(...state.conflicts.filter(c=>c.field==='ipa'));
+      conflicts.push(...draft.conflicts.filter(c=>c.field==='ipa'));
     } else {
       const merged = new Map(Object.entries(remote));
       for(const key of new Set([...Object.keys(base),...Object.keys(local)])){
@@ -1734,8 +2030,16 @@ function mergeDrafts(p, ipaText){
       if(prior.ipa_revision !== p.ipa_revision) ipaText = JSON.stringify(Object.fromEntries(merged),null,2);
     }
   }
-  state.conflicts = conflicts;
+  draft.conflicts = conflicts;
   return ipaText;
+}
+
+function pruneSaved(p,draft){
+  for(const row of p.rows){
+    for(const [key,field] of Object.entries(draftFields)){
+      if(draft[key][row.id]===row[field]) delete draft[key][row.id];
+    }
+  }
 }
 
 function showConflicts(){
@@ -1755,7 +2059,7 @@ function showConflicts(){
       item.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>{
         if(i===1 && ipa){
           if(!validatePhonemesJson()) return toast('Cần sửa cú pháp JSON trước.',false);
-          const values = new Map(Object.entries(JSON.parse(byId('phonemesBox').value || '{}')));
+          const values = new Map(Object.entries(parsePhonemes(byId('phonemesBox').value)));
           if(theirs===undefined) values.delete(key);
           else values.set(key,theirs);
           byId('phonemesBox').value = JSON.stringify(Object.fromEntries(values),null,2);
@@ -1766,6 +2070,9 @@ function showConflicts(){
           updateUnsavedPill();
         }
         state.conflicts = state.conflicts.filter(c=>c!==conflict);
+        if(ipa && byId('phonemesBox').value===JSON.stringify(state.proj.phonemes,null,2))
+          state.phonemesDirty = false;
+        saveLocalDraft();
         showConflicts();
       });
       box.append(item);
@@ -1782,7 +2089,7 @@ function unresolved(ipa){
   return true;
 }
 
-async function selectProject(vid){
+async function selectProject(vid,restoring=null){
   const request = {vid};
   state.selection = request;
   let p;
@@ -1792,11 +2099,19 @@ async function selectProject(vid){
     throw e;
   }
   if(request !== state.selection) return;
+  if(restoring && (!byId('draftDialog').open || restoring!==viewedDraft || hasUnsavedDrafts())) return;
   // Chỉ hỏi khi sắp thay dữ liệu, kể cả phần gõ thêm trong lúc chờ tải.
   const sameProject = (vid === state.curId);
   const preserveDrafts = sameProject && !!state.proj;
-  if(!sameProject && state.curId && hasUnsavedDrafts() &&
-     !confirm('Chuyển video sẽ bỏ các thay đổi chưa lưu. Bạn có muốn tiếp tục?')) return;
+  if(!sameProject && state.curId && hasUnsavedDrafts()){
+    const message = editingDraft() && saveLocalDraft()
+      ? 'Lời Việt, ngữ điệu, cụm nhấn và IPA được giữ trên trình duyệt. Các phần khác chưa lưu sẽ mất. Chuyển video?'
+      : 'Chuyển video sẽ bỏ các thay đổi chưa lưu. Bạn có muốn tiếp tục?';
+    if(!confirm(message)) return;
+  }
+  if(preserveDrafts && editingDraft() &&
+      (p.draft_scope!==state.proj.draft_scope || p.source_revision!==state.proj.source_revision))
+    throw new Error('Dự án hoặc lời gốc đã thay đổi. Nháp vẫn được giữ. Hãy sao chép trước khi tải lại.');
   document.querySelectorAll('.review-dialog[open]').forEach(dialog=>dialog.close());
   if(preserveDrafts && hasSourceChanges() && p.source_revision !== state.proj?.source_revision){
     toast('Lời gốc đã thay đổi. Hãy sao chép bản nháp trước khi tải lại dự án.', false);
@@ -1810,6 +2125,7 @@ async function selectProject(vid){
     [cursor.dataset.sid,cursor.selectionStart,cursor.selectionEnd] : null;
   if(preserveDrafts) savedPhonemes = mergeDrafts(p, savedPhonemes);
   if(!sameProject){
+    leaveDraft();
     state.visit++;
     state.sessionRequest++;
     state.sessionDirty = false;
@@ -1869,14 +2185,7 @@ async function selectProject(vid){
   applyProjectAudioCfg(p.project_config || state.config);
   showVoiceAdvice(p);
   if(preserveDrafts){
-    const savedLines = new Map((p.rows || []).map(r => [r.id, r.vi || '']));
-    for(const r of p.rows || []){
-      if(r.delivery === state.deliveryEdits[r.id]) delete state.deliveryEdits[r.id];
-      if(r.emphasis === state.focusEdits[r.id]) delete state.focusEdits[r.id];
-    }
-    for(const k of Object.keys(state.edits)){
-      if(savedLines.get(Number(k)) === state.edits[k]) delete state.edits[k];
-    }
+    pruneSaved(p,state);
     updateUnsavedPill();
   }
 
@@ -1934,6 +2243,8 @@ async function selectProject(vid){
   renderSentences();
   renderManual({savedReply, savedPhonemes});
   showConflicts();
+  if(preserveDrafts && (activeDraft || editingDraft())) saveLocalDraft();
+  refreshDraftBar();
   if(preserveDrafts && state.tab==='sentences') requestAnimationFrame(()=>{
     if(state.proj!==p) return;
     if(focused){
@@ -1943,6 +2254,7 @@ async function selectProject(vid){
     }
     byId('tab-sentences').scrollTop = editorScroll;
   });
+  return p;
 }
 
 function openEditor(){
@@ -1992,6 +2304,7 @@ function editDelivery(id, el){
   el.classList.toggle('is-dirty', changed);
   markLine(id,el.closest('tr'));
   updateUnsavedPill();
+  saveLocalDraft();
 }
 function focusLabel(value){
   return value==='-' ? 'Không nhấn' : value || 'Theo cấu hình';
@@ -2030,6 +2343,7 @@ function setFocus(id,btn,value){
   else state.focusEdits[id]=value;
   markLine(id,tr);
   updateUnsavedPill();
+  saveLocalDraft();
 }
 function validFocus(text,phrase){
   if(!phrase || !/[\p{L}\p{N}]/u.test(phrase) || /[\n;!?]|[.,](?![\p{L}\p{N}])/u.test(phrase)) return false;
@@ -2079,6 +2393,7 @@ function onEditSentence(id, el){
   }
   markLine(id,tr);
   updateUnsavedPill();
+  saveLocalDraft();
 }
 
 async function scanVoice(){
@@ -2264,6 +2579,7 @@ function undoLine(id){
   showConflicts();
   renderSentences();
   updateUnsavedPill();
+  saveLocalDraft();
 }
 
 const projectURL = path => '/api/project/'+encodeURIComponent(state.curId)+'/'+path;
@@ -2325,7 +2641,7 @@ async function loadReading(context){
     if(listening!==current) return;
     const body = {...draftBody(),id:current.id,context,kind:'text',natural_reading:byId('tryNatural').checked};
     if(state.phonemesDirty){
-      try { body.phonemes = JSON.parse(byId('phonemesBox').value || '{}'); }
+      try { body.phonemes = parsePhonemes(byId('phonemesBox').value); }
       catch(_){ throw new Error('Hãy sửa cú pháp JSON trong bảng IPA trước khi nghe thử.'); }
       if(!body.phonemes || typeof body.phonemes!=='object' || Array.isArray(body.phonemes))
         throw new Error('Bảng IPA cần chứa tên và cách đọc theo dạng từ điển.');
@@ -2516,17 +2832,32 @@ function setIpaFilter(f){
   renderTerms();
 }
 
-let ipaTimer, ipaRequest = 0;
-function validatePhonemesJson(){
+let ipaTimer, ipaRequest = 0, ipaEditVersion = 0;
+function parsePhonemes(raw){
+  // Ô trống có thể là bản nháp đang gõ dở. Chỉ {} mới là bảng rỗng hợp lệ.
+  const table = JSON.parse(raw);
+  if(!table || Array.isArray(table) || typeof table!=='object') throw new Error('Bảng IPA phải là một đối tượng JSON.');
+  return table;
+}
+function editPhonemes(){
+  ipaEditVersion++;
+  state.phonemesDirty = state.savingIpa || byId('phonemesBox').value!==JSON.stringify(state.proj.phonemes,null,2);
+  if(!state.phonemesDirty){
+    state.conflicts = state.conflicts.filter(c=>c.field!=='ipa');
+    showConflicts();
+  }
+  saveLocalDraft();
+  validatePhonemesJson();
+}
+function validatePhonemesJson(preview=true){
   clearTimeout(ipaTimer);
   const request = ++ipaRequest;
   const label = byId('ipaImpact');
   label.textContent = 'Bấm Sửa ở bảng trên để chèn thuật ngữ';
   const badge = byId('ipaJsonState');
   try{
-    const phonemes = JSON.parse(byId('phonemesBox').value || '{}');
-    if(!phonemes || Array.isArray(phonemes) || typeof phonemes !== 'object') throw new Error();
-    if(state.phonemesDirty){
+    const phonemes = parsePhonemes(byId('phonemesBox').value);
+    if(preview && state.phonemesDirty){
       label.textContent = 'Đang kiểm tra các câu bị ảnh hưởng…';
       const id = state.curId;
       ipaTimer = setTimeout(async () => {
@@ -2556,11 +2887,10 @@ function insertIpaTerm(idx){
   const currentIpa = (it.ipas && it.ipas[0]) ? it.ipas[0] : '';
   const box = byId('phonemesBox');
   try{
-    const obj = JSON.parse(box.value || '{}');
+    const obj = parsePhonemes(box.value);
     if(!(term in obj)) obj[term] = currentIpa || '';
     box.value = JSON.stringify(obj, null, 2);
-    state.phonemesDirty = true;
-    validatePhonemesJson();
+    editPhonemes();
     box.focus();
     const pos = box.value.indexOf(`"${term}"`);
     if(pos >= 0){ box.setSelectionRange(pos, pos + term.length + 2); }
@@ -2714,8 +3044,8 @@ async function saveSource(){
   if(state.savingSource) return;
   const id = state.curId, visit = state.visit;
   const updates = {...state.sourceEdits}, submitted = {...state.sourceActions};
-  if(state.sessionDirty || state.replyDirty || editedCount() || byId('reviewReply').value.trim())
-    return toast('Hãy lưu hoặc bỏ bản dịch đang sửa trước khi đổi lời gốc.',false);
+  if(state.sessionDirty || state.replyDirty || editingDraft() || byId('reviewReply').value.trim())
+    return toast('Hãy lưu hoặc bỏ bản dịch và IPA đang sửa trước khi đổi lời gốc.',false);
   const actions = Object.entries(state.sourceActions).map(([sid, action]) =>
     (action === 'merge' ? 'Gộp vào câu trước' : 'Bỏ câu') + ' · #' + sid);
   if(actions.length && !confirm(actions.join('\n') + '\n\nLưu thay đổi lời gốc và đồng bộ bản dịch?')) return;
@@ -2729,6 +3059,7 @@ async function saveSource(){
     for(const [k,v] of Object.entries(updates)) if(state.sourceEdits[k]===v) delete state.sourceEdits[k];
     for(const [k,v] of Object.entries(submitted)) if(state.sourceActions[k]===v) delete state.sourceActions[k];
     if(hasSourceChanges() && actions.length) return toast('Đã đổi cấu trúc câu. Hãy sao chép các sửa đổi mới trước khi tải lại.',false);
+    if(editingDraft()) return toast('Đã lưu lời gốc. Hãy sao chép nháp vừa gõ trước khi tải lại.',false);
     state.proj.source_revision = saved.source_revision;
     if(!hasSourceChanges()) byId('sourcePanel').open = byId('sourceReview').open = false;
     await refreshAll();
@@ -3002,7 +3333,8 @@ async function saveSentences(andRun, retry=true){
   const here = ()=>visit===state.visit && project===state.curId;
   try{
     const res = await api('/api/project/'+encodeURIComponent(project)+'/sentences', {
-      method:'POST', body:JSON.stringify({updates, deliveries, focuses, revision:base.translation_revision}),
+      method:'POST', body:JSON.stringify({updates, deliveries, focuses, revision:base.translation_revision,
+        source_revision:base.source_revision, draft_scope:base.draft_scope}),
     });
     if(!here()) return;
     for(const r of base.rows){
@@ -3016,6 +3348,7 @@ async function saveSentences(andRun, retry=true){
     for(const [k,v] of Object.entries(focuses)) if(state.focusEdits[k]===v) delete state.focusEdits[k];
     state.savingLines = null;
     updateUnsavedPill();
+    saveLocalDraft();
     await selectProject(project);
     if(!here()) return;
     toast('Đã lưu ' + res.changed + ' câu sửa đổi.' + (editedCount() ? ' Bản nháp mới vẫn được giữ.' : ''));
@@ -3025,8 +3358,8 @@ async function saveSentences(andRun, retry=true){
     if(e.status===409 && retry && state.savingLines){
       state.savingLines = null;
       try{
-        await selectProject(project);
-        if(!here() || unresolved(false)) return;
+        const current = await selectProject(project);
+        if(!current || !here() || unresolved(false)) return;
         const unchanged = (sent,now)=>Object.keys(now).every(k=>sent[k]===now[k]);
         if(unchanged(updates,state.edits) && unchanged(deliveries,state.deliveryEdits) && unchanged(focuses,state.focusEdits))
           return await saveSentences(andRun,false);
@@ -3206,29 +3539,32 @@ async function savePhonemes(retry=true){
   if(!validatePhonemesJson()) return toast('JSON bảng phonemes đang sai cú pháp.', false);
   clearTimeout(ipaTimer);
   const project = state.curId, visit = state.visit, base = state.proj;
-  const raw = byId('phonemesBox').value;
+  const raw = byId('phonemesBox').value, submittedVersion = ipaEditVersion;
   const here = ()=>visit===state.visit && project===state.curId;
   state.savingIpa = true;
   try{
-    const obj = JSON.parse(raw || '{}');
+    const obj = parsePhonemes(raw);
     const res = await api('/api/project/'+encodeURIComponent(project)+'/phonemes', {
-      method:'POST', body:JSON.stringify({phonemes:obj,revision:base.ipa_revision}),
+      method:'POST', body:JSON.stringify({phonemes:obj,revision:base.ipa_revision,
+        source_revision:base.source_revision, draft_scope:base.draft_scope}),
     });
     if(!here()) return;
     base.phonemes = res.phonemes;
     base.ipa_revision = res.revision;
     state.phonemesDirty = raw!==byId('phonemesBox').value;
+    saveLocalDraft();
     toast('Đã lưu ' + res.count + ' mục IPA · ' + res.affected_ids.length + ' câu bị ảnh hưởng.');
     await selectProject(project);
   }catch(e){
     if(!here()) return;
     if(e.status===409 && retry){
-      const same = byId('phonemesBox').value===raw;
       try{
-        await selectProject(project);
-        if(!here() || unresolved(true)) return;
+        const current = await selectProject(project);
+        if(!current || !here() || unresolved(true)) return;
         state.savingIpa = false;
-        if(same) return await savePhonemes(false);
+        // Chỉ thử gửi lại nếu không có lần gõ mới, kể cả trong lúc chờ đối chiếu.
+        if(submittedVersion===ipaEditVersion && state.phonemesDirty) return await savePhonemes(false);
+        return toast('Bảng IPA đã thay đổi. Hãy kiểm tra lại trước khi lưu.',false);
       }catch(refreshError){ return toast(refreshError.message,false); }
     }
     toast(e.message,false);
@@ -3356,6 +3692,7 @@ async function confirmDeleteProject(){
       state.qcFixDirty = false;
       state.curId = null;
       state.proj = null;
+      leaveDraft();
       renderProjects();
       await openFirstAvailable();
     } else {

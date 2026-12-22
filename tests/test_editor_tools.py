@@ -56,6 +56,32 @@ def studio(tmp_path):
         yield w, c, rows
 
 
+def test_missing_ipa_table_is_not_an_explicit_clear(studio):
+    work, client, _ = studio
+    before = snapshot(work)
+    for body in ({}, {"phonemes": None}, {"phonemes": ""}, {"phonemes": []}):
+        assert client.post(URL + "phonemes", json=body).status_code == 400
+        assert snapshot(work) == before
+    assert client.post(URL + "phonemes", json={"phonemes": {}}).is_success
+    assert read_json(work / "phonemes.json") == {}
+
+
+@pytest.mark.parametrize("field", ["source_revision", "draft_scope"])
+def test_editor_rejects_old_source_and_foreign_draft_before_writes(studio, field):
+    work, client, _ = studio
+    project = client.get(URL.rstrip("/")).json()
+    guard = {key: project[key] for key in ("source_revision", "draft_scope")}
+    assert guard["draft_scope"] == client.get("/api/bootstrap").json()["projects"][0]["draft_scope"]
+    guard[field] = "khác"
+    before = snapshot(work)
+    for path, body in [
+        ("sentences", dict(revision=project["translation_revision"], updates={"9": "Không được ghi."})),
+        ("phonemes", dict(revision=project["ipa_revision"], phonemes={})),
+    ]:
+        assert client.post(URL + path, json={**guard, **body}).status_code == 409
+        assert snapshot(work) == before
+
+
 @pytest.mark.parametrize("sid,expected", [(20, [9, 20, 2]), (2, [20, 2]), (9, [9, 20])])
 def test_text_is_actual_input_with_chronological_neighbors(studio, sid, expected):
     w, c, rows = studio
