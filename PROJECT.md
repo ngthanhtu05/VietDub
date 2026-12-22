@@ -1,0 +1,84 @@
+# VietDub · Kiến trúc và dữ liệu
+
+VietDub lồng tiếng Việt cho video YouTube hoặc tệp cục bộ. Mặc định nhận dạng tiếng Anh, dùng một giọng VieNeu v3 Turbo cho cả video và xuất MP4 trên máy. Người dùng chuyển prompt sang ChatGPT hoặc Claude rồi nhập JSON. Ứng dụng không cần khóa API hay dịch vụ LLM chạy nền.
+
+[Quy tắc AI](AGENTS.md) · [Lý do kỹ thuật](DECISIONS.md) · [Tiến độ](HANDOFF.md) · [Cài đặt](README.md) · [Sổ tay thao tác](so-tay.md)
+
+## Điểm vào và cấu hình
+
+- **CLI** đi từ [dub/__main__.py](dub/__main__.py) tới `main` trong [dub/cli.py](dub/cli.py). `build_stages` khai báo phụ thuộc. `_run_pipeline_locked` quyết định chạy, bỏ qua, dừng hay yêu cầu người dùng can thiệp.
+- **Studio** mở bằng [start.bat](start.bat) hoặc `python -m dub web` tại [127.0.0.1:8765](http://127.0.0.1:8765). `create_app` trong [dub/web.py](dub/web.py) phục vụ FastAPI và [dub/web_ui.html](dub/web_ui.html) dùng HTML, CSS, JavaScript thuần, không cần bước build.
+- **Tác vụ** đi qua `POST /api/jobs/run` → `api_jobs_run` → `JobManager` → `sys.executable -u -m dub`. Studio đọc `/api/jobs/current`, đối chiếu mã tác vụ và dự án. CLI báo tiến độ qua `PROGRESS_MARKER` và trạng thái chờ qua `QC_PAUSE_MARKER`. Khi thêm tác vụ, kiểm tra cả HTML, API và tham số CLI.
+- **Cấu hình** theo thứ tự ưu tiên tăng dần từ [config.advanced.yaml](config.advanced.yaml) → [config.yaml](config.yaml) → `work/<id>/project.json` → cờ CLI truyền rõ ràng. `read_config` gộp đệ quy, tìm `advanced_config` cạnh YAML chính và hỗ trợ YAML đơn. `work_dir` tương đối tính từ gốc ứng dụng.
+- **Thiết lập theo video** do `PROJECT_CFG_KEYS` và `apply_project_config` quản lý, gồm chế độ, giọng, phong cách, ba mức âm lượng, mượn thời gian, ngữ điệu gốc và nhịp đọc tự nhiên. `--mode`, `--voice`, `--style` có thể được lưu. Dùng `persist=False` khi chỉ xem. **Lưu** áp dụng cho video hiện tại. **Đặt làm mặc định** sửa YAML chung và giữ chú thích qua `update_yaml_text`.
+
+## Tám khâu xử lý
+
+Mỗi video có một thư mục riêng, mặc định `work/<id>/`. Đường dẫn dữ liệu dưới đây tính từ đó. Sáu bước trong **Phòng thu** biểu thị tiến độ người dùng nhìn thấy. Các lượt ①–③ là những lần trao đổi với LLM.
+
+| Khâu | Xử lý | Tệp chính |
+| --- | --- | --- |
+| `download` | [download.py](dub/download.py) dùng yt-dlp hoặc nhập tệp cục bộ, kiểm tra hình và tiếng trước khi thay nguồn. | `video.mp4`, `audio.wav`, `meta.json`, có thể có `subs_en.vtt` |
+| `separate` | [separate.py](dub/separate.py) dùng Demucs ở chế độ `long_tieng`. Chế độ `thuyet_minh` bỏ qua và giữ âm gốc mặc định 12%. | `stems/vocals.wav`, `stems/no_vocals.wav` |
+| `asr` | [asr.py](dub/asr.py) ưu tiên phụ đề do người làm, sau đó faster-whisper với giọng đã tách khi có. [vad.py](dub/vad.py) dùng Silero tìm khoảng nói và nghỉ. | `asr.json`, `vad.json` khi có |
+| `segment` | [segment.py](dub/segment.py) chia và gộp theo từ, dấu câu, khoảng nghỉ. [source_review.py](dub/source_review.py) quản lý lời đã sửa và duyệt. | `sentences.json`, `asr_review.json` |
+| `translate` | [translate.py](dub/translate.py) kiểm tra và đồng bộ bản dịch nhập thủ công. [timing.py](dub/timing.py) dự báo độ dài dựa trên giọng. | `manual/`, `timing_plan.json`, `translated.json`, `phonemes.json` |
+| `tts` | [tts.py](dub/tts.py) tạo WAV theo câu, kiểm tra bằng Whisper khi bật. [prosody.py](dub/prosody.py) phân tích ngữ điệu. | `tts/0001.wav`, `tts/index.json`, `tts/rate.json`, `prosody.json` |
+| `align` | [timeline.py](dub/timeline.py) xác định mốc cảnh và phân bổ thời gian trong cụm. [align.py](dub/align.py) căn giọng và nhịp nghỉ. [qc.py](dub/qc.py) đánh giá kết quả. | `tts_fit/`, `timeline.json`, `qc_report.json` |
+| `mix` | [mix.py](dub/mix.py) kiểm tra timeline, trộn giọng và nền, chuẩn hóa âm lượng và xuất qua FFmpeg. [exports.py](dub/exports.py) quản lý cả bộ đầu ra. | `export.json`, `out/dubbed.mp4`, ba SRT và tùy chọn `out/nhac_nen.m4a` |
+
+## Hợp đồng dữ liệu ở ba lượt thủ công
+
+Python giữ ID và thời gian. [sync.py](dub/sync.py) kiểm tra ID nguyên duy nhất, `0 ≤ start < end` tính bằng giây, lời nguồn `text` và bản dịch `en`, `vi`. Khi nguồn đổi, `sync_manual` dùng `match_translations` ghép nguyên văn, câu lặp phải khớp cả hai mốc. Chỉ yêu cầu dịch lại phần thiếu.
+
+1. **① Rà lời gốc, tùy chọn.** `review-source` tạo `manual/source_prompt.txt`. Đối chiếu `request_id` trong `source_reply.txt`, xem `--preview` trước `--apply`. Gộp, tách hoặc bỏ câu cần chọn ID rõ ràng. `protected_source` giữ lời đã sửa hoặc duyệt khi chạy bình thường. `--redo segment` chủ động chia lại sau `backup_edits`.
+2. **② Dịch, bắt buộc.** `export-translate` tạo `manual/prompt.txt` theo [mẫu V2](prompts/manual_translate.txt). `import-translate` nhận `reply.txt` đúng `source_id`. Giữ ý, điều kiện, số liệu và sắc thái từng ID. Tên riêng nằm trong `vi`, IPA trong `phonemes`, ngữ điệu trong `delivery`. Python tính âm tiết. Khi đổi định dạng, sửa cả mẫu, JSON ví dụ, bộ tạo, bộ đọc và kiểm thử.
+3. **③ Sửa sau khi nghe, tùy chọn.** `qc-report` xem kết quả. `fix-qc` tạo `manual/qc_fix_prompt.txt`, nhận `qc_fix_reply.txt` qua `--apply`. Kiểm tra QC hiện hành, `request_id`, phiên bản và ID được phép theo `manual/qc_request.json`. Tạo lại prompt có thể khiến phản hồi đang chờ mất hiệu lực.
+
+**Dịch từng phần** dùng [translation_parts.py](dub/translation_parts.py). Studio mặc định gửi cả bài hoặc chia tối đa 20, 40, 80 câu mỗi phần. CLI có `--part-size`. Các phần có thể đến khác thứ tự. `manual/source.json` mô tả nguồn, `translation_pending.json` trong `manual/` giữ phần đã nhận, `missing.txt` liệt kê phần thiếu. Giữ bản dịch và IPA chính đến khi đủ câu. Đối chiếu `manual/imported.json` để bảo vệ sửa tay. Bản sao phiên nhập ở `backups/translations/`.
+
+## Studio và biên tập
+
+- **Phòng thu** dùng `projectStep` và `updateNavigation` theo dữ liệu đã lưu. **5 Biên tập** gọi `openEditor`, xóa tìm kiếm, chọn **Cần nghe lại** nếu có cảnh báo, nếu không chọn **Tất cả**. Vẫn vào được sau **6 Xuất MP4**.
+- **Dịch & IPA** cho phép duyệt nguồn, nhập JSON và sửa phát âm. Khi chưa dịch, tab **Biên tập** dẫn về đây. Có thể sửa lời ngay khi đã nhập dịch, trước khi tạo giọng.
+- **Biên tập** giữ nháp và bộ lọc khi đổi tab. `#91` tìm chính xác ID. Số cạnh tab đếm `manual_review`. **Mượn nhịp** dùng trị tuyệt đối của `borrowed_sec` từ 0,08 giây. `qc_failed` có thể trống khi chưa có QC. Phân biệt **Đối chiếu dịch** (`fidelity_issues`), **Rà lời gốc**, **Rà giọng** và **Trong prompt ③**.
+- **Lưu sửa đổi** kiểm tra `translation_revision`. Bảng IPA có `ipa_revision` riêng. Khi có xung đột, giữ phần gõ thêm và cho chọn giá trị. **Hoàn tác** bỏ nháp của câu. [edit_history.py](dub/edit_history.py) khôi phục phiên bản đã lưu từ `backups/edits/`. **Dựng lại video** lưu rồi chạy `redo-tts-mix`.
+- **Sửa bằng AI** chỉ mở bảng. **Tạo và sao chép prompt** mới gửi POST `qc-fix-prompt`. **Áp dụng và kiểm tra lại** gọi `apply-partial` rồi chạy `review-qc`.
+
+## Lời đọc, nghe thử và QC
+
+- `tts.effective_text` dùng `shortened.json` khi mã băm còn khớp `vi`. `reading_plan` đối chiếu số với `en`. [textnorm.py](dub/textnorm.py) và [bilingual.py](dub/bilingual.py) xử lý lời đọc và IPA. Từ điển chung ở [phonemes_en.csv](dub/assets/phonemes_en.csv), ghi đè riêng ở `phonemes.json`.
+- `tts.natural_reading` mặc định tắt. [rhythm.py](dub/rhythm.py) gợi ngắt theo thời gian có tiếng và nối ngữ điệu khi phù hợp. [emphasis.py](dub/emphasis.py) ưu tiên cụm nhấn tay 1–8 từ. Khi căn, nếu Whisper không xác định được mốc đủ tin cậy thì giữ giọng cũ. Không ghi dấu ngắt tự động vào lời dịch.
+- [preview.py](dub/preview.py) dùng bản nháp để nghe một câu hoặc cùng câu kề, tách bản thử khỏi WAV chính. Bản thử chưa căn, chưa qua QC và chưa trộn nền. `render_mix_preview` trong Web dành cho thử bộ trộn.
+- [voice_review.py](dub/voice_review.py) gợi ý nghe lại WAV đã căn. [fidelity.py](dub/fidelity.py) gợi ý rà nghĩa, số và thuật ngữ. Các gợi ý này độc lập với điều kiện dừng QC. Không suy chất lượng bản dịch từ tỷ lệ QC.
+- `import-translate --run` và `fix-qc --apply --run` bật kiểm tra trước khi trộn. `--review-qc` có thể trả 0 khi còn câu cần sửa ở lượt ③. Số câu này có thể khác số `manual_review`. Khi giữ lời và chạy không có cờ này, vẫn phải bảo đảm giọng không vượt thời lượng video.
+
+## Chạy lại và xác định kết quả hiện hành
+
+1. Xem `run.log`, `stages.json` và cấu hình hiệu lực. `download.video_id` dùng tên tệp chuẩn hóa hoặc mã YouTube, thêm `yt_` nếu mã bắt đầu bằng `-` hoặc `_`. `check_source` đối chiếu đường dẫn, dung lượng và thời điểm sửa tệp cục bộ. Dùng mã dự án để tiếp tục với bản đã nhập khi tệp ngoài di chuyển.
+2. `_stamp` lưu mã băm cấu hình và kích thước, thời điểm sửa đầu vào. `stage_problem` kiểm tra thêm đầu ra. Sửa Python thường không tự làm mới cache. Kiểm tra phụ thuộc cụ thể, kể cả `bilingual.py` ở TTS và phiên bản thuật toán. Có thể giới hạn bằng `--until segment` hoặc buộc chạy bằng `--redo mix`, `--redo-from tts`.
+3. `sync.mark_edited` ghi `pending_render.json`. Kiểm tra `tts.affected_ipa_ids`, `cli.tts_changes`, khóa từng câu, `current_wav` và `qc_complete`. `sync.render_state` trả `next_stage`, `reason`, `dirty_ids` và trạng thái bản xuất. Chỉ đổi mức nền có thể giữ nguyên WAV và QC. `require_current_qc` kiểm tra trước thao tác QC.
+4. `exports.publish` ghi `export.json` sau khi chuẩn bị cả bộ. `pending_export.json` hỗ trợ phục hồi. Nếu tệp bị khóa, tên thực có thể là `dubbed_new.mp4` hoặc `nhac_nen_new.m4a`. Đọc `exports.video_path` và `exports.outputs`, kiểm tra `exports.current`. Dự án cũ thiếu thông tin cần đối chiếu thêm. Mở dự án không tự xuất lại.
+
+## Phụ đề
+
+`mix.subtitle_entries` lấy lời Việt hiệu lực và thời điểm đọc. `subtitle_cues` dùng chung cho xem trước và `write_subtitle_files`. Trong `out/`, `vi.srt` và `song_ngu.srt` dùng timeline, `en.srt` theo mốc nguồn. `vi_nhap.srt` là bản nháp khi nhập dịch.
+
+Trong [subtitles.py](dub/subtitles.py), `_break_cost` ưu tiên dấu câu và giữ cụm từ, tên, phân số, số kèm đơn vị. `_plan_cues` giới hạn số khung theo thời gian nói, `_partition` tính chỗ theo dòng, `_fit_width` nới dòng khi thiếu chỗ. Mặc định 42 ký tự, hai dòng, tối thiểu 1,2 giây khi chia. Song ngữ mặc định một dòng mỗi tiếng, có thể bật `mix.subtitle_wrap_bilingual_overflow`. Giữ đủ chữ và thứ tự, không cắt giữa từ hoặc dùng lặng cuối để chia thêm khung.
+
+Đổi cách ngắt thì tăng `subtitles.LAYOUT_VERSION`. Giữ `subtitle_layout` riêng ở `mix` và cả ba SRT trong đầu ra. Bản sửa ngoài được sao lưu trong `backups/subtitles-*/` khi cần thay. Áp dụng cho video cũ bằng **Lưu & xuất lại MP4** hoặc `--redo mix`.
+
+## Môi trường và kiểm thử
+
+Cài theo [README](README.md). Dùng Python 3.11, cài torch và torchaudio 2.5.1 CUDA 12.1 trước, tiếp đến [requirements.txt](requirements.txt) với [constraints.txt](constraints.txt), sau đó `demucs==4.0.1 vieneu --no-deps`. Giữ `transformers<5`. [requirements-dev.txt](requirements-dev.txt) dùng cùng constraints. Lần đầu tải mô hình cần mạng. Có FFmpeg dự phòng từ `imageio-ffmpeg`.
+
+Chọn tệp trong [tests/](tests/) và chạy theo [AGENTS.md](AGENTS.md).
+
+| Phạm vi | Tệp kiểm thử |
+| --- | --- |
+| CLI, Web, cấu hình, khóa | `test_cli_and_io.py`, `test_web.py`, `test_misc.py` |
+| Bảo toàn dữ liệu, đồng bộ, cache, xuất | `test_project_safety.py`, `test_pipeline_integrity.py`, `test_export_state.py` |
+| Nguồn, dịch, phản hồi, khôi phục | `test_segment.py`, `test_manual_reviews.py`, `test_manual_pipeline.py`, `test_translate.py`, `test_translation_parts.py` |
+| Thời lượng, căn, QC | `test_manual_length.py`, `test_timing_review.py`, `test_align.py` |
+| Lời đọc, nhấn, nhịp, nghe thử, lịch sử | `test_textnorm.py`, `test_expression.py`, `test_rhythm.py`, `test_editor_tools.py` |
+| Chất lượng giọng, trộn, phụ đề | `test_dubbing_quality.py`, `test_stage6_7.py`, `test_subtitles_split.py` |
