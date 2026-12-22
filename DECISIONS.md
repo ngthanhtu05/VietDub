@@ -146,7 +146,7 @@ Giữ nét riêng của câu hỏi, câu có sắc thái riêng và cụm nhấn
 
 ## D019 · Đo tốc độ đọc từng ngôn ngữ trong khung phụ đề
 
-**2026-12-22 · `0bddcff` · bổ sung D004 và D008 · [đối chứng đợt 4](docs/ket-qua-chat-luong-dot-4.md)**
+**2026-12-22 · `0bddcff` · bổ sung D004 và D008 · D025 thay thế phần giữ cách chia cũ · [đối chứng đợt 4](docs/ket-qua-chat-luong-dot-4.md)**
 
 Hai tiếng trong khung song ngữ có độ dài khác nhau và mỗi tiếng có thể xuống nhiều dòng. Giữ riêng hai phần từ khi chia khung. Đếm ký tự sau khi gộp khoảng trắng, kể cả một dấu cách giữa hai từ, rồi chia cho thời gian hiển thị của chính khung theo mốc SRT. So ngưỡng trước khi làm tròn.
 
@@ -195,3 +195,15 @@ Khôi phục cần người dùng chọn. Studio đối chiếu nguồn, lời, 
 Ô IPA trống có thể là bước trung gian khi thay cả bảng. Chỉ nhận đối tượng JSON hợp lệ để lưu vào dự án, dùng `{}` để xóa hết. Không tự gửi lại IPA nếu người dùng đã gõ thêm trong lúc chờ đối chiếu. Khi kho trình duyệt hết chỗ, bản xem có thể thiếu phần mới gõ nên phải chặn thao tác bỏ nháp đang sửa từ bản xem cũ.
 
 Kho trình duyệt có giới hạn, có thể bị chặn hoặc bị xóa. Khi ghi lỗi, báo rõ để người dùng sao chép hoặc lưu trực tiếp. Nháp chứa nội dung biên tập có thể đọc được trong cùng hồ sơ trình duyệt. Giới hạn phạm vi ở lời Việt, ngữ điệu, cụm nhấn và IPA. Giữ phần nhập phản hồi, duyệt lời gốc và phiên dịch từng phần theo quy trình cũ.
+
+## D025 · Chia thời gian khung song ngữ theo cả hai tiếng
+
+**2026-12-23 · Đợt 7.1 · `6442ad8` · bổ sung D004 và D008, thay thế phần giữ cách chia cũ của D019 · [đối chứng 15 SRT](docs/ket-qua-chat-luong-dot-7-1.md)**
+
+Mốc chuyển tính riêng từ độ dài lời Việt có thể khiến dòng Anh phải đọc gấp. Ở mẫu SO, chỉ thêm cụm “cửa hàng” vào danh sách giữ liền khiến dòng Anh đầu cần 21,6 ký tự/giây. [Bố cục 5](dub/subtitles.py) giữ trọn cụm và dời mốc chuyển đến 2,244 giây, đủ cho 38 ký tự trong 1,9 giây.
+
+Giữ biên câu và giới hạn thời gian nói. Dùng 20 ký tự/giây của D019 làm mục tiêu cho từng tiếng. Khi mốc theo lời Việt đã đáp ứng, giữ nguyên mốc đó. Nếu dời mốc vẫn thiếu, thử ngắt lại một tiếng trong thời gian của tiếng kia. Chỉ nhận cách ngắt lại khi ít nhất một chỉ số tốt hơn và các chỉ số còn lại không xấu đi. Các chỉ số gồm số mili giây thiếu, số khung nhanh từng tiếng, số khung nhanh tính chung và tốc độ đỉnh trong câu. Phép so này xét các phương án sau khi đã ưu tiên giữ cụm. Một số câu có thể nhanh hơn bố cục 4.
+
+Ở SO 23, đổi riêng từng tiếng đều không giải quyết được phần thiếu 10 ms. Thử thêm các vị trí ngắt giữa hai khung liền nhau ở cả hai tiếng. Chỉ đổi khi cả câu đọc kịp, hai khung vừa dòng và chỗ ngắt mới không tách cụm được nhận diện hay để lại từ nối. Giữ số khung, ưu tiên chuyển ít từ. Cả ba bản dùng cùng mốc mili giây từ khi chia đến lúc xem trước và ghi SRT. Giới hạn thời lượng tối thiểu được áp dụng trên mốc đã làm tròn để tránh chồng khung 1 ms.
+
+Phiên bản bố cục chỉ đi vào dấu vân tay `mix`. Mục tiêu đọc không tham gia chọn câu cho lượt ③, thay đổi ngưỡng QC, kéo giọng hay rút lời. [Kiểm thử](tests/test_export_state.py) kiểm tra dùng lại WAV, timeline và QC, rồi xác minh cả bộ xuất.

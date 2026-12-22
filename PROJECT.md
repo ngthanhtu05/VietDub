@@ -83,7 +83,11 @@ Khi nguồn đổi, `_carry_imported` chuyển mốc lời và ngữ điệu tro
 
 `POST /api/project/{vid}/preview-subtitles` trả `aligned`, `tracks` và `cps_limit` (20). Trong từng khung, `cps` ánh xạ `vi` hoặc `en` sang ký tự/giây và `fast_languages` liệt kê các tiếng vượt mốc trước khi làm tròn số hiển thị. `issues` vẫn dành cho độ dài và mốc thời gian. [preview.py](dub/preview.py) tính trên khoảng hiện của khung SRT đến mili giây. [Studio](dub/web_ui.html) lọc tại chỗ. Không ghi các gợi ý này vào QC, prompt ③ hay dữ liệu dựng.
 
-Trong [subtitles.py](dub/subtitles.py), `_break_cost` ưu tiên dấu câu và giữ cụm từ, tên, phân số, số kèm đơn vị. `_plan_cues` giới hạn số khung theo thời gian nói, `_partition` tính chỗ theo dòng, `_fit_width` nới dòng khi thiếu chỗ. Mặc định 42 ký tự, hai dòng, tối thiểu 1,2 giây khi chia. Song ngữ mặc định một dòng mỗi tiếng, có thể bật `mix.subtitle_wrap_bilingual_overflow`. Giữ đủ chữ và thứ tự, không cắt giữa từ hoặc dùng lặng cuối để chia thêm khung.
+Trong [subtitles.py](dub/subtitles.py), `_break_cost` và `_partition` ưu tiên giữ cụm từ, tên, phân số, số kèm đơn vị, tránh để từ nối và mạo từ ở cuối rồi xét dấu câu và cân dòng. `_plan_cues` giới hạn số khung theo thời gian nói, `_fit_width` nới dòng khi thiếu chỗ. Mặc định 42 ký tự, hai dòng, tối thiểu 1,2 giây khi chia. Song ngữ mặc định một dòng mỗi tiếng, có thể bật `mix.subtitle_wrap_bilingual_overflow`. Giữ đủ chữ và thứ tự, không cắt giữa từ hoặc dùng lặng cuối để chia thêm khung.
+
+Từ bố cục 5, `_bounds_ms` tính mốc trong câu bằng mili giây cho cả ba bản. Xem trước và ghi SRT dùng chung `srt_span_ms` để đảm bảo thời lượng dương sau khi làm tròn. `_bilingual_bounds` dời mốc theo phần dài hơn ở mỗi khung. Khi thiếu thời gian, `_share_time` giữ các mức tối thiểu rồi phân phần còn lại theo số ký tự. Chỉ khung cuối được tính cả lặng cuối câu.
+
+`_bilingual_plan` thử chia lại tiếng Anh rồi tiếng Việt theo thời gian cần cho tiếng kia. Nếu vẫn thiếu, `_paired_cut` tìm cách dời cùng một ranh giới ở cả hai tiếng để cả câu đạt `CPS_LIMIT` dùng chung với xem trước. Xem D025 trong [DECISIONS.md](DECISIONS.md) và [đối chứng đợt 7.1](docs/ket-qua-chat-luong-dot-7-1.md).
 
 Đổi cách ngắt thì tăng `subtitles.LAYOUT_VERSION`. Giữ `subtitle_layout` riêng ở `mix` và cả ba SRT trong đầu ra. Bản sửa ngoài được sao lưu trong `backups/subtitles-*/` khi cần thay. Áp dụng cho video cũ bằng **Lưu & xuất lại MP4** hoặc `--redo mix`.
 

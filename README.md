@@ -87,7 +87,7 @@ Sau khi đổi giọng, sửa lời hoặc thay WAV, hãy tạo giọng và căn
 
 Trong **Biên tập → Đối chiếu dịch**, kiểm tra các gợi ý về đơn vị, tỷ lệ, chiều tăng giảm, phủ định và điều kiện. Chẳng hạn, `100 Mbps` và `100 MB/s` có cách đọc và ý nghĩa khác nhau. Để giọng đọc phân biệt giờ với tỷ lệ, giữ ngữ cảnh như “lúc 16:10” hoặc “tỷ lệ 16:10”. Dùng **Nghe thử** để kiểm tra câu trước khi dựng lại.
 
-Phụ đề ưu tiên giữ liền cụm từ, tên riêng và số kèm đơn vị. Nếu cần giới hạn chiều rộng phụ đề song ngữ ngay cả khi câu quá ngắn để chia khung, bật `mix.subtitle_wrap_bilingual_overflow` trong [cấu hình nâng cao](config.advanced.yaml). Để áp dụng cách ngắt mới cho video cũ, vào **Phòng thu → Lưu & xuất lại MP4**. Chỉ mở dự án sẽ giữ nguyên bản xuất cũ. Xem [quy tắc ngắt phụ đề](so-tay.md#phụ-đề).
+Phụ đề ưu tiên giữ liền cụm từ, tên riêng và số kèm đơn vị. Bản song ngữ điều chỉnh mốc chuyển khung theo thời gian cần đọc cả hai tiếng, giữ nguyên mốc đầu và cuối từng câu. Nếu câu quá ngắn, có thể bật `mix.subtitle_wrap_bilingual_overflow` trong [cấu hình nâng cao](config.advanced.yaml) để cho phép xuống thêm dòng. Để áp dụng cách ngắt mới cho video cũ, vào **Phòng thu → Lưu & xuất lại MP4**. Chỉ mở dự án sẽ giữ nguyên bản xuất cũ. Xem [quy tắc ngắt phụ đề](so-tay.md#phụ-đề).
 
 Để nhập tệp trên máy, đổi giọng, sửa phát âm hoặc chạy lại một khâu, xem [sổ tay thao tác và xử lý lỗi](so-tay.md).
 

@@ -248,7 +248,11 @@ Khâu trộn tạo ba tệp trong `work/<id>/out/`. Phụ đề Việt đi theo 
 | `vi.srt` và `en.srt` | Tối đa hai dòng mỗi khung. |
 | `song_ngu.srt` | Một dòng Việt và một dòng Anh nếu có lời gốc. |
 
-VietDub ưu tiên ngắt ở dấu câu và trước từ nối. Khi có đủ chỗ, các cụm như “phần mềm”, “nhà thiên văn”, “hố đen”, “ngôi sao”, “Hà Nội” và “1,5 GB” được giữ liền cả khi xuống dòng lẫn khi chuyển khung. Nếu còn đủ thời gian nói, VietDub có thể thêm một khung để tránh tách cụm. Quy tắc này có thể bỏ sót cụm từ lạ. Luôn kiểm tra tên riêng và những đoạn nói nhanh.
+VietDub ưu tiên ngắt ở dấu câu và trước từ nối. Khi có đủ chỗ, các cụm như “cửa hàng”, “khách hàng”, “môi trường”, “hill climbing”, “Hà Nội” và “1,5 GB” được giữ liền cả khi xuống dòng lẫn khi chuyển khung. Nếu còn đủ thời gian nói, VietDub có thể thêm một khung để tránh tách cụm. Quy tắc này có thể bỏ sót cụm từ lạ. Luôn kiểm tra tên riêng và những đoạn nói nhanh.
+
+Trong bản **Song ngữ**, mỗi khung cần đủ thời gian để đọc phần dài hơn. Chẳng hạn, nếu phần Việt có 31 ký tự và phần Anh có 38 ký tự, VietDub cố gắng dành ít nhất 1,9 giây cho khung đó. Phần mềm điều chỉnh mốc chuyển bên trong cùng một câu trước. Nếu vẫn thiếu thời gian, phần mềm thử đổi chỗ ngắt của từng tiếng, rồi thử đổi cả hai tiếng cùng lúc nếu cách này giúp cả câu đọc kịp. Mốc đầu và cuối câu vẫn giữ nguyên.
+
+Một số câu vẫn có nhãn **Nhanh** khi lời dày hoặc khi giữ liền cụm từ. Dùng bộ lọc riêng cho từng tiếng để kiểm tra. VietDub giữ đủ chữ, không kéo phụ đề sang câu kế và không dừng xuất vì tốc độ đọc phụ đề.
 
 Trong [cấu hình nâng cao](config.advanced.yaml), mục `mix` có `subtitle_max_chars` (42 ký tự), `subtitle_max_lines` (2 dòng cho từng ngôn ngữ khi xuất riêng) và `subtitle_min_duration` (1,2 giây cho mỗi phần khi chia câu). Nếu thời lượng không đủ hoặc có từ quá dài, dòng có thể vượt 42 ký tự để giữ đủ chữ. Câu vốn ngắn hơn 1,2 giây giữ mốc gốc. Chỉ khung cuối giữ thêm khoảng lặng sau lời đọc.
 
