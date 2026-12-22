@@ -538,7 +538,7 @@
       <button class="btn btn-primary create" onclick="openNew()"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Dự án mới</button>
       <div class="side-heading">
         <h2>Thư viện <span id="projTotalCount">0</span></h2>
-        <button class="icon-btn" onclick="refreshAll({preserveDrafts:true}).then(()=>toast('Đã làm mới thư viện')).catch(e=>toast(e.message,false))" title="Làm mới thư viện" aria-label="Làm mới thư viện">
+        <button class="icon-btn" onclick="refreshAll().then(()=>toast('Đã làm mới thư viện')).catch(e=>toast(e.message,false))" title="Làm mới thư viện" aria-label="Làm mới thư viện">
           <svg class="ic" viewBox="0 0 24 24"><path d="M20 10a8.2 8.2 0 1 0-.5 6M20 4v6h-6"/></svg>
         </button>
       </div>
@@ -1118,7 +1118,7 @@
 <script>
 const byId = id => document.getElementById(id);
 const state = {
-  selection: 0,
+  selection: null,
   visit: 0,
   conflicts: [],
   savingLines: null,
@@ -1262,8 +1262,7 @@ function hasUnsavedDrafts(){
     state.replyDirty || state.phonemesDirty || state.qcFixDirty || !!byId('reviewReply').value.trim();
 }
 
-async function refreshAll(opts={}){
-  const preserveDrafts = !!opts.preserveDrafts;
+async function refreshAll(){
   const b = await api('/api/bootstrap');
   state.projects = b.projects || [];
   state.voices = b.voices || [];
@@ -1273,21 +1272,24 @@ async function refreshAll(opts={}){
   renderProjects();
   updateJobUI(b.job || {});
   const current = state.projects.find(p => p.id === state.curId);
-  if(current?.error && hasUnsavedDrafts()) return toast(current.error, false);
-  if(current && !current.error) await selectProject(current.id, {preserveDrafts, force:true});
+  if(state.curId && (!current || current.error) && hasUnsavedDrafts())
+    throw new Error(current?.error || 'Không tìm thấy video đang sửa. Hãy sao chép bản nháp trước khi chuyển video.');
+  if(current && !current.error) await selectProject(current.id);
   else await openFirstAvailable();
 }
 
 async function openFirstAvailable(){
   for(const p of state.projects){
     if(p.error) continue;
-    try { await selectProject(p.id, {force:true}); return; }
+    try { await selectProject(p.id); return; }
     catch(e){
       if(state.curId === p.id) throw e;
       p.error = e.message;
       renderProjects();
     }
   }
+  if(state.curId && hasUnsavedDrafts())
+    throw new Error('Không mở được video khác. Hãy sao chép bản nháp trước khi tải lại.');
   showEmptyProject();
 }
 
@@ -1468,7 +1470,11 @@ async function chooseProject(id){
   const error = state.projects.find(p => p.id === id)?.error;
   if(error) return toast(error, false, 7000);
   if(compactView.matches) toggleLibrary(false);
-  if(id === state.curId) return;
+  if(id === state.curId){
+    // Chọn lại video đang mở hủy yêu cầu chuyển video, vẫn cho phép làm mới cùng video.
+    if(state.selection?.vid !== id) state.selection = null;
+    return;
+  }
   try { await selectProject(id); }
   catch(e){ toast(e.message, false); }
 }
@@ -1776,17 +1782,21 @@ function unresolved(ipa){
   return true;
 }
 
-async function selectProject(vid, opts={}){
+async function selectProject(vid){
+  const request = {vid};
+  state.selection = request;
+  let p;
+  try { p = await api('/api/project/' + encodeURIComponent(vid)); }
+  catch(e){
+    if(request !== state.selection) return;
+    throw e;
+  }
+  if(request !== state.selection) return;
+  // Chỉ hỏi khi sắp thay dữ liệu, kể cả phần gõ thêm trong lúc chờ tải.
   const sameProject = (vid === state.curId);
   const preserveDrafts = sameProject && !!state.proj;
-  if(!sameProject && !opts.force && hasUnsavedDrafts()){
-    if(!confirm('Bạn có thay đổi chưa lưu (lời thoại, JSON dịch hoặc bảng IPA). Chuyển dự án sẽ bỏ các thay đổi này — tiếp tục?')){
-      return;
-    }
-  }
-  const request = ++state.selection;
-  const p = await api('/api/project/' + encodeURIComponent(vid));
-  if(request !== state.selection) return;
+  if(!sameProject && state.curId && hasUnsavedDrafts() &&
+     !confirm('Chuyển video sẽ bỏ các thay đổi chưa lưu. Bạn có muốn tiếp tục?')) return;
   document.querySelectorAll('.review-dialog[open]').forEach(dialog=>dialog.close());
   if(preserveDrafts && hasSourceChanges() && p.source_revision !== state.proj?.source_revision){
     toast('Lời gốc đã thay đổi. Hãy sao chép bản nháp trước khi tải lại dự án.', false);
@@ -2592,7 +2602,7 @@ async function sourceStep(action, btn){
     } else {
       if(byId('reviewReply').value === raw) byId('reviewReply').value = '';
       byId('reviewResult').hidden = true;
-      await selectProject(id, {force:true});
+      await selectProject(id);
       toast('Đã duyệt ' + data.selected.length + ' thay đổi. Prompt dịch đã sẵn sàng.');
     }
   }catch(e){ toast(e.message,false); }
@@ -2721,7 +2731,7 @@ async function saveSource(){
     if(hasSourceChanges() && actions.length) return toast('Đã đổi cấu trúc câu. Hãy sao chép các sửa đổi mới trước khi tải lại.',false);
     state.proj.source_revision = saved.source_revision;
     if(!hasSourceChanges()) byId('sourcePanel').open = byId('sourceReview').open = false;
-    await refreshAll({preserveDrafts:true});
+    await refreshAll();
     toast(state.proj.pending_ids?.length ? 'Đã lưu lời gốc. Hãy dịch các câu thay đổi.' : 'Đã lưu lời gốc.');
   }catch(e){ toast(e.message,false); }
   finally{ if(visit===state.visit){ state.savingSource=null; byId('saveSource').disabled = !hasSourceChanges(); } }
@@ -2924,7 +2934,7 @@ async function saveDefaults(){
   const c = readAudioCfg();
   try{
     await api('/api/config', {method:'POST', body:JSON.stringify(c)});
-    await refreshAll({preserveDrafts:true});
+    await refreshAll();
     toast('Đã đổi mặc định chung. Các thiết lập lưu riêng vẫn được giữ.');
   }catch(e){ toast(e.message, false); }
 }
@@ -2936,7 +2946,7 @@ async function saveConfig(action){
     const c = readAudioCfg();
     await api(`/api/project/${encodeURIComponent(project)}/config`, {method:'POST', body:JSON.stringify(c)});
     if(state.curId !== project) return;
-    await selectProject(project, {preserveDrafts:true, force:true});
+    await selectProject(project);
     if(state.curId !== project) return;
     if(!action) return toast('Đã lưu cấu hình cho dự án này.');
     await startJob(action, project);
@@ -3006,7 +3016,7 @@ async function saveSentences(andRun, retry=true){
     for(const [k,v] of Object.entries(focuses)) if(state.focusEdits[k]===v) delete state.focusEdits[k];
     state.savingLines = null;
     updateUnsavedPill();
-    await selectProject(project, {preserveDrafts:true,force:true});
+    await selectProject(project);
     if(!here()) return;
     toast('Đã lưu ' + res.changed + ' câu sửa đổi.' + (editedCount() ? ' Bản nháp mới vẫn được giữ.' : ''));
     if(andRun && !editedCount()) await startJob('redo-tts-mix', project, true);
@@ -3015,7 +3025,7 @@ async function saveSentences(andRun, retry=true){
     if(e.status===409 && retry && state.savingLines){
       state.savingLines = null;
       try{
-        await selectProject(project,{preserveDrafts:true,force:true});
+        await selectProject(project);
         if(!here() || unresolved(false)) return;
         const unchanged = (sent,now)=>Object.keys(now).every(k=>sent[k]===now[k]);
         if(unchanged(updates,state.edits) && unchanged(deliveries,state.deliveryEdits) && unchanged(focuses,state.focusEdits))
@@ -3089,7 +3099,7 @@ async function applyQcFix(andRun){
     });
     if(project !== state.curId || visit !== state.visit) return;
     if(byId('qcFixReplyBox').value.trim()!==raw){
-      await selectProject(project,{preserveDrafts:true, force:true});
+      await selectProject(project);
       return toast('Đã áp dụng bản vừa gửi. Đang giữ nội dung mới trong ô JSON.');
     }
     state.qcFixDirty = false;
@@ -3102,7 +3112,7 @@ async function applyQcFix(andRun){
     if(andRun){
       await startJob('review-qc', project, true);
     } else {
-      await selectProject(state.curId, {preserveDrafts: true, force: true});
+      await selectProject(state.curId);
     }
   }catch(e){ toast(e.message, false); }
 }
@@ -3141,7 +3151,7 @@ async function regeneratePrompt(){
       state.proj.prompt_text = pt;
       state.proj.project_config = {...(state.proj.project_config || {}), style: res.style};
     }
-    await selectProject(state.curId,{preserveDrafts:true,force:true});
+    await selectProject(state.curId);
     if(visit!==state.visit) return;
     byId('sourcePanel').open = byId('llmReview').open = false;
     toast(`Đã tạo lại Prompt (${res.style})!`);
@@ -3162,7 +3172,7 @@ async function importReply(andRun=false){
     });
     if(project !== state.curId || visit!==state.visit) return;
     state.replyDirty = raw !== byId('replyBox').value;
-    await selectProject(project, {force:true,preserveDrafts:true});
+    await selectProject(project);
     if(project !== state.curId || visit!==state.visit) return;
     if(res.duplicate) return toast('Phần này đã nhập trước đó. Bản dịch hiện tại được giữ nguyên.');
     if(res.ok){
@@ -3209,13 +3219,13 @@ async function savePhonemes(retry=true){
     base.ipa_revision = res.revision;
     state.phonemesDirty = raw!==byId('phonemesBox').value;
     toast('Đã lưu ' + res.count + ' mục IPA · ' + res.affected_ids.length + ' câu bị ảnh hưởng.');
-    await selectProject(project,{preserveDrafts:true,force:true});
+    await selectProject(project);
   }catch(e){
     if(!here()) return;
     if(e.status===409 && retry){
       const same = byId('phonemesBox').value===raw;
       try{
-        await selectProject(project,{preserveDrafts:true,force:true});
+        await selectProject(project);
         if(!here() || unresolved(true)) return;
         state.savingIpa = false;
         if(same) return await savePhonemes(false);
@@ -3376,7 +3386,7 @@ async function refreshAfterJob(j){
   state.projects = b.projects || [];
   renderProjects();
   if(!state.curId) await openFirstAvailable();
-  else if(state.curId === j.project_id) await selectProject(state.curId, {preserveDrafts:true, force:true});
+  else if(state.curId === j.project_id) await selectProject(state.curId);
   setJobLink(j);
 }
 

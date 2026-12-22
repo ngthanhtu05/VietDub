@@ -9,7 +9,7 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-from dub import cli, edit_history, mix, preview, sync, translate, tts, web
+from dub import cli, edit_history, mix, preview, sync, translate, translation_transaction, tts, web
 from dub.utils import read_json, work_lock, write_json, write_wav
 
 URL = "/api/project/demo/"
@@ -305,6 +305,86 @@ def test_backup_failure_prevents_edit(studio, monkeypatch):
     assert snapshot(w) == before
 
 
+@pytest.mark.parametrize("failure", ["translated", "srt", "audit"])
+def test_failed_edit_restores_entire_project_and_allows_retry(studio, monkeypatch, failure):
+    w, c, rows = studio
+    translate.write_srt_preview(w, rows)
+    write_json(w / "translated.prev.json", [dict(rows[0], vi="Bản cũ.")])
+    write_json(w / "pending_render.json", {"ids": [2]})
+    write_json(w / "terms_audit.json", {"items": []})
+    write_json(w / "tts/index.json", {"9": {"key": "old"}})
+    edit_history.checkpoint(w, "Bản đã lưu")
+    before = snapshot(w)
+    old_ipa = read_json(w / "phonemes.json")
+    endpoint = "phonemes" if failure == "audit" else "sentences"
+    body = (dict(phonemes={"Carbon": "kˈɪbən"}, revision=sync.digest(old_ipa)) if failure == "audit"
+            else dict(updates={"9": "Lời mới."}, revision=sync.digest(rows)))
+
+    def fail_write(path, data):
+        if path.name == "translated.json":
+            assert read_json(w / "shortened.json") == {}
+            raise OSError("Lỗi thử ghi bản dịch")
+        write_json(path, data)
+
+    def fail_srt(work, updated):
+        assert read_json(work / "translated.json")[0]["vi"] == "Lời mới."
+        (work / "out/vi_nhap.srt").write_text("Dở dang", encoding="utf8")
+        raise OSError("Lỗi thử ghi SRT")
+
+    def fail_audit(work, *args, **kwargs):
+        assert read_json(work / "phonemes.json") != old_ipa
+        assert (work / "tts/legacy_ipa.json").is_file()
+        write_json(work / "terms_audit.json", {"items": ["Dở dang"]})
+        raise OSError("Lỗi thử rà thuật ngữ")
+
+    with monkeypatch.context() as m:
+        if failure == "audit":
+            m.setattr(tts, "audit_terms", fail_audit)
+            # create_app lấy hàm rà thuật ngữ khi tạo ứng dụng.
+            with TestClient(web.create_app(w.parent.parent / "config.yaml")) as client:
+                response = client.post(URL + endpoint, json=body)
+        else:
+            m.setattr(translate, "write_json" if failure == "translated" else "write_srt_preview",
+                      fail_write if failure == "translated" else fail_srt)
+            response = c.post(URL + endpoint, json=body)
+    assert response.status_code == 400 and "Lỗi thử" in response.json()["detail"]
+    assert snapshot(w) == before
+    assert not list(w.glob(".translation-*"))
+    c.post(URL + endpoint, json=body).raise_for_status()
+    assert len(edit_history.versions(w)) == 2
+    if failure == "audit":
+        assert read_json(w / "phonemes.json") != old_ipa
+    else:
+        assert "Lời mới." in (w / "out/vi_nhap.srt").read_text(encoding="utf8")
+        assert read_json(w / "shortened.json") == {}
+
+
+def test_interrupted_direct_edit_recovers_before_revision_check(studio, monkeypatch):
+    w, c, rows = studio
+    before = snapshot(w)
+    updated = [dict(rows[0], vi="Chưa lưu xong."), *rows[1:]]
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m, work_lock(w):
+        # Dừng sau khi thay lời, trước khi ghi SRT và trước khi kịp phục hồi.
+        m.setattr(translate, "write_srt_preview", interrupt)
+        m.setattr(translation_transaction, "recover", lambda work: None)
+        with pytest.raises(KeyboardInterrupt):
+            translate.save_rows(w, updated)
+    assert read_json(w / "translated.json") == updated
+    assert c.get(URL.rstrip("/")).status_code == 400
+    # Người dùng có thể dán phản hồi vào tệp khi Studio đang đóng.
+    reply = w / "manual/reply.txt"
+    reply.write_text("Phản hồi mới", encoding="utf8")
+    before[reply.relative_to(w)] = (reply.stat().st_mtime_ns, reply.read_bytes())
+    body = dict(updates={"9": "Không ghi đè."}, revision=sync.digest(updated))
+    assert c.post(URL + "sentences", json=body).status_code == 409
+    assert snapshot(w) == before
+    assert not list(w.glob(".translation-*"))
+
+
 def test_background_measurement_reused_until_audio_changes(tmp_path, monkeypatch):
     path = tmp_path / "ambience.wav"
     calls = []
@@ -333,8 +413,7 @@ def test_failed_restore_rolls_back_rows_ipa_and_render_state(studio, monkeypatch
 
     monkeypatch.setattr(translate, "save_phonemes", fail)
     assert c.post(url, json=old).status_code == 400
-    after = snapshot(w)
-    assert all(after[p] == before[p] for p in before)
+    assert snapshot(w) == before
 
 
 def test_changed_voice_during_comparison_rejects_previous_text(studio):

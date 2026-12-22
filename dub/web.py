@@ -205,7 +205,7 @@ def _check_import(d: Path) -> None:
     from dub.download import PENDING_IMPORT
 
     if (d / translation_transaction.JOURNAL).exists():
-        raise ValueError("Lần nhập dịch chưa xong. Hãy chạy lại lệnh nhập để phục hồi.")
+        raise ValueError("Lần lưu hoặc nhập dịch chưa xong. Dữ liệu sẽ được phục hồi trước lần ghi tiếp theo.")
     if (d / PENDING_IMPORT).exists():
         raise ValueError("Lần nhập chưa xong. Chạy lại lệnh nhập để phục hồi.")
 
@@ -931,10 +931,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             cfg = apply_project_config(_load_cfg(), work)
             if body.get("preview"):
                 return {"affected_ids": affected_ipa_ids(work, app_root, cfg.get("tts") or {}, clean)}
-            if body.get("revision") and body["revision"] != sync.digest(read_optional_json(work / "phonemes.json", {})):
+            previous = read_optional_json(work / "phonemes.json", {})
+            if body.get("revision") and body["revision"] != sync.digest(previous):
                 raise HTTPException(status_code=409, detail="Bảng IPA vừa thay đổi. Cần đối chiếu bản nháp.")
-            affected = save_phonemes(work, app_root, clean, cfg.get("tts"))
-            rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if (work / "translated.json").exists() else None
+            with edit_history.writing(work, "Trước khi sửa IPA" if previous != clean else None):
+                affected = save_phonemes(work, app_root, clean, cfg.get("tts"), history=False)
+                rep = None
+                if (work / "translated.json").exists():
+                    rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False)
             return {"ok": True, "count": len(clean), "affected_ids": affected, "terms_audit": rep,
                     "phonemes": clean, "revision": sync.digest(clean)}
 

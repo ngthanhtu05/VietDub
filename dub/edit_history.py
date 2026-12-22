@@ -1,13 +1,12 @@
 """Các phiên bản lời Việt, ngữ điệu, lời đọc riêng và IPA của từng video."""
 from __future__ import annotations
 
-import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from dub import sync
-from dub.utils import atomic_output, read_json, read_optional_json, write_json
+from dub import sync, translation_transaction
+from dub.utils import read_json, read_optional_json, write_json
 
 
 def _folder(work: Path) -> Path:
@@ -80,27 +79,12 @@ def compare(work: Path, key: str = "") -> tuple[dict, dict]:
 
 
 @contextmanager
-def _restore_files(work: Path):
-    """Hoàn lại cả bộ nếu một thao tác ghi lỗi, kể cả SRT nháp hoặc dấu chờ dựng."""
-    names = ("translated.json", "translated.prev.json", "shortened.json", "phonemes.json",
-             "pending_render.json", "tts/legacy_ipa.json", "out/vi_nhap.srt", "terms_audit.json")
-    originals = {}
-    for name in names:
-        path = work / name
-        if path.resolve() != work.resolve() / name:
-            raise ValueError(f"Đường dẫn khôi phục không hợp lệ cho {name}.")
-        originals[path] = (path.read_bytes(), path.stat().st_mtime_ns) if path.exists() else None
-    try:
+def writing(work: Path, label: str | None):
+    """Dùng cùng mã cho nhật ký phục hồi và phiên lịch sử. Gọi dưới khóa dự án."""
+    with translation_transaction.writing(work, edit_only=True) as key:
+        if label:
+            checkpoint(work, label, key=key)
         yield
-    except Exception:
-        for path, original in originals.items():
-            if original is None:
-                path.unlink(missing_ok=True)
-            elif not path.exists() or path.stat().st_mtime_ns != original[1] or path.read_bytes() != original[0]:
-                with atomic_output(path) as tmp:
-                    tmp.write_bytes(original[0])
-                    os.utime(tmp, ns=(original[1], original[1]))
-        raise
 
 
 def restore(work: Path, root: Path, cfg: dict, key: str, revision: str) -> dict:
@@ -115,8 +99,7 @@ def restore(work: Path, root: Path, cfg: dict, key: str, revision: str) -> dict:
         raise ValueError("Lời gốc hoặc mốc giờ đã thay đổi. Không thể khôi phục phiên bản này.")
     if not diff["changes"] and not diff["ipa"]:
         raise ValueError("Phiên bản này đã trùng với bản hiện tại.")
-    checkpoint(work, "Trước khi khôi phục")
-    with _restore_files(work):
+    with writing(work, "Trước khi khôi phục"):
         save_rows(work, target["rows"], history=False)
         if target["short"] != read_optional_json(work / "shortened.json", {}):
             sync.mark_edited(work, [c["id"] for c in diff["changes"]])

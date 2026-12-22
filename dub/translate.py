@@ -9,7 +9,7 @@ import csv
 import json
 import math
 import re
-import shutil
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -167,14 +167,13 @@ def save_phonemes(work: Path, root: Path, data: dict, tts_cfg: dict | None = Non
     if path.exists() and read_json(path) == data:
         return []
     affected = affected_ipa_ids(work, root, tts_cfg or {}, data)
-    if history:
-        edit_history.checkpoint(work, "Trước khi sửa IPA")
-    snapshot = work / "tts" / "legacy_ipa.json"
-    index = work / "tts" / "index.json"
-    if index.exists() and not snapshot.exists() and any("qc_key" not in e for e in read_json(index).values()):
-        write_json(snapshot, load_ipa_phonemes(root, work))
-    write_json(path, data)
-    sync.mark_edited(work, affected, checked_ipa=True)
+    with edit_history.writing(work, "Trước khi sửa IPA") if history else nullcontext():
+        snapshot = work / "tts" / "legacy_ipa.json"
+        index = work / "tts" / "index.json"
+        if index.exists() and not snapshot.exists() and any("qc_key" not in e for e in read_json(index).values()):
+            write_json(snapshot, load_ipa_phonemes(root, work))
+        write_json(path, data)
+        sync.mark_edited(work, affected, checked_ipa=True)
     return affected
 
 
@@ -998,24 +997,23 @@ def save_rows(work: Path, rows: list[dict], *, history: bool = True, label: str 
     old = read_optional_json(path, [])
     if old == rows:
         return
-    if old:
-        if history:
-            edit_history.checkpoint(work, label)
-        shutil.copyfile(path, work / "translated.prev.json")
-    old_by_id = {r["id"]: r for r in old}
-    changed = [r["id"] for r in rows if r != old_by_id.get(r["id"])]
-    sync.mark_edited(work, changed)
-    # Bản đọc rút gọn / mở rộng phụ thuộc cả lời dịch lẫn độ dài khung.
-    sh_path = work / "shortened.json"
-    if sh_path.exists():
-        shortened = read_json(sh_path)
-        unchanged = {str(r["id"]) for r in rows if r["id"] in old_by_id and
-                     all(r.get(k) == old_by_id[r["id"]].get(k) for k in ("start", "end", "en", "vi"))}
-        kept = {sid: item for sid, item in shortened.items() if sid in unchanged}
-        if kept != shortened:
-            write_json(sh_path, kept)
-    write_json(path, rows)
-    write_srt_preview(work, rows)
+    with edit_history.writing(work, label) if history else nullcontext():
+        if old:
+            write_json(work / "translated.prev.json", old)
+        old_by_id = {r["id"]: r for r in old}
+        changed = [r["id"] for r in rows if r != old_by_id.get(r["id"])]
+        sync.mark_edited(work, changed)
+        # Bản đọc rút gọn / mở rộng phụ thuộc cả lời dịch lẫn độ dài khung.
+        sh_path = work / "shortened.json"
+        if sh_path.exists():
+            shortened = read_json(sh_path)
+            unchanged = {str(r["id"]) for r in rows if r["id"] in old_by_id and
+                         all(r.get(k) == old_by_id[r["id"]].get(k) for k in ("start", "end", "en", "vi"))}
+            kept = {sid: item for sid, item in shortened.items() if sid in unchanged}
+            if kept != shortened:
+                write_json(sh_path, kept)
+        write_json(path, rows)
+        write_srt_preview(work, rows)
 
 
 def _translated_rows(sentences: list[dict], kept: dict, got: dict, delivery: dict | None = None) -> list[dict]:
