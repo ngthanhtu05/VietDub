@@ -74,8 +74,8 @@ def subtitle_entries(timeline: list[dict], rows: dict, spoken: dict) -> list[tup
     return out
 
 
-def subtitle_cues(subs: list[tuple], rows: dict, cfg: dict, ids=None) -> dict:
-    """Dùng cùng bộ khung cho Studio và bản xuất. Gắn ID trước khi chia từng câu."""
+def subtitle_parts(subs: list[tuple], rows: dict, cfg: dict, ids=None) -> dict:
+    """Giữ từng ngôn ngữ riêng vì mỗi tiếng có thể chiếm nhiều dòng trong khung."""
     from dub.subtitles import split_bilingual_cue, split_cue
 
     width = int(cfg.get("subtitle_max_chars", 42))
@@ -87,14 +87,20 @@ def subtitle_cues(subs: list[tuple], rows: dict, cfg: dict, ids=None) -> dict:
         ids = [None] * len(subs)
     for sid, (start, end, vi, en, speech_end) in zip(ids, subs, strict=True):
         for a, b, text in split_cue(start, end, vi, width, lines, minimum, speech_end=speech_end):
-            result["vi"].append((sid, a, b, text))
+            result["vi"].append((sid, a, b, {"vi": text}))
         for a, b, v, e in split_bilingual_cue(start, end, vi, en, width, 1, minimum,
                                               speech_end=speech_end, wrap_overflow=wrap):
-            result["song_ngu"].append((sid, a, b, f"{v}\n{e}" if e else v))
+            result["song_ngu"].append((sid, a, b, {"vi": v, "en": e} if e else {"vi": v}))
     for sid, row in sorted(rows.items(), key=lambda pair: pair[1]["start"]):
         for a, b, text in split_cue(row["start"], row["end"], row["en"], width, lines, minimum):
-            result["en"].append((sid, a, b, text))
+            result["en"].append((sid, a, b, {"en": text}))
     return result
+
+
+def subtitle_cues(subs: list[tuple], rows: dict, cfg: dict, ids=None) -> dict:
+    """Ghép chữ sau khi chia khung để cả ba SRT giữ đúng thứ tự dòng."""
+    return {name: [(sid, a, b, "\n".join(parts.values())) for sid, a, b, parts in cues]
+            for name, cues in subtitle_parts(subs, rows, cfg, ids).items()}
 
 
 def write_subtitle_files(out: Path, subs: list[tuple], rows: dict, cfg: dict) -> None:
@@ -114,6 +120,9 @@ def auto_bg_gain(bg_rms_db: float, target_db: float = -24.0, min_active_db: floa
     return float(np.clip(gain, 0.35, 1.5))
 
 
+_LOUDNORM_FIELDS = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+
+
 def measure_loudnorm(wav_path: Path, target_lufs: float = -16.0, tp: float = -1.5, lra: float = 11.0) -> dict | None:
     """Pass 1 của FFmpeg loudnorm: đo integrated loudness để Pass 2 dùng linear=true (giữ nguyên dải động GĐ 7)."""
     af = f"highpass=f=75,loudnorm=I={target_lufs}:TP={tp}:LRA={lra}:print_format=json"
@@ -126,13 +135,41 @@ def measure_loudnorm(wav_path: Path, target_lufs: float = -16.0, tp: float = -1.
         return None
     try:
         data = json.loads(m.group(0))
-        keys = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
-        vals = {k: float(data[k]) for k in keys}
+        vals = {k: float(data[k]) for k in _LOUDNORM_FIELDS}
         if not all(math.isfinite(v) for v in vals.values()):
             return None
         return vals
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def _loudnorm_settings(cfg: dict) -> dict:
+    return dict(target_lufs=float(cfg.get("voice_lufs", -16)), tp=-1.5, lra=11.0, highpass=75)
+
+
+@lru_cache(maxsize=16)
+def _measure_preview(path: Path, size: int, modified_ns: int, target: float) -> dict | None:
+    return measure_loudnorm(path, target)
+
+
+def preview_loudnorm(work: Path, cfg: dict) -> dict | None:
+    """Ưu tiên số đo đã công bố cùng giọng. Bản cũ chỉ đo lại khi WAV hoặc đích đổi."""
+    from dub import exports
+
+    if not cfg.get("loudnorm_two_pass", True):
+        return None
+    path = work / exports.VOICE
+    st = path.stat()
+    data = exports.record(work)
+    saved = data.get("loudnorm")
+    settings = _loudnorm_settings(cfg)
+    if (isinstance(saved, dict) and saved.get("settings") == settings
+            and data["signatures"].get(exports.VOICE) == [st.st_size, st.st_mtime_ns]):
+        values = saved.get("values")
+        if isinstance(values, dict) and all(
+                type(values.get(k)) in (int, float) and math.isfinite(values[k]) for k in _LOUDNORM_FIELDS):
+            return values
+    return _measure_preview(path.resolve(), st.st_size, st.st_mtime_ns, settings["target_lufs"])
 
 
 def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None,
@@ -235,13 +272,15 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> di
     exports.recover(work)
     with tempfile.TemporaryDirectory(dir=work, prefix=".mix-") as folder:
         out = Path(folder)
-        _render(work, out, cfg, mode, cfg_prosody)
-        paths = exports.publish(work, out, mode == "long_tieng" and cfg.get("export_background", True))
+        measured = _render(work, out, cfg, mode, cfg_prosody)
+        loudnorm = dict(settings=_loudnorm_settings(cfg), values=measured) if measured else None
+        paths = exports.publish(work, out, mode == "long_tieng" and cfg.get("export_background", True),
+                                loudnorm=loudnorm)
     log.info("Xong: %s", paths[exports.VIDEO])
     return paths
 
 
-def _render(work: Path, out: Path, cfg: dict, mode: str, cfg_prosody: dict | None) -> None:
+def _render(work: Path, out: Path, cfg: dict, mode: str, cfg_prosody: dict | None) -> dict | None:
     from dub.tts import effective_text
     from dub.sync import validate_timeline
 
@@ -311,3 +350,4 @@ def _render(work: Path, out: Path, cfg: dict, mode: str, cfg_prosody: dict | Non
     log.info("Trộn âm thanh và xuất mp4 (%s%s)...",
              "lồng tiếng giữ nhạc nền" if mode == "long_tieng" else "thuyết minh", duck_note)
     run_ffmpeg(args, "xuất mp4")
+    return measured

@@ -194,12 +194,18 @@ def delivery_for(row: dict) -> str:
     return "neutral"
 
 
+CONTOUR_VERSION = 1
+
+
 def _smooth_continuations(sentences: list[dict], segments: dict, min_pitch: float) -> None:
     """Lấy một phần nhỏ mức âm và cao độ của câu kề, không truyền hiệu ứng qua nhiều câu."""
     original = {k: dict(v) for k, v in segments.items()}
     for left, right in zip(sentences, sentences[1:]):
         a, b = str(left["id"]), str(right["id"])
-        if (original[a]["delivery"] != "continuation" or original[b]["delivery"] == "transition"
+        if (original[a]["delivery"] != "continuation"
+                or original[b]["delivery"] not in ("neutral", "continuation", "explain")
+                or any(row.get("emphasis") or str(row.get("vi", "")).rstrip().endswith(("?", "!"))
+                       for row in (left, right))
                 or not rhythm.same_passage(left, right)):
             continue
         for current, neighbor in ((a, b), (b, a)):
@@ -246,6 +252,9 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
     }
     if natural_reading:
         sig["natural_reading"] = rhythm.VERSION
+    if contextual:
+        sig["contour"] = CONTOUR_VERSION
+        sig["emphasis"] = [s["id"] for s in sentences if s.get("emphasis")]
     sig["voice_edges"] = digest([(s.get("source_head_ms", 0), s.get("voice_tail_ms", s.get("source_tail_ms", 0)))
                                   for s in sentences])
     features = {}

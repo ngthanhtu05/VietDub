@@ -95,6 +95,7 @@ def test_web_ui_endpoints_and_preview_mix(tmp_path):
     preview = {"start": 0, "duration": 3, "mode": "thuyet_minh", "original_volume": 0.4}
     r_prev = client.post(f"/api/project/{vid}/preview-mix", json=preview)
     assert r_prev.status_code == 200 and r_prev.json()["ok"] is True
+    assert r_prev.json()["full_track_measured"] is True
     mp3 = w / "out/preview_mix.mp3"
     before = mp3.stat().st_mtime_ns
 

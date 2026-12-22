@@ -152,9 +152,9 @@ def save_config_values(cfg_path: Path, updates: list[tuple[tuple[str, ...], Any]
 
 def render_mix_preview(work: Path, cfg_mix: dict, mode: str, start: float = 0.0, duration: float = 15.0,
                        original_volume: float | None = None, background_volume: float | None = None,
-                       weak_background_volume: float | None = None) -> Path:
+                       weak_background_volume: float | None = None, *, status: dict | None = None) -> Path:
     """Trộn siêu nhanh 1 đoạn nghe thử (mặc định 15s) ra out/preview_mix.mp3 để chỉnh âm lượng tức thì."""
-    from dub.mix import background_level, build_mix_filter
+    from dub.mix import background_level, build_mix_filter, preview_loudnorm
 
     voice_wav = work / "vi_voice.wav"
     if not voice_wav.exists():
@@ -179,7 +179,11 @@ def render_mix_preview(work: Path, cfg_mix: dict, mode: str, start: float = 0.0,
         if not bg_path.exists():
             raise FileNotFoundError("Chưa có audio.wav gốc.")
 
-    fc_prev = build_mix_filter(eff_cfg, mode, bg_vol_override=bg_vol_override, voice_idx=0, bg_idx=1)
+    measured = preview_loudnorm(work, eff_cfg)
+    if status is not None:
+        status["full_track_measured"] = measured is not None
+    fc_prev = build_mix_filter(eff_cfg, mode, bg_vol_override=bg_vol_override, voice_idx=0, bg_idx=1,
+                               loudnorm_measured=measured)
     out_mp3 = work / "out" / "preview_mix.mp3"
     ss = max(0.0, float(start))
     dur = max(3.0, min(45.0, float(duration)))
@@ -761,14 +765,16 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             status = sync.render_state(work, cfg=cfg)
             if status["stale"] or status["export_blocked"] or not exports.voice_current(work):
                 raise ValueError("Cần xuất lại giọng Việt trước khi nghe thử bộ trộn.")
+            info = {}
             out_mp3 = render_mix_preview(
                 work, cfg.get("mix") or {}, str(body.get("mode") or cfg["mode"]),
                 start=float(body.get("start", 0.0)), duration=float(body.get("duration", 15.0)),
                 original_volume=body.get("original_volume"),
                 background_volume=body.get("background_volume"),
                 weak_background_volume=body.get("weak_background_volume"),
+                status=info,
             )
-            return {"ok": True, "stale": False,
+            return {"ok": True, "stale": False, **info,
                     "url": f"/api/media/{vid}/out/{out_mp3.name}?t={int(time.time() * 1000)}"}
 
     @app.post("/api/project/{vid}/preview-line")

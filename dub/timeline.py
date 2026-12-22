@@ -16,7 +16,9 @@ import subprocess
 from pathlib import Path
 
 from dub.utils import ffmpeg_exe, log, media_duration, read_json, read_optional_json, write_json
-from dub.vad import source_gap, speech_slot
+from dub.vad import classify_pause, source_gap, speech_slot
+
+PAUSE_VERSION = 1
 
 
 # ---------------------------------------------------------------- nhận diện mốc quan trọng (anchors)
@@ -481,7 +483,10 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
                 avail_k = nxt_bound - starts[k]
                 spoken = speech_slot(sentences[idxs[k]])
                 if d < spoken * slow_ratio:
-                    target_dur = min(avail_k, spoken * 0.92)
+                    # Khi nguồn đã có nghỉ giữa câu, phần thời gian có tiếng
+                    # đã trừ nhịp đó. Không trừ thêm 8% lần nữa ở cuối câu.
+                    reserve_break = cfg.get("smart_pause") and sentences[idxs[k]].get("source_break_ms")
+                    target_dur = min(avail_k, spoken if reserve_break else spoken * 0.92)
                     if target_dur > d * 1.03:
                         speeds[k] = max(min_atempo, d / target_dur)
                         eff_durs[k] = d / speeds[k]
@@ -525,6 +530,59 @@ def dynamic_place(sentences: list[dict], durations: dict[int, float], total: flo
             cursor = en + gap_k
 
     return out
+
+
+def balance_pauses(timeline: list[dict], rows: list[dict], cfg: dict, scenes: list[float]) -> None:
+    """Chia bớt khoảng trống lớn sang nhịp nghỉ kề sau khi biết độ dài WAV thật."""
+    if not cfg.get("dynamic_timeline") or not cfg.get("smart_pause"):
+        return
+    pause = cfg.get("pause") or {}
+    limit = min(.24, borrow_limit(cfg))
+
+    def gap(i):
+        return timeline[i+1]["start"] - timeline[i]["start"] - timeline[i]["duration"]
+
+    def move(i, shift, neighbor):
+        entry = timeline[i]
+        if entry["is_anchor"] or abs(entry["borrowed_sec"]) >= .08 or entry.get("inserted_ms"):
+            return
+        # Không kéo giãn giữa hai vế đang nối hoặc đẩy khoảng lặng sang một chỗ đã dài.
+        kind, _ = classify_pause(0, rows[neighbor]["vi"], pause)
+        if kind != "sentence" or rows[neighbor].get("delivery") == "continuation" or gap(neighbor) < 0:
+            return
+        room = float(pause.get("sentence_max", .60)) - gap(neighbor)
+        delta = min(abs(shift), room, limit - abs(entry["borrowed_sec"]))
+        if delta < .08 or (shift < 0 and entry["start"] < delta):
+            return
+        start = entry["start"]
+        end = start + entry["duration"]
+        offset = math.copysign(delta, shift)
+        if any(min(start, start+offset) <= cut <= max(end, end+offset) for cut in scenes):
+            return
+        if offset > 0 and end + offset > entry["orig_end"]:
+            return
+        entry["start"] = round(start + offset, 3)
+        borrowed = round(entry["start"] - entry["orig_start"], 3)
+        entry.update(borrowed_sec=borrowed, drift=max(0., borrowed))
+        entry["notes"].append(f"Cân khoảng nghỉ {offset:+.2f}s")
+
+    for i, (left, right) in enumerate(zip(rows, rows[1:])):
+        if gap(i) < .75 or not timeline[i]["file"] or not timeline[i+1]["file"]:
+            continue
+        if left.get("speaker") != right.get("speaker"):
+            continue
+        original = max(0., right["start"] - left["end"])
+        _, target = classify_pause(original, left["vi"], pause)
+        edges = (left.get("voice_tail_ms", 0) + right.get("source_head_ms", 0)) / 1000
+        keep = max(original + edges, target, left.get("pause_after") or 0., source_gap(left, original, cfg))
+        spare = gap(i) - keep
+        if spare < .30:
+            continue
+        # Mỗi phía nhận tối đa nửa phần dư, không di chuyển mốc đầu khối.
+        if i and timeline[i-1]["file"]:
+            move(i, spare / 2, i-1)
+        if i+2 < len(rows) and timeline[i+2]["file"] and left.get("pause_type") != "topic_shift":
+            move(i+1, -spare / 2, i+1)
 
 
 def plan_speed_fixes(rows: list[dict], placed: list[dict], index: dict,

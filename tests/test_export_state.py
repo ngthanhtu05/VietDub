@@ -39,6 +39,47 @@ def snapshot(work):
             for p in work.rglob("*") if p.is_file() and p.name != "run.log"}
 
 
+def test_preview_uses_export_measurement_and_rechecks_voice(tmp_path, monkeypatch):
+    incoming = tmp_path / "incoming"
+    bundle(incoming)
+    values = dict(input_i=-21., input_tp=-10., input_lra=2., input_thresh=-31., target_offset=0.)
+    saved = dict(settings=mix._loudnorm_settings({}), values=values)
+    exports.publish(tmp_path, incoming, True, loudnorm=saved)
+    calls = []
+    monkeypatch.setattr(mix, "measure_loudnorm", lambda path, target: calls.append(target) or values)
+    assert mix.preview_loudnorm(tmp_path, {}) == values
+    assert mix.preview_loudnorm(tmp_path, {"loudnorm_two_pass": False}) is None
+    assert not calls
+    for volume in (.3, .7):
+        assert mix.preview_loudnorm(tmp_path, {"voice_lufs": -18., "background_volume": volume}) == values
+    assert calls == [-18.]
+    (tmp_path / exports.VOICE).write_bytes(b"new voice")
+    mix.preview_loudnorm(tmp_path, {})
+    assert calls == [-18., -16.]
+
+
+def test_preview_matches_decoded_full_mix_with_quiet_and_loud_sections(tmp_path):
+    sr = 48000
+    voice = tmp_path / "vi_voice.wav"
+    write_wav(voice, np.concatenate([tone(6)*k for k in (.6, 1.5, .85)]), sr)
+    write_wav(tmp_path / "audio.wav", np.zeros(18*sr), sr)
+    measured = mix.measure_loudnorm(voice)
+    ref = tmp_path / "reference.m4a"
+    fc = mix.build_mix_filter({}, "thuyet_minh", voice_idx=0, bg_idx=1, loudnorm_measured=measured)
+    run_ffmpeg(["-i", voice, "-i", tmp_path / "audio.wav", "-filter_complex", fc, "-map", "[mix]",
+                "-ar", str(sr), "-c:a", "aac", "-b:a", "192k", ref])
+    track = mix.decode_audio(ref, sr)
+    for start in (0, 6, 12):
+        info = {}
+        mp3 = web.render_mix_preview(tmp_path, {}, "thuyet_minh", start, 6, status=info)
+        assert info["full_track_measured"]
+        delta = mix.rms_db(mix.decode_audio(mp3, sr)) - mix.rms_db(track[start*sr:(start+6)*sr])
+        assert abs(delta) < .5
+    info = {}
+    web.render_mix_preview(tmp_path, {"loudnorm_two_pass": False}, "thuyet_minh", status=info)
+    assert not info["full_track_measured"]
+
+
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     w = tmp_path / "work/demo"

@@ -235,6 +235,9 @@ def _tts_fingerprint(cfg: dict) -> dict:
     if "contextual" in pr:
         keys += ("contextual",)
     result = {"tts": cfg["tts"], "prosody_temp": {k: pr.get(k) for k in keys}}
+    if cfg["tts"].get("vieneu", {}).get("seed") is not None:
+        from dub.tts import SEED_VERSION
+        result["seed_version"] = SEED_VERSION
     if cfg["tts"].get("natural_reading"):
         from dub.rhythm import VERSION
         result["rhythm"] = VERSION
@@ -308,6 +311,12 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
     t = cfg["tts"]
     pr = cfg.get("prosody") or {}
     align_fingerprint = {"align": cfg["align"], "tts": t, "prosody": pr}
+    if cfg["align"].get("dynamic_timeline") and cfg["align"].get("smart_pause"):
+        from dub.timeline import PAUSE_VERSION
+        align_fingerprint["pause_version"] = PAUSE_VERSION
+    if pr.get("enabled", True) and pr.get("contextual", True):
+        from dub.prosody import CONTOUR_VERSION
+        align_fingerprint["contour"] = CONTOUR_VERSION
     from dub import emphasis
     if t.get("natural_reading") or any(r.get("emphasis") for r in read_optional_json(work / "translated.json", [])):
         align_fingerprint["emphasis"] = emphasis.VERSION

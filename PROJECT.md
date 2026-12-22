@@ -31,7 +31,7 @@ Mỗi video có một thư mục riêng, mặc định `work/<id>/`. Đường d
 
 Python giữ ID và thời gian. [sync.py](dub/sync.py) kiểm tra ID nguyên duy nhất, `0 ≤ start < end` tính bằng giây, lời nguồn `text` và bản dịch `en`, `vi`. Khi nguồn đổi, `sync_manual` dùng `match_translations` ghép nguyên văn, câu lặp phải khớp cả hai mốc. Chỉ yêu cầu dịch lại phần thiếu.
 
-1. **① Rà lời gốc, tùy chọn.** `review-source` tạo `manual/source_prompt.txt`. Đối chiếu `request_id` trong `source_reply.txt`, xem `--preview` trước `--apply`. Gộp, tách hoặc bỏ câu cần chọn ID rõ ràng. `protected_source` giữ lời đã sửa hoặc duyệt khi chạy bình thường. `--redo segment` chủ động chia lại sau `backup_edits`.
+1. **① Rà lời gốc, tùy chọn.** `review-source` tạo `manual/source_prompt.txt`. Đối chiếu `request_id` trong `source_reply.txt`, xem `--preview` trước `--apply`. Gộp, tách hoặc bỏ câu cần chọn ID rõ ràng. `protected_source` giữ lời đã sửa hoặc duyệt khi chạy bình thường. `--redo segment` chủ động chia lại sau `backup_edits`. Khi đổi tên thư mục sao lưu gặp `PermissionError`, hàm thử lại tối đa bốn lần. Nếu vẫn lỗi, giữ thư mục `.tmp` và dừng trước khi thay lời gốc.
 2. **② Dịch, bắt buộc.** `export-translate` tạo `manual/prompt.txt` theo [mẫu V2](prompts/manual_translate.txt). `import-translate` nhận `reply.txt` đúng `source_id`. Giữ ý, điều kiện, số liệu và sắc thái từng ID. Tên riêng nằm trong `vi`, IPA trong `phonemes`, ngữ điệu trong `delivery`. Python tính âm tiết. Khi đổi định dạng, sửa cả mẫu, JSON ví dụ, bộ tạo, bộ đọc và kiểm thử.
 3. **③ Sửa sau khi nghe, tùy chọn.** `qc-report` xem kết quả. `fix-qc` tạo `manual/qc_fix_prompt.txt`, nhận `qc_fix_reply.txt` qua `--apply`. Kiểm tra QC hiện hành, `request_id`, phiên bản và ID được phép theo `manual/qc_request.json`. Tạo lại prompt có thể khiến phản hồi đang chờ mất hiệu lực.
 
@@ -52,9 +52,13 @@ Khi nguồn đổi, `_carry_imported` chuyển mốc lời và ngữ điệu tro
 ## Lời đọc, nghe thử và QC
 
 - `tts.effective_text` dùng `shortened.json` khi mã băm còn khớp `vi`. `reading_plan` đối chiếu số với `en`. [textnorm.py](dub/textnorm.py) và [bilingual.py](dub/bilingual.py) xử lý lời đọc và IPA. Từ điển chung ở [phonemes_en.csv](dub/assets/phonemes_en.csv), ghi đè riêng ở `phonemes.json`.
-- `textnorm.UNIT_NAMES`, `UNIT_ALIASES` và `UNIT_PATTERN` dùng chung cho cách đọc và rà đơn vị. `fidelity._measurements` giữ hoa thường khi tách ký hiệu để phân biệt bit với byte. `tts.audit_terms` bỏ qua số kèm đơn vị đã được đọc bằng tiếng Việt. `expand_numbers` dựa vào ngữ cảnh trong câu Việt để phân biệt giờ, tỷ lệ, ngày và phân số.
+- `textnorm.UNIT_NAMES`, `UNIT_ALIASES` và `UNIT_PATTERN` dùng chung cho cách đọc và rà đơn vị. `fidelity._measurements` giữ hoa thường khi tách ký hiệu để phân biệt bit với byte. `tts.audit_terms` bỏ qua số kèm đơn vị đã được đọc bằng tiếng Việt.
+- `textnorm.localize_numbers` dùng lời Anh để phân biệt dấu thập phân và nhận diện đơn vị của một mốc thời lượng rõ nghĩa. TTS, ước tính âm tiết khi sửa lời và rà nghĩa dùng chung kết quả. `expand_numbers` đọc trọn IPv4 kèm cổng, ngày/tháng/năm, phân số và chuỗi tỷ lệ. Với hai nhóm số như `01:30`, xem [quy tắc thời lượng và giờ](so-tay.md#số-và-đơn-vị). Giữ nguyên lời hiển thị và chỉ làm mới WAV có đầu vào thay đổi.
 - `tts.natural_reading` mặc định tắt. [rhythm.py](dub/rhythm.py) gợi ngắt theo thời gian có tiếng và nối ngữ điệu khi phù hợp. [emphasis.py](dub/emphasis.py) ưu tiên cụm nhấn tay 1–8 từ. Khi căn, nếu Whisper không xác định được mốc đủ tin cậy thì giữ giọng cũ. Không ghi dấu ngắt tự động vào lời dịch.
+- `tts.vieneu.seed` tùy chọn. Khi đặt, `Synth._key` và dấu vân tay TTS dùng `SEED_VERSION`. Bộ tạo đọc từng câu với cùng seed như bản thử. Lần thử lại thứ n dùng seed gốc cộng 1.000 × n theo modulo 2⁶⁴. `tts/index.json` ghi seed của WAV được chọn. Khi không đặt seed, lần đọc đầu vẫn ghép lô và giữ khóa cũ.
+- Khi bật `dynamic_timeline` và `smart_pause`, [timeline.py](dub/timeline.py) tính tốc độ có xét thời gian nghỉ VAD. Sau xử lý WAV và trước QC, `balance_pauses` phân bổ lại khoảng trống theo thời lượng thật, giữ mốc ghim. `PAUSE_VERSION` và `prosody.CONTOUR_VERSION` nằm ở dấu vân tay `align` khi áp dụng. Phiên bản đường cao độ và ID nhấn tay cũng tham gia chữ ký `prosody.json`.
 - [preview.py](dub/preview.py) dùng bản nháp để nghe một câu hoặc cùng câu kề, tách bản thử khỏi WAV chính. Bản thử chưa căn, chưa qua QC và chưa trộn nền. `render_mix_preview` trong Web dành cho thử bộ trộn.
+- [mix.py](dub/mix.py) chuyển số đo loudnorm hai lượt cho `exports.publish` để lưu cùng chữ ký giọng trong `export.json` ở trường `loudnorm` tùy chọn. `preview_loudnorm` kiểm tra kích thước, thời điểm sửa và thiết lập trước khi dùng lại. Nếu phải đo, Studio giữ số đo trong RAM và trả `full_track_measured` qua `preview-mix`. Khi tắt hai lượt hoặc thiếu số đo, giao diện báo mức ước lượng.
 - [voice_review.py](dub/voice_review.py) gợi ý nghe lại WAV đã căn. [fidelity.py](dub/fidelity.py) gợi ý rà nghĩa, số và thuật ngữ. Các gợi ý này độc lập với điều kiện dừng QC. Không suy chất lượng bản dịch từ tỷ lệ QC.
 - `import-translate --run` và `fix-qc --apply --run` bật kiểm tra trước khi trộn. `--review-qc` có thể trả 0 khi còn câu cần sửa ở lượt ③. Số câu này có thể khác số `manual_review`. Khi giữ lời và chạy không có cờ này, vẫn phải bảo đảm giọng không vượt thời lượng video.
 
@@ -67,7 +71,9 @@ Khi nguồn đổi, `_carry_imported` chuyển mốc lời và ngữ điệu tro
 
 ## Phụ đề
 
-`mix.subtitle_entries` lấy lời Việt hiệu lực và thời điểm đọc. `subtitle_cues` dùng chung cho xem trước và `write_subtitle_files`. Trong `out/`, `vi.srt` và `song_ngu.srt` dùng timeline, `en.srt` theo mốc nguồn. `vi_nhap.srt` là bản nháp khi nhập dịch.
+`mix.subtitle_entries` lấy lời Việt hiệu lực và thời điểm đọc. `mix.subtitle_parts` chia khung chung cho xem trước và xuất, giữ ID cùng chữ của từng ngôn ngữ kể cả khi xuống nhiều dòng. `subtitle_cues` ghép các phần cho `write_subtitle_files`. Trong `out/`, `vi.srt` và `song_ngu.srt` dùng timeline, `en.srt` theo mốc nguồn. `vi_nhap.srt` là bản nháp khi nhập dịch.
+
+`POST /api/project/{vid}/preview-subtitles` trả `aligned`, `tracks` và `cps_limit` (20). Trong từng khung, `cps` ánh xạ `vi` hoặc `en` sang ký tự/giây và `fast_languages` liệt kê các tiếng vượt mốc trước khi làm tròn số hiển thị. `issues` vẫn dành cho độ dài và mốc thời gian. [preview.py](dub/preview.py) tính trên khoảng hiện của khung SRT đến mili giây. [Studio](dub/web_ui.html) lọc tại chỗ. Không ghi các gợi ý này vào QC, prompt ③ hay dữ liệu dựng.
 
 Trong [subtitles.py](dub/subtitles.py), `_break_cost` ưu tiên dấu câu và giữ cụm từ, tên, phân số, số kèm đơn vị. `_plan_cues` giới hạn số khung theo thời gian nói, `_partition` tính chỗ theo dòng, `_fit_width` nới dòng khi thiếu chỗ. Mặc định 42 ký tự, hai dòng, tối thiểu 1,2 giây khi chia. Song ngữ mặc định một dòng mỗi tiếng, có thể bật `mix.subtitle_wrap_bilingual_overflow`. Giữ đủ chữ và thứ tự, không cắt giữa từ hoặc dùng lặng cuối để chia thêm khung.
 
@@ -85,5 +91,5 @@ Chọn tệp trong [tests/](tests/) và chạy theo [AGENTS.md](AGENTS.md).
 | Bảo toàn dữ liệu, đồng bộ, cache, xuất | `test_project_safety.py`, `test_pipeline_integrity.py`, `test_export_state.py` |
 | Nguồn, dịch, phản hồi, khôi phục | `test_segment.py`, `test_manual_reviews.py`, `test_manual_pipeline.py`, `test_translate.py`, `test_translation_parts.py` |
 | Thời lượng, căn, QC | `test_manual_length.py`, `test_timing_review.py`, `test_align.py` |
-| Rà nghĩa, lời đọc, nhấn, nhịp, nghe thử, lịch sử | `test_translation_quality.py`, `test_textnorm.py`, `test_expression.py`, `test_rhythm.py`, `test_editor_tools.py` |
+| Rà nghĩa, lời đọc, nhấn, nhịp, nghe thử, lịch sử | `test_translation_quality.py`, `test_textnorm.py`, `test_voice_seed.py`, `test_expression.py`, `test_rhythm.py`, `test_editor_tools.py` |
 | Chất lượng giọng, trộn, phụ đề | `test_dubbing_quality.py`, `test_stage6_7.py`, `test_subtitles_split.py` |

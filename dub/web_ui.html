@@ -344,9 +344,14 @@
   .review-dialog .modal-foot .review-hint {width:100%;padding:0}
   .review-dialog .btn[aria-pressed=true] {background:var(--deep);color:white}
   .review-dialog button:disabled {cursor:not-allowed}
-  .cue-line {display:grid;grid-template-columns:140px 1fr;gap:12px;border-top:1px solid var(--border);padding:12px 0}
+  .cue-line {display:grid;grid-template-columns:140px minmax(0,1fr);gap:12px;border-top:1px solid var(--border);padding:12px 0}
   .cue-line .mono {font-size:12px;color:var(--text-secondary);margin-top:5px}
-  .cue-frame {align-self:center;white-space:pre;overflow-x:auto;color:white;background:#24253b;
+  .cue-content {align-self:center;min-width:0}
+  .cue-speeds {display:flex;flex-wrap:wrap;gap:5px 14px;margin-bottom:6px;color:var(--text-secondary);
+    font-size:12px;font-variant-numeric:tabular-nums}
+  .cue-speeds .fast {color:var(--warn-text);font-weight:650}
+  .cue-number {font-size:12px;color:var(--text-secondary);margin-left:6px}
+  .cue-frame {white-space:pre;overflow-x:auto;color:white;background:#24253b;
     border-radius:7px;padding:13px 10px;text-align:center;font-size:15px;line-height:1.55}
   .cue-line .issue-tag {font-size:12px}
   @media(max-width:620px){
@@ -355,6 +360,8 @@
     .review-dialog .modal-head,.review-controls,.review-scroll,.review-dialog .review-hint,.review-dialog .modal-foot {padding-inline:14px}
     .cue-line {grid-template-columns:minmax(0,1fr);gap:6px}
     .cue-line>div:first-child {display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+    .cue-line .mono,.cue-number {margin:0}
+    #subtitleDialog .review-controls select {flex:1 1 auto}
     .cue-frame {font-size:13px;text-align:left}
     .review-dialog .modal-foot {gap:6px;justify-content:flex-start}
     .review-dialog .btn-sm {padding:6px 8px;font-size:12px}
@@ -1083,7 +1090,14 @@
     <select id="subtitleTrack" aria-label="Ngôn ngữ phụ đề" onchange="renderCues()">
       <option value="vi">Tiếng Việt</option><option value="song_ngu">Song ngữ</option><option value="en">Tiếng Anh</option>
     </select>
-    <label><input type="checkbox" id="cueWarnings" onchange="renderCues()">Chỉ khung cần kiểm tra</label>
+    <select id="cueFilter" aria-label="Lọc khung phụ đề" onchange="renderCues()">
+      <option value="all">Tất cả khung</option>
+      <option value="warnings">Chỉ khung cần kiểm tra</option>
+      <option value="fast">Đọc nhanh</option>
+      <option value="vi" hidden>Đọc nhanh · Tiếng Việt</option>
+      <option value="en" hidden>Đọc nhanh · Tiếng Anh</option>
+      <option value="layout">Độ dài và thời gian</option>
+    </select>
   </div>
   <p class="review-hint" id="cueStatus" role="status"></p>
   <div class="review-scroll" id="cueList"></div>
@@ -2366,34 +2380,59 @@ async function listenTo(kind){
   }
 }
 
-let cueData;
+let cueData, cueRequest = 0;
 async function showSubtitles(){
   openReview('subtitleDialog');
-  const p = state.proj;
+  const p = state.proj, request = ++cueRequest;
   cueData = null;
   byId('cueList').replaceChildren();
-  byId('cueWarnings').checked = false;
+  byId('cueFilter').value = 'all';
   byId('cueStatus').textContent = 'Đang chia khung phụ đề…';
   try{
     const data = await api(projectURL('preview-subtitles'),{method:'POST',body:JSON.stringify(draftBody())});
-    if(p!==state.proj || !byId('subtitleDialog').open) return;
+    if(request!==cueRequest || p!==state.proj || !byId('subtitleDialog').open) return;
     cueData = data;
     renderCues();
-  }catch(e){ if(p===state.proj) byId('cueStatus').textContent = e.message; }
+  }catch(e){ if(request===cueRequest && p===state.proj) byId('cueStatus').textContent = e.message; }
+}
+
+function cueSpeeds(f){
+  return Object.entries(f.cps).map(([lang,rate])=>{
+    const fast = f.fast_languages.includes(lang);
+    const label = lang==='vi' ? 'Việt' : 'Anh';
+    const value = fast && rate < cueData.cps_limit+.005 ? 'trên '+cueData.cps_limit :
+      rate.toLocaleString('vi-VN',{minimumFractionDigits:1,maximumFractionDigits:2});
+    return '<span class="'+(fast?'fast':'')+'">'+label+' · '+value+' ký tự/giây'+(fast?' · Nhanh':'')+'</span>';
+  }).join('');
 }
 
 function renderCues(){
   if(!cueData) return;
-  const track = byId('subtitleTrack').value;
+  const track = byId('subtitleTrack').value, filter = byId('cueFilter');
   const frames = cueData.tracks[track], list = byId('cueList');
-  const warnings = frames.filter(f=>f.issues.length);
+  const bilingual = track==='song_ngu';
+  if(!bilingual && ['vi','en'].includes(filter.value)) filter.value = 'fast';
+  const matches = {
+    all:()=>true, warnings:f=>f.issues.length || f.fast_languages.length,
+    fast:f=>f.fast_languages.length, vi:f=>f.fast_languages.includes('vi'),
+    en:f=>f.fast_languages.includes('en'), layout:f=>f.issues.length
+  };
+  for(const option of filter.options){
+    if(['vi','en'].includes(option.value)) option.hidden = !bilingual;
+    if(!option.dataset.label) option.dataset.label = option.textContent;
+    option.textContent = option.dataset.label+' ('+frames.filter(matches[option.value]).length+')';
+  }
   const timing = track==='en' ? 'Mốc tiếng gốc' : cueData.aligned ? 'Mốc đã căn' : 'Dự kiến theo mốc gốc, có thể thay đổi sau khi tạo giọng';
-  byId('cueStatus').textContent = timing+' · '+frames.length+' khung · '+warnings.length+' khung cần kiểm tra. Chọn ID để sửa lời.';
-  list.innerHTML = (byId('cueWarnings').checked ? warnings : frames).map(f=>
+  const visible = frames.map((f,i)=>({...f,number:i+1})).filter(matches[filter.value]);
+  byId('cueStatus').textContent = timing+' · '+visible.length+'/'+frames.length+' khung. Mỗi ngôn ngữ được đánh dấu “Nhanh” khi vượt '+
+    cueData.cps_limit+' ký tự/giây. Chọn mã câu để sửa lời.';
+  list.innerHTML = visible.map(f=>
     '<div class="cue-line"><div><button class="btn btn-accent-soft btn-xs" onclick="goToCue('+f.id+')">#'+f.id+'</button>'+
+    '<span class="cue-number">Khung '+f.number+'</span>'+
     '<div class="mono">'+esc(f.start)+'<br>'+esc(f.end)+'</div>'+
     f.issues.map(s=>'<div class="issue-tag">'+esc(s)+'</div>').join('')+'</div>'+
-    '<div class="cue-frame">'+esc(f.text)+'</div></div>').join('') || 'Không có khung cần kiểm tra.';
+    '<div class="cue-content"><div class="cue-speeds">'+cueSpeeds(f)+'</div>'+
+    '<div class="cue-frame">'+esc(f.text)+'</div></div></div>').join('') || 'Không có khung nào phù hợp với bộ lọc.';
   list.scrollTop = 0;
 }
 function goToCue(id){
@@ -2931,7 +2970,11 @@ async function previewMix(){
     const a = byId('previewAudio');
     a.src = res.url;
     a.style.display = 'block';
-    byId('mixApprox').hidden = false;
+    const note = byId('mixApprox');
+    note.textContent = res.full_track_measured
+      ? 'Đã dùng số đo âm lượng toàn bài. Mức nghe có thể chênh nhẹ do trộn và mã hóa đoạn ngắn.'
+      : 'Âm lượng chỉ là ước lượng theo đoạn nghe thử vì chưa dùng số đo toàn bài.';
+    note.hidden = false;
     a.play().catch(()=>{});
     toast('Đã tạo đoạn nghe thử 15 giây');
   }catch(e){ toast(e.message, false); }

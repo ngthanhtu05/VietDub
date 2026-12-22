@@ -152,7 +152,8 @@ def test_audio_only_is_not_a_video(project, tmp_path):
     assert not snapshot(w)
 
 
-def test_preserve_manual_source_then_backup_before_explicit_redo(project):
+@pytest.mark.parametrize("lock", ["none", "temporary", "persistent"])
+def test_preserve_manual_source_then_backup_before_explicit_redo(project, monkeypatch, lock):
     w, cfg = project
     rows = [dict(id=1, text="Original.", start=0, end=1)]
     write_json(w / "sentences.json", rows)
@@ -179,7 +180,28 @@ def test_preserve_manual_source_then_backup_before_explicit_redo(project):
     args = ["clip", "--config", str(cfg), "--until", "segment"]
     assert cli.main(args) == 0
     assert read_json(w / "sentences.json") == edited
+    rename = Path.rename
+    attempts = []
+
+    def simulate_lock(path, target):
+        if path.parent == w / "backups" and path.suffix == ".tmp":
+            attempts.append(path)
+            if lock == "persistent" or (lock == "temporary" and len(attempts) == 1):
+                raise PermissionError("Thư mục đang bị khóa")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", simulate_lock)
+    if lock == "persistent":
+        before = snapshot(w)
+        assert cli.main(args + ["--redo", "segment"]) == 1
+        assert 1 < len(attempts) <= 5
+        assert len(set(attempts)) == 1
+        assert all((w / path).read_bytes() == data for path, data in before.items())
+        assert not any(p.suffix != ".tmp" for p in (w / "backups").iterdir())
+        return
     assert cli.main(args + ["--redo", "segment"]) == 0
+    if lock == "temporary":
+        assert len(attempts) >= 2 and len(set(attempts)) == 1
     assert read_json(w / "sentences.json")[0]["text"] == "Original."
     backup, = (w / "backups").iterdir()
     assert read_json(backup / "sentences.json") == edited

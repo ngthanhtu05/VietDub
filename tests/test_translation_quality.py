@@ -9,6 +9,23 @@ from dub.utils import write_json
 @pytest.mark.parametrize("text,expected", [
     ("Tỷ lệ khung hình 16:10.", "Tỷ lệ khung hình mười sáu trên mười."),
     ("Tỉ lệ là 16:9.", "Tỉ lệ là mười sáu trên chín."),
+    ("Tỷ lệ 16:9 hoặc 16:10.", "Tỷ lệ mười sáu trên chín hoặc mười sáu trên mười."),
+    ("Tỉ lệ 4:3, 16:10 và 21:10.", "Tỉ lệ bốn trên ba, mười sáu trên mười và hai mươi mốt trên mười."),
+    ("Tỷ lệ 16:9 lúc 16:10.", "Tỷ lệ mười sáu trên chín lúc mười sáu giờ mười."),
+    ("Tỷ lệ 16:10 tối ưu.", "Tỷ lệ mười sáu trên mười tối ưu."),
+    ("Màn hình hiển thị 10:05 sáng.", "Màn hình hiển thị mười giờ lẻ năm phút sáng."),
+    ("Màn hình 16:10.", "Màn hình mười sáu trên mười."),
+    ("10:05 hoặc 16:10.", "mười giờ lẻ năm phút hoặc mười sáu giờ mười."),
+    ("Thời lượng 01:30.", "Thời lượng một phút ba mươi giây."),
+    ("Video dài 00:05.", "Video dài năm giây."),
+    ("Thời lượng 90:00.", "Thời lượng chín mươi phút."),
+    ("Thời lượng 01:30:05.", "Thời lượng một giờ ba mươi phút năm giây."),
+    ("01:30.", "một giờ ba mươi."),
+    ("Hẹn gặp vào 24/7/2026.", "Hẹn gặp vào ngày hai mươi tư tháng bảy năm hai nghìn không trăm hai mươi sáu."),
+    ("Ngày 01/02/2026.", "Ngày một tháng hai năm hai nghìn không trăm hai mươi sáu."),
+    ("192.168.1.1:8080", "một trăm chín mươi hai chấm một trăm sáu mươi tám chấm một chấm một "
+                         "cổng tám nghìn không trăm tám mươi"),
+    ("Mở 127.0.0.1:22.", "Mở một trăm hai mươi bảy chấm không chấm không chấm một cổng hai mươi hai."),
     ("Lúc 16:10.", "Lúc mười sáu giờ mười."),
     ("Lúc 10:05.", "Lúc mười giờ lẻ năm phút."),
     ("Lúc 12:03:15.", "Lúc mười hai giờ ba phút mười lăm giây."),
@@ -39,6 +56,10 @@ def test_spoken_context(text, expected):
     ("Half a degree at 10°C.", "Nửa độ ở 10°F.", "unit"),
     ("The service is enabled.", "Dịch vụ không được bật.", "negation"),
     ("The server is online.", "Máy chủ không trực tuyến.", "negation"),
+    ("You can log in.", "Bạn không đăng nhập được.", "negation"),
+    ("It is safe.", "Điều này không an toàn.", "negation"),
+    ("Sign in now.", "Đừng đăng nhập ngay.", "negation"),
+    ("Log into the app.", "Đừng đăng nhập vào ứng dụng.", "negation"),
     ("A 50% drop.", "Tăng 50%.", "direction"),
     ("A 10 percent increase.", "Giảm 10%.", "direction"),
     ("Temperatures rose from 10°C to 20°C.", "Nhiệt độ giảm từ 10°C xuống 20°C.", "direction"),
@@ -64,6 +85,16 @@ def test_dangerous_changes_are_visible(en, vi, kind):
     ("10°C", "10 độ C"),
     ("10 degrees Fahrenheit", "10 độ F"),
     ("The server is down.", "Máy chủ không hoạt động."),
+    ("You can log in.", "Bạn đăng nhập được."),
+    ("You cannot log in.", "Bạn không đăng nhập được."),
+    ("Can you log in?", "Bạn đăng nhập được không?"),
+    ("It is safe.", "Điều này an toàn."),
+    ("Is it safe?", "Điều này có an toàn không?"),
+    ("It is unsafe.", "Điều này không an toàn."),
+    ("It is dangerous.", "Điều này không an toàn."),
+    ("It isn't safe.", "Điều này không an toàn."),
+    ("Stay signed out.", "Đừng đăng nhập."),
+    ("Use it as a guest.", "Dùng mà không đăng nhập."),
     ("Prices dropped from $20 to $10.", "Giá giảm từ 20 xuống 10 đô la."),
     ("Use 1 Gbps.", "Dùng 1 Gb/s."),
     ("A 50% drop.", "Giảm 50%."),
@@ -86,6 +117,57 @@ def test_dangerous_changes_are_visible(en, vi, kind):
 ])
 def test_correct_translations_do_not_trigger_warnings(en, vi):
     assert not fidelity.check(en, vi)
+
+
+@pytest.mark.parametrize("en,expected", [
+    ("Duration: 01:30 (mm:ss).", "một phút ba mươi giây"),
+    ("Duration: 1 minute 30 seconds.", "một phút ba mươi giây"),
+    ("Duration: 01:30 (hh:mm).", "một giờ ba mươi phút"),
+    ("Duration: 1 hour 30 minutes.", "một giờ ba mươi phút"),
+])
+def test_duration_respects_source_units(en, expected):
+    row = dict(id=1, en=en, vi="Thời lượng 01:30.")
+    assert normalize_bilingual(tts.speech_input(row, {})) == f"Thời lượng {expected}."
+    assert tts.effective_text(row, {}) == row["vi"]
+    assert not fidelity.check(en, row["vi"])
+
+
+def test_duration_mismatch_preserves_translated_values():
+    row = dict(id=1, en="Duration: 1 minute 30 seconds.", vi="Thời lượng 01:35.")
+    assert normalize_bilingual(tts.speech_input(row, {})) == "Thời lượng một phút ba mươi lăm giây."
+    assert any(item["kind"] == "number" for item in fidelity.check(row["en"], row["vi"]))
+
+
+def test_voice_context_preserves_subtitle_text_and_timing(tmp_path):
+    from dub.subtitles import srt_time
+
+    pairs = [
+        ("Ratio 16:9 or 16:10.", "Tỷ lệ 16:9 hoặc 16:10."),
+        ("The display shows 10:05 AM.", "Màn hình hiển thị 10:05 sáng."),
+        ("See you on 24/7/2026.", "Hẹn gặp vào 24/7/2026."),
+        ("Connect to 192.168.1.1:8080.", "Kết nối với 192.168.1.1:8080."),
+        ("Duration: 1 hour 30 minutes.", "Thời lượng 01:30."),
+    ]
+    rows = {i: dict(id=i, start=i*7., end=i*7.+6., en=en, vi=vi) for i, (en, vi) in enumerate(pairs, 1)}
+    timeline = [dict(id=i, file=f"tts/{i:04d}.wav", start=r["start"], duration=6., orig_end=r["end"])
+                for i, r in rows.items()]
+    write_json(tmp_path / "translated.json", list(rows.values()))
+    cfg = cli.load_config(cli.ROOT / "config.yaml", None)
+    synth = tts.Synth(cfg["tts"], cli.ROOT, tmp_path)
+    jobs = tts.build_jobs(synth, list(rows.values()), {}, {})
+    viewer = preview.VoicePreview()
+    for job in jobs:
+        draft = viewer.render(tmp_path, cli.ROOT, cfg, {
+            "id": job["id"], "kind": "text", "revision": sync.digest(list(rows.values()))})
+        assert draft["lines"][0]["tts"] == job["text"]
+    assert jobs[-1]["text"] == "Thời lượng một giờ ba mươi phút."
+    subs = mix.subtitle_entries(timeline, rows, {i: tts.effective_text(r, {}) for i, r in rows.items()})
+    mix.write_subtitle_files(tmp_path, subs, rows, cfg["mix"])
+    for name, langs in (("vi", ["vi"]), ("en", ["en"]), ("song_ngu", ["vi", "en"])):
+        blocks = (tmp_path / f"{name}.srt").read_text(encoding="utf-8").strip().split("\n\n")
+        for block, (i, r) in zip(blocks, rows.items(), strict=True):
+            times = f"{srt_time(r['start'])} --> {srt_time(r['end'])}"
+            assert block.splitlines() == [str(i), times, *(r[lang] for lang in langs)]
 
 
 def test_preview_render_and_subtitles_keep_their_respective_forms(tmp_path):
@@ -124,13 +206,16 @@ def test_normalization_change_only_invalidates_affected_audio(tmp_path):
     import numpy as np
     from dub.utils import wav_stamp, write_wav
 
-    rows = [dict(id=1, vi="Tỷ lệ 16:10."), dict(id=2, vi="Lúc 16:10.")]
+    rows = [dict(id=1, vi="Tỷ lệ 16:10."), dict(id=2, vi="Lúc 16:10."),
+            dict(id=3, vi="Thời lượng 01:30."), dict(id=4, vi="Thời lượng 01:30.", en="1 hour 30 minutes.")]
+    old_text = ["Tỷ lệ mười sáu giờ mười.", "Lúc mười sáu giờ mười.",
+                "Thời lượng một giờ ba mươi.", "Thời lượng một giờ ba mươi phút."]
     cfg = {"tts": {"qc": {"whisper": False}}}
     index = {}
-    for row in rows:
+    for row, previous in zip(rows, old_text, strict=True):
         path = tmp_path / f"tts/{row['id']:04d}.wav"
         write_wav(path, np.ones(tts.SR, dtype=np.float32) * .05, tts.SR)
-        index[str(row["id"])] = dict(text=row["vi"].replace("16:10", "mười sáu giờ mười"),
+        index[str(row["id"])] = dict(text=previous,
                                      duration=1., wav_stamp=wav_stamp(path))
     write_json(tmp_path / "tts/index.json", index)
-    assert cli.tts_changes(tmp_path, cfg, rows) == {1}
+    assert cli.tts_changes(tmp_path, cfg, rows) == {1, 3}

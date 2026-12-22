@@ -26,6 +26,7 @@ from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, re
                        valid_wav, wav_stamp, write_json, write_wav)
 
 SR = 48000
+SEED_VERSION = 1
 
 
 # ---------------------------------------------------------------- engine
@@ -255,25 +256,34 @@ class VieNeuEngine:
         kw["voice"] = self.voice
         return kw
 
-    def _seed_torch(self, seed: int | None) -> None:
+    def _seed_model(self, seed: int | None) -> None:
         if seed is None:
             return
-        try:
+        if getattr(self.tts, "backend", "") == "onnx":
+            import numpy as np
+
+            np.random.seed(seed % (2**32))
+        else:
             import torch
 
-            torch.manual_seed(int(seed))
-            if torch.cuda.is_available():
-                torch.cuda.manual_seed_all(int(seed))
-        except Exception:  # noqa: BLE001
-            pass
+            torch.manual_seed(seed)
 
     def _infer_batch(self, texts: list[str], seed: int | None, temperature: float | None = None) -> list:
         assert self.tts is not None
-        self._seed_torch(seed)
         kw = self._infer_kwargs(temperature=temperature)
         texts = [voice_text(text, self.phoneme_dict) for text in texts]
         if self.phoneme_dict:
             texts, kw["phoneme_dict"] = bilingual.prepare(texts, self.phoneme_dict)
+        # Lần tạo đồ thị CUDA có thể tiêu thụ số ngẫu nhiên. Làm nóng đúng
+        # câu và nhiệt độ trước khi đặt lại seed, kể cả khi đổi độ dài câu.
+        if (seed is not None and self.cfg.get("vieneu", {}).get("seed") is not None
+                and getattr(self.tts, "backend", "") == "pytorch" and len(texts) == 1):
+            import torch
+
+            if torch.cuda.is_available():
+                self._seed_model(seed)
+                self.tts.infer(texts[0], **kw)
+        self._seed_model(seed)
         if hasattr(self.tts, "infer_batch") and len(texts) > 1:
             wavs = self.tts.infer_batch(texts, batch_size=len(texts), **kw)
             return [self._to_sr(w) for w in wavs]
@@ -298,6 +308,12 @@ class VieNeuEngine:
     def synth_many(self, jobs: list[dict], on_done, seed: int | None = None) -> None:
         if not jobs:
             return
+        # Đặt lại cùng seed trước từng câu như nghe thử. Không dùng chung luồng
+        # số ngẫu nhiên giữa các câu khi đổi thứ tự, kích thước lô hoặc đọc lại.
+        if seed is not None:
+            for job in jobs:
+                on_done(job, self.synth(job["text"], seed=seed, temperature=job.get("temperature")))
+            return
         self.load()
         bs = self.batch_size
         # CPU/ONNX không ghép batch phần cứng nên chạy từng câu để cập nhật tiến trình ngay
@@ -311,8 +327,7 @@ class VieNeuEngine:
         for t_val, grp in groups.items():
             for start in range(0, len(grp), bs):
                 batch = grp[start : start + bs]
-                batch_seed = (seed + int(batch[0].get("id", start))) if seed is not None else None
-                waves = self._safe_infer_batch([j["text"] for j in batch], batch_seed, temperature=t_val)
+                waves = self._safe_infer_batch([j["text"] for j in batch], None, temperature=t_val)
                 for job, wav in zip(batch, waves):
                     on_done(job, wav)
 
@@ -457,6 +472,8 @@ class Synth:
         self.work = work
         self.engine = VieNeuEngine(cfg, root, work, ipa=ipa)
         self.seed = cfg.get(self.engine.name, {}).get("seed")
+        if self.seed is not None and (type(self.seed) is not int or not 0 <= self.seed <= 2**64 - 1):
+            raise ValueError("Seed VieNeu phải là số nguyên từ 0 đến 2^64 − 1.")
         qc = cfg.get("qc", {})
         self.qc_key = hashlib.sha256(json.dumps(qc, sort_keys=True).encode()).hexdigest()[:16]
         self.qc_duration = bool(qc.get("duration_check", True))
@@ -482,6 +499,8 @@ class Synth:
                   else "")
         sig = legacy_signature or self.engine.signature(text)
         raw = f"{sig}|{text}|{speed:.3f}{t_part}"
+        if self.seed is not None:
+            raw += f"|seed-v{SEED_VERSION}={self.seed}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def _gen(self, text: str, seed: int | None, out: Path,
@@ -546,7 +565,7 @@ class Synth:
 
         batch_size = getattr(self.engine, "batch_size", 1)
         use_batch = hasattr(self.engine, "synth_many") and batch_size > 1 and len(active) > 1
-        if use_batch:
+        if use_batch and self.seed is None:
             log.info("Đọc %d câu (%s, %d câu/lô)...", len(active), self.engine.name, min(batch_size, len(active)))
         elif active:
             log.info("Đọc %d câu (%s)...", len(active), self.engine.name)
@@ -574,7 +593,7 @@ class Synth:
                             done_since_flush = 0
                         bar.update(1)
 
-                    self.engine.synth_many(active, on_done)
+                    self.engine.synth_many(active, on_done, seed=self.seed)
                     if done_since_flush:
                         write_json(index_path, index)
             else:
@@ -678,7 +697,7 @@ class Synth:
                 break
             log.info("Đọc lại %d câu nghi lỗi (lần %d)...", len(bad), attempt)
             cand_paths, cand_entries = {}, {}
-            seed = (self.seed or 0) + attempt * 1000
+            seed = ((self.seed or 0) + attempt * 1000) % (2**64)
 
             def record_retry(job, tmp, duration, gap):
                 sid = job["id"]

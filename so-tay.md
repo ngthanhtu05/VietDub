@@ -48,6 +48,16 @@ Whisper đo mốc trên WAV Việt trước khi căn giờ. Bước nhấn tăng
 
 Để đổi cách đọc, vào **Dịch & IPA** và sửa từ điển của video. Bạn có thể nghe thử bảng IPA đang sửa trước khi lưu. Sau khi lưu, kiểm tra danh sách câu bị ảnh hưởng và dựng lại. Khi nâng cấp, Studio có thể hiển thị **Tải bản cũ** do cách đọc một số thuật ngữ đã thay đổi. Mở dự án không tự thay MP4.
 
+### Đặt seed và kiểm tra khoảng nghỉ
+
+Để so sánh cùng một câu qua nhiều lần tạo giọng, bỏ dấu `#` trước dòng `seed: 42` trong mục `tts.vieneu` của [cấu hình nâng cao](config.advanced.yaml). Đây là thiết lập chung. Khi đổi hoặc bỏ seed, các câu đã đọc với thiết lập khác sẽ cần tạo lại. Mặc định dòng này được chú thích để giữ cách đọc theo lô.
+
+Khi đặt seed, VietDub đọc riêng từng câu với cùng giá trị khởi đầu. Trên GPU PyTorch, VietDub chạy thêm một lượt làm nóng cho mỗi câu nên có thể chậm hơn. Nếu QC cần thử lại, chương trình thay seed và giữ bản có điểm tốt hơn. Kết quả còn phụ thuộc thiết bị, mô hình và phiên bản phần mềm.
+
+Khi bật mượn thời gian và `align.smart_pause`, VietDub có thể chuyển một phần khoảng nghỉ dài sang chỗ kết câu bên cạnh. Giới hạn dịch thêm tối đa 240 ms và vẫn tuân theo biên mượn đã đặt. Mốc chuyển cảnh được ghim. Hãy nghe cả câu trước và sau ở bản đã căn. Bản nghe thử lời nháp chưa có bước này.
+
+Trong **Phòng thu → Bộ trộn âm**, **Nghe thử 15s** ưu tiên số đo toàn bài khi bật chuẩn hóa hai lượt. Với bản cũ, lần nghe đầu có thể cần đo lại giọng. Nếu chỉ ước lượng theo đoạn, Studio ghi rõ dưới trình phát. Khi chỉ đổi mức nền hoặc âm gốc, có thể giữ WAV và QC còn hợp lệ.
+
 ### Nhịp đọc tự nhiên và rà giọng
 
 1. Mở **Biên tập → Nghe thử → Cùng câu kề**. Tắt **Nhịp đọc tự nhiên**, bấm **Nghe bản thử**, sau đó bật và nghe lại. Hãy giữ nguyên lời và giọng khi so sánh. Công tắc trong bảng nghe thử chỉ tác động đến lần nghe, không ghi vào cấu hình.
@@ -177,20 +187,36 @@ VietDub đọc `-5%` là “âm năm phần trăm”, `5–10%` là “năm đ�
 | Cụm từ trong lời Việt | Cách đọc dự kiến |
 | --- | --- |
 | tỷ lệ khung hình 16:10 | tỷ lệ khung hình mười sáu trên mười |
+| tỷ lệ 16:9 hoặc 16:10 | tỷ lệ mười sáu trên chín hoặc mười sáu trên mười |
 | lúc 16:10 | lúc mười sáu giờ mười |
 | lúc 10:05 | lúc mười giờ lẻ năm phút |
+| màn hình hiển thị 10:05 sáng | màn hình hiển thị mười giờ lẻ năm phút sáng |
+| thời lượng 01:30 | thời lượng một phút ba mươi giây |
 | hoạt động 24/7 | hoạt động hai mươi tư trên bảy |
 | ngày 24/7 | ngày hai mươi tư tháng bảy |
+| vào 24/7/2026 | vào ngày hai mươi tư tháng bảy năm hai nghìn không trăm hai mươi sáu |
+| 127.0.0.1:22 | một trăm hai mươi bảy chấm không chấm không chấm một cổng hai mươi hai |
 | 100 Mbps hoặc 100 Mb/s | một trăm mê ga bít trên giây |
 | 10 MB/s hoặc 10 MBps | mười mê ga bai trên giây |
 
-Nếu một câu chỉ có `16:10`, VietDub ưu tiên giờ. Khi nói về màn hình, nên giữ từ “tỷ lệ” ngay trước số. Hãy phân biệt chữ `b` chỉ bit với `B` chỉ byte. Trong **Biên tập → Đối chiếu dịch**, cảnh báo đổi đơn vị, đảo hai vế tỷ lệ hay thêm phủ định chỉ là gợi ý. Đối chiếu với lời gốc trước khi sửa, nhất là khi đã chủ động quy đổi đơn vị.
+Nếu một câu chỉ có `16:10`, VietDub ưu tiên giờ. Khi nói về màn hình, nên giữ từ “tỷ lệ” ngay trước số. Sau “thời lượng” hoặc “kéo dài”, `01:30` mặc định là một phút ba mươi giây. Nếu câu chỉ có một mốc như vậy và nguồn ghi `hh:mm` hoặc `1 hour 30 minutes`, VietDub đọc “một giờ ba mươi phút”. Khi có nhiều mốc dễ nhầm, hãy ghi rõ đơn vị trong lời Việt và nghe thử.
+
+Hãy phân biệt chữ `b` chỉ bit với `B` chỉ byte. Trong **Biên tập → Đối chiếu dịch**, cảnh báo đổi đơn vị, đảo hai vế tỷ lệ hay thêm phủ định chỉ là gợi ý. Ví dụ, hãy kiểm tra lại nếu “You can log in” được dịch thành “Bạn không đăng nhập được”. Đối chiếu với lời gốc trước khi sửa, nhất là khi đã chủ động quy đổi đơn vị.
 
 VietDub có sẵn cách đọc cho `SQLite`, `Redis`, `Postgres`, `GraphQL`, `LangGraph` và `IoT`. Mở **Nghe thử** để xem chữ và IPA dùng cho câu. Chỉnh IPA theo video nếu cần. Muốn áp dụng cách đọc mới cho bản xuất cũ, chọn **Dựng lại video** sau khi nghe thử. Việc mở dự án không tự thay MP4.
 
 ## Phụ đề
 
-Vào **Biên tập → Xem phụ đề** rồi chọn **Tiếng Việt**, **Song ngữ** hoặc **Tiếng Anh**. Chọn **Chỉ khung cần kiểm tra** để lọc các dòng quá dài, khung ngắn, mốc chồng nhau hoặc vượt cuối video. Bấm mã câu để trở về đúng ô sửa lời. Khung xem trước dùng cùng quy tắc chia câu và xuống dòng với ba tệp SRT khi xuất.
+Vào **Biên tập → Xem phụ đề** rồi chọn **Tiếng Việt**, **Song ngữ** hoặc **Tiếng Anh**. Mỗi khung có số thứ tự trong bản phụ đề, mã câu, mốc đầu cuối và tốc độ đọc. Một câu có thể chiếm nhiều khung. Bấm mã như **#58** để quay lại đúng ô sửa lời Việt. Số thứ tự khung vẫn giữ nguyên sau khi lọc.
+
+| Bộ lọc | Khi nào dùng |
+| --- | --- |
+| **Chỉ khung cần kiểm tra** | Xem cả khung đọc nhanh và vấn đề về độ dài, thời gian. Mỗi khung chỉ tính một lần. |
+| **Đọc nhanh** | Xem khung có ít nhất một tiếng vượt 20 ký tự/giây. |
+| **Đọc nhanh · Tiếng Việt** hoặc **Đọc nhanh · Tiếng Anh** | Trong bản song ngữ, chỉ xem khung vượt mốc ở tiếng đã chọn. |
+| **Độ dài và thời gian** | Xem dòng quá dài, khung ngắn, mốc chồng hoặc vượt cuối video. |
+
+VietDub tính từng tiếng riêng, gộp khoảng trắng và xuống dòng thành một dấu cách rồi chia số ký tự cho thời gian hiện khung. Ví dụ, 40 ký tự trong 2 giây vừa đúng 20 nên không bị đánh dấu. Cũng 40 ký tự trong 1,6 giây là 25 ký tự/giây, có nhãn **Nhanh**. Hãy đối chiếu cả nghĩa và nhịp hình trước khi rút gọn. Nếu chỉ dòng Anh vượt mốc, kiểm tra lời gốc và thời gian hiển thị trước khi sửa lời Việt.
 
 Tiếng Anh dùng mốc gốc. Tiếng Việt và song ngữ dùng mốc đã căn, kể cả lời đọc rút gọn còn hiệu lực. Nếu chưa tạo giọng, đang sửa lời hoặc mốc đã cũ, nhãn **Dự kiến theo mốc gốc** cho biết kết quả có thể thay đổi khi dựng lại. Trên màn hình hẹp, cuộn ngang trong khung để đọc hết dòng dài. Xem trước không ghi đè SRT và không thay điều kiện dừng QC.
 

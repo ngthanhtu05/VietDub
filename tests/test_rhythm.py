@@ -4,7 +4,7 @@ from copy import deepcopy
 import numpy as np
 import pytest
 
-from dub import align, cli, prosody, rhythm, tts, vad, voice_review
+from dub import align, cli, prosody, rhythm, timeline, tts, vad, voice_review
 from dub.utils import read_json, read_wav, write_json, write_wav
 
 
@@ -315,3 +315,50 @@ def test_old_config_and_explicit_false_reuse_stamps(tmp_path):
     assert not (tmp_path / "project.json").exists()
     cli.apply_project_config(cfg, tmp_path, overrides={"natural_reading": False}, persist=False)
     assert cli._tts_fingerprint(old) == cli._tts_fingerprint(cfg)
+
+
+@pytest.mark.parametrize("change", [{"delivery": "question"}, {"delivery": "emphatic"},
+                                    {"vi": "Đúng không?"}, {"emphasis": "phần này"}])
+def test_preserve_question_or_manual_focus(change):
+    left = dict(id=1, end=2., vi="Mở ứng dụng,")
+    right = dict(id=2, start=2.1, vi="rồi xem phần này.") | change
+    segments = {"1": dict(delivery="continuation", target_pitch_st=-1., target_energy_db=-2.),
+                "2": dict(delivery=right.get("delivery", "neutral"), target_pitch_st=1., target_energy_db=2.)}
+    before = deepcopy(segments)
+    prosody._smooth_continuations([left, right], segments, .25)
+    assert segments == before
+
+
+def test_balance_after_dsp_keeps_fixed_starts_and_source_pause():
+    rows = [dict(id=i, start=i*4., end=i*4.+3.8, vi="Một câu.") for i in range(3)]
+    cfg = dict(dynamic_timeline=True, smart_pause=True)
+    tl = [dict(id=i, start=r["start"], orig_start=r["start"], orig_end=r["end"], file="v.wav",
+               duration=d, borrowed_sec=0., is_anchor=i != 1, notes=[])
+          for i, (r, d) in enumerate(zip(rows, (3.7, 3., 3.7)))]
+    rows[1].update(pause_type="topic_shift", pause_after=.68)
+    rows[2]["source_head_ms"] = 480
+    for patch, scenes in [({"smart_pause": False}, []), ({"dynamic_timeline": False}, []),
+                          ({"max_borrow_sec": 0.}, []), ({}, [4.1])]:
+        copy = deepcopy(tl)
+        timeline.balance_pauses(copy, rows, cfg | patch, scenes)
+        assert copy == tl
+    timeline.balance_pauses(tl, rows, cfg, [])
+    assert [t["start"] for t in tl] == [0., 4.16, 8.]
+    assert tl[1]["borrowed_sec"] == tl[1]["drift"] == .16
+    assert tl[2]["start"] - tl[1]["start"] - tl[1]["duration"] >= .68
+
+
+def test_balance_break_before_next_sentence():
+    rows = [dict(id=1, start=0., end=4.8, vi="Đầu đoạn.", source_break_ms=624),
+            dict(id=2, start=4.96, end=10.5, vi="Câu sau."),
+            dict(id=3, start=10.92, end=14., vi="Cuối đoạn.")]
+    cfg = dict(dynamic_timeline=True, smart_pause=True, max_borrow_sec=.2)
+    placed = timeline.dynamic_place(rows, {1: 3.56, 2: 5.66, 3: 3.}, 14., cfg)
+    assert placed[0]["speed"] == .9
+    tl = [dict(t, orig_start=r["start"], orig_end=r["end"], duration=t["end"]-t["start"], file="v.wav")
+          for r, t in zip(rows, placed)]
+    timeline.balance_pauses(tl, rows, cfg, [])
+    assert tl[0]["start"] == 0
+    assert -.2 <= tl[1]["borrowed_sec"] < -.1
+    assert tl[1]["start"] > tl[0]["duration"]
+    assert tl[2]["start"] - tl[1]["start"] - tl[1]["duration"] <= .60

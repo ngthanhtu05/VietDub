@@ -112,7 +112,9 @@ def number_parts(token: str, vietnamese: bool | None = None) -> tuple[str, str]:
 
 
 def localize_numbers(vi: str, en: str) -> str:
-    """Số có ba chữ số sau dấu phân cách được chép nguyên từ tiếng Anh."""
+    """Dùng ngữ cảnh nguồn cho thời lượng và số có ba chữ số sau dấu phân cách."""
+    if en and ":" in vi:
+        vi = _localize_duration(vi, en)
     if not en or not re.search(r"\d[.,]\d{3}", vi):
         return vi
     pattern = r"(?<![\w.,])([1-9]\d{0,2})([.,])(\d{3})(?!\d|[.,]\d)"
@@ -179,21 +181,73 @@ def split_camel_case(text: str) -> str:
 _RATIO_CUE = re.compile(
     r"\b(?:t[ỉỷ] (?:lệ|số)|khung hình|khung ảnh|màn hình)"
     r"(?:\s+[\w-]+){0,4}\s*[:=]?\s*$", re.I)
+_PAIR = re.compile(r"(?<![\w:])(\d{1,6})\s*:\s*(\d{1,6})(?![\w:])")
+_DURATION_CUE = re.compile(
+    r"\b(?:thời lượng|kéo dài|(?:video|clip|đoạn phim|bài hát) dài)"
+    r"(?:\s+(?:là|khoảng|của video))?\s*[:=]?\s*$", re.I)
+_CLOCK_SUFFIX = re.compile(r"\s*(?:sáng|trưa|chiều|tối(?!\s+(?:ưu|đa|thiểu)\b)|đêm|[ap]m|phút)\b", re.I)
 
 
-def _read_colon(match: re.Match) -> str:
-    left, right = match.groups()
-    prefix = match.string[:match.start()]
-    if (len(right) != 2 or int(right) >= 60 or int(left) > 23
-            or (_RATIO_CUE.search(prefix) and not re.search(r"\b(?:lúc|vào|đến|từ)\s*$", prefix, re.I))):
-        return f"{read_number(left)} trên {read_number(right)}"
-    hour = read_int(int(left)) + " giờ"
-    if right == "00":
-        return hour
-    if right.startswith("0"):
-        suffix = "" if re.match(r"\s*phút\b", match.string[match.end():], re.I) else " phút"
-        return hour + " lẻ " + read_int(int(right)) + suffix
-    return hour + " " + read_int(int(right))
+def _localize_duration(vi: str, en: str) -> str:
+    """Chỉ thêm đơn vị khi xác định được một mốc. Giữ nguyên giá trị phía Việt để rà số."""
+    pairs = list(_PAIR.finditer(vi))
+    if len(pairs) != 1:
+        return vi
+    m = pairs[0]
+    if (not _DURATION_CUE.search(vi[:m.start()]) or not re.fullmatch(r"[0-5]\d", m[2])
+            or _CLOCK_SUFFIX.match(vi[m.end():])):
+        return vi
+    a, b = int(m[1]), int(m[2])
+    # Chỉ chọn đơn vị từ cụm số tương ứng, tránh lấy thời lượng khác trong cùng câu.
+    if re.search(rf"\b0*{a}\s*(?:minutes?|mins?|m)\s*(?:and\s+)?0*{b}\s*(?:seconds?|secs?|s)\b", en, re.I):
+        value = f"{a} phút {b} giây"
+    elif (re.search(rf"\b0*{a}\s*(?:hours?|hrs?|h)\s*(?:and\s+)?0*{b}\s*(?:minutes?|mins?|m)\b", en, re.I)
+          or re.search(r"\bhh?:mm\b(?!:ss)", en, re.I)):
+        value = f"{a} giờ {b} phút"
+    else:
+        return vi
+    return vi[:m.start()] + value + vi[m.end():]
+
+
+def _read_pairs(text: str) -> str:
+    ratio_end = None
+
+    def replace(match: re.Match) -> str:
+        nonlocal ratio_end
+        left, right = match.groups()
+        prefix, suffix = text[:match.start()], text[match.end():]
+        continued = ratio_end is not None and re.fullmatch(
+            r"\s*(?:,|,?\s*(?:và|hoặc|hay))\s*", text[ratio_end:match.start()], re.I)
+        ratio_end = None
+        clock = _CLOCK_SUFFIX.match(suffix) or re.search(r"\b(?:lúc|vào|đến|từ)\s*$", prefix, re.I)
+        valid_seconds = len(right) == 2 and int(right) < 60
+        if valid_seconds and not clock and _DURATION_CUE.search(prefix):
+            minutes, seconds = int(left), int(right)
+            parts = [read_int(minutes) + " phút"] if minutes else []
+            if seconds or not minutes:
+                parts.append(read_int(seconds) + " giây")
+            return " ".join(parts)
+        ratio = not clock and (continued or _RATIO_CUE.search(prefix))
+        if ratio or not valid_seconds or int(left) > 23:
+            if ratio:
+                ratio_end = match.end()
+            return f"{read_number(left)} trên {read_number(right)}"
+        hour = read_int(int(left)) + " giờ"
+        if right == "00":
+            return hour
+        if right.startswith("0"):
+            unit = "" if re.match(r"\s*phút\b", suffix, re.I) else " phút"
+            return hour + " lẻ " + read_int(int(right)) + unit
+        return hour + " " + read_int(int(right))
+
+    return _PAIR.sub(replace, text)
+
+
+def _read_date(m: re.Match) -> str:
+    if not m[1] and not m[4]:
+        return m[0]  # Hai số thiếu chữ “ngày” còn có thể là phân số hoặc 24/7.
+    date = f"{m[1] or 'ngày'} {read_int(int(m[2]))} tháng {read_int(int(m[3]))}"
+    return date + (f" năm {read_int(int(m[4]))}" if m[4] else "")
 
 
 def expand_numbers(text: str) -> str:
@@ -217,10 +271,12 @@ def expand_numbers(text: str) -> str:
     # Tỷ lệ và giờ có chung dấu hai chấm. Không tách một phần của mốc giờ có giây.
     text = re.sub(r"(?<![\w:])([01]?\d|2[0-3]):([0-5]\d):([0-5]\d)(?![\w:])",
                   lambda m: f"{read_int(int(m[1]))} giờ {read_int(int(m[2]))} phút {read_int(int(m[3]))} giây", text)
-    text = re.sub(r"(?<![\w:])(\d{1,6})\s*:\s*(\d{1,6})(?![\w:])", _read_colon, text)
-    text = re.sub(r"\b(ngày)\s+(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?:/(\d{4}))?(?![\w/])",
-                  lambda m: f"{m[1]} {read_int(int(m[2]))} tháng {read_int(int(m[3]))}"
-                  + (f" năm {read_int(int(m[4]))}" if m[4] else ""), text, flags=re.I)
+    # Đọc trọn địa chỉ IPv4 trước khi tách tỷ lệ, giờ hoặc số nhóm nghìn.
+    text = re.sub(r"(?<![\w.])((?:\d{1,3}\.){3}\d{1,3}):(\d{1,5})(?![\w:])",
+                  lambda m: " chấm ".join(map(read_number, m[1].split("."))) + " cổng " + read_number(m[2]), text)
+    text = _read_pairs(text)
+    text = re.sub(r"(?<![\w/])(?:(ngày)\s+)?(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?:/(\d{4}))?(?![\w/])",
+                  _read_date, text, flags=re.I)
     # Xử lý khoảng và dấu âm trước khi thay số kèm đơn vị thành chữ.
     text = text.replace("−", "-")
     text = re.sub(r"(?<=\d)(\s*(?:%|" + UNIT_PATTERN + r"))?\s*[-–—]\s*(?=-?\d)", r"\1 đến ", text)

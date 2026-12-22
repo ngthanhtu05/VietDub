@@ -2,7 +2,7 @@
 
 [Quy tắc AI](AGENTS.md) · [Kiến trúc hiện tại](PROJECT.md) · [Bàn giao](HANDOFF.md)
 
-Các mục dưới đây ghi lựa chọn đã áp dụng, lý do và hệ quả cần cân nhắc khi sửa. Ngày kèm mã Git là mốc có bằng chứng trong lịch sử. Mục ghi “bản làm việc” dùng ngày đối chiếu tại máy, có thể chứa mã chưa commit. Các mục còn hiệu lực cho đến khi có mục thay thế.
+Các mục dưới đây ghi lựa chọn đã áp dụng, lý do và hệ quả cần cân nhắc khi sửa. Mã commit cho biết nơi đối chiếu trong lịch sử Git. Các mục còn hiệu lực cho đến khi có mục thay thế.
 
 ## D001 · Dịch thủ công và dựng trên máy
 
@@ -54,7 +54,7 @@ Windows có thể khóa tệp đang phát. [exports.py](dub/exports.py) chuẩn 
 
 ## D007 · Lưu riêng phản hồi từng phần và đối chiếu phiên bản
 
-**2026-12-19 · `5ec16fa`, `56b36de` · mở rộng ở bản làm việc ngày 2026-12-22**
+**2026-12-19 · `5ec16fa` · bổ sung `56b36de`, `f307391` và D012**
 
 Bản dịch dài có thể đến sai thứ tự, lặp hoặc bị gián đoạn. [translation_parts.py](dub/translation_parts.py) lưu phần đã nhận theo nguồn và tập ID, giữ bản dịch chính đến khi đủ câu. Khi nhập lại hoặc có hai cửa sổ cùng sửa, đối chiếu phiên bản để giữ các sửa đổi độc lập và báo xung đột.
 
@@ -62,7 +62,7 @@ Bản sao phiên nhập tách khỏi lịch sử biên tập. Khi phục hồi s
 
 ## D008 · Tách cảnh báo biên tập khỏi điều kiện dừng xuất
 
-**2026-12-19 · `5ec16fa` · mở rộng ở bản làm việc ngày 2026-12-22**
+**2026-12-19 · `5ec16fa` · mở rộng ngày 2026-12-22 tại `f307391` và D013**
 
 Nghe lại âm thanh, rà nghĩa và viết lại lời là các việc khác nhau. [qc.py](dub/qc.py) đánh giá kỹ thuật. [fidelity.py](dub/fidelity.py) và [voice_review.py](dub/voice_review.py) chỉ gợi ý chỗ cần kiểm tra. Các quy tắc này có thể bỏ sót hoặc cảnh báo nhầm.
 
@@ -70,7 +70,7 @@ Giữ riêng số câu `manual_review` và tập câu cần sửa trong prompt �
 
 ## D009 · Tách bản nghe thử khỏi dữ liệu đã dựng
 
-**2026-12-22 · bản làm việc · [kiểm thử biên tập](tests/test_editor_tools.py)**
+**2026-12-22 · `f307391` · [kiểm thử biên tập](tests/test_editor_tools.py)**
 
 Người dùng cần nghe một thay đổi trong ngữ cảnh trước khi lưu. [preview.py](dub/preview.py) dùng chung cách chuẩn bị lời đọc với TTS chính, có thể dùng lại câu kề và giữ WAV thử riêng. Thử hoặc hủy không được thay chỉ mục TTS, QC, yêu cầu ③ hay MP4.
 
@@ -78,7 +78,7 @@ Bản thử chưa phản ánh thời gian sau căn và mức nền khi trộn. [
 
 ## D010 · Nhịp tự nhiên là tùy chọn, cụm nhấn tay được ưu tiên
 
-**2026-12-22 · bản làm việc · [kiểm thử nhịp](tests/test_rhythm.py) và [nhấn cụm](tests/test_expression.py)**
+**2026-12-22 · `f307391` · [kiểm thử nhịp](tests/test_rhythm.py) và [nhấn cụm](tests/test_expression.py)**
 
 Tự thêm nhịp có thể làm câu chật hơn hoặc thay đổi cách đọc đã duyệt. Giữ `natural_reading` tắt mặc định và tương thích với cache cũ khi tắt. Khi bật, dùng thời gian có tiếng theo VAD để gợi ngắt. Giữ lời hiển thị nguyên vẹn.
 
@@ -86,7 +86,7 @@ Người dùng có thể chọn cụm nhấn riêng ngay cả khi tắt tự đ�
 
 ## D011 · Lưu ngữ cảnh làm việc trong bốn tệp Markdown ở gốc
 
-**2026-12-22 · yêu cầu của người dùng**
+**2026-12-22 · `ed73569` · yêu cầu của người dùng**
 
 Tách quy tắc điều phối, kiến thức dự án, lý do kỹ thuật và tiến độ vì chúng thay đổi với tần suất khác nhau. [AGENTS.md](AGENTS.md) hướng dẫn AI đọc đầu phiên và tự cập nhật theo loại thay đổi. [HANDOFF.md](HANDOFF.md) chỉ giữ trạng thái cần để tiếp tục.
 
@@ -94,7 +94,7 @@ Cơ chế này dựa vào AI đọc và thực thi hướng dẫn trong kho mã,
 
 ## D012 · Giữ mốc phản hồi và phục hồi cả bộ dữ liệu khi nhập
 
-**2026-12-22 · bổ sung D007 · [bằng chứng trước khi sửa](docs/ra-soat-chat-luong-2026-12-22.md)**
+**2026-12-22 · `823e141` · bổ sung D007 · [bằng chứng trước khi sửa](docs/ra-soat-chat-luong-2026-12-22.md)**
 
 Mốc để đối chiếu bản sửa tay là lời và ngữ điệu do phản hồi cung cấp. Khi nguồn thay đổi, chuyển mốc theo câu khớp nguyên văn và thời gian nếu cần. Nếu dùng giá trị đang biên tập làm mốc, lần nhập lại cả bài có thể ghi đè bản sửa. Bắt buộc kiểm tra mã nguồn trên từng khối JSON. Dữ liệu cũ chưa có mã cần được đối chiếu và xác nhận rõ ràng qua CLI.
 
@@ -102,8 +102,52 @@ Một lần nhập có thể thay lời, IPA, SRT nháp, lịch sử, phiên ch�
 
 ## D013 · Dùng chung cách nhận diện đơn vị cho giọng đọc và đối chiếu dịch
 
-**2026-12-22 · bổ sung D008 · [kiểm thử đối chứng](tests/test_translation_quality.py)**
+**2026-12-22 · `4a7db61` · bổ sung D008 · [kiểm thử đối chứng](tests/test_translation_quality.py)**
 
 Hạ chữ thường trước khi tách đơn vị khiến bộ rà nghĩa đánh đồng `Mb` với `MB`. Tách ký hiệu đúng hoa thường và quy về cùng đơn vị trước khi so sánh. Chỉ chuyển số, tỷ lệ và đơn vị thành chữ ở đầu vào giọng đọc để giữ nguyên tên, ký hiệu và chữ số trên phụ đề.
 
 Các dấu hiệu ngôn ngữ như “unless” hoặc “a 50% drop” vẫn cần người biên tập đối chiếu. Giữ các gợi ý độc lập với điều kiện dừng QC. Khi thay quy tắc, thử cả câu sai lẫn cách dịch tương đương và kiểm tra khóa WAV của những câu không bị ảnh hưởng.
+
+## D014 · Phân biệt thời lượng với giờ trong lời đọc
+
+**2026-12-22 · bổ sung D013 · [kiểm thử đối chứng](tests/test_translation_quality.py)**
+
+Hai nhóm số như `01:30` có thể chỉ giờ trong ngày hoặc độ dài một đoạn video. Giữ cách đọc giờ khi thiếu ngữ cảnh. Với dấu hiệu thời lượng rõ trong câu Việt, mặc định đọc phút và giây. Nếu chỉ có một mốc và nguồn ghi rõ định dạng giờ và phút hoặc cặp số kèm đơn vị tương ứng, ưu tiên cách hiểu từ nguồn.
+
+Dùng chung [localize_numbers](dub/textnorm.py) khi chuẩn bị lời đọc, ước tính âm tiết và rà đơn vị để tránh báo nhầm khi bản dịch viết gọn. Giữ các giá trị số của bản dịch để vẫn phát hiện sai số. Không sửa phụ đề. Nếu có nhiều mốc hoặc nguồn mơ hồ, người biên tập cần kiểm tra lại đơn vị.
+
+## D015 · Thử lại có giới hạn khi thư mục sao lưu bị khóa
+
+**2026-12-22 · bổ sung D005 · [kiểm thử bảo toàn](tests/test_project_safety.py)**
+
+Trên Windows, giữ mở một tệp trong thư mục sao lưu tạm tái hiện được `WinError 5` khi đổi tên thư mục. Trong [backup_edits](dub/source_review.py), chỉ thử lại thao tác đổi tên trên cùng bản sao dưới khóa dự án khi gặp `PermissionError`. Tổng thời gian chờ thêm tối đa 0,75 giây. Nếu vẫn lỗi, giữ thư mục tạm để kiểm tra và dừng trước khi thay lời gốc. Cách này không che lỗi sao chép hoặc cho phép chia câu khi sao lưu chưa hoàn tất.
+
+## D016 · Đặt lại seed cho từng câu khi người dùng cấu hình
+
+**2026-12-22 · bổ sung D009 · [kiểm thử seed](tests/test_voice_seed.py)**
+
+Seed gắn với câu đầu lô khiến kết quả phụ thuộc thứ tự và câu được đọc lại. Khi đặt `tts.vieneu.seed`, mỗi câu dùng cùng seed khởi đầu qua đường đọc đơn như nghe thử. Trên PyTorch CUDA, chạy nóng cùng câu rồi đặt lại seed vì lần suy diễn đầu có thể khác. Đổi lại, tạo giọng chậm hơn. Không đặt seed vẫn đọc theo lô và giữ khóa WAV cũ.
+
+Khóa của câu gồm seed cấu hình và phiên bản thuật toán. Chỉ mục lưu seed thực của bản được chọn sau QC. Cách này cho phép dùng lại WAV đã qua QC mà không cần biết trước lần thử nào sẽ thắng. Mức lặp lại phụ thuộc thiết bị và phiên bản bộ tạo.
+
+## D017 · Cân khoảng nghỉ theo thời lượng WAV sau xử lý
+
+**2026-12-22 · bổ sung D003 và D010 · [số đo và giới hạn](docs/ket-qua-chat-luong-dot-3.md)**
+
+Khoảng nghỉ VAD trong lời gốc có thể không trùng điểm ngắt an toàn của giọng Việt. Khi căn động và nghỉ thông minh cùng bật, tránh trừ thời gian nghỉ hai lần. Sau xử lý WAV, chỉ cân những khoảng dài từ 750 ms còn dư ít nhất 300 ms. Mỗi bên nhận tối đa nửa phần dư, trong giới hạn 240 ms và biên mượn của dự án. Giữ mốc ghim, cảnh, nhịp nghỉ gốc, chỗ đã chèn nghỉ và ranh giới người nói. Tính QC sau bước này.
+
+Giữ nét riêng của câu hỏi, câu có sắc thái riêng và cụm nhấn tay khi làm mượt cao độ và năng lượng. Đổi phiên bản căn và ngữ điệu có thể yêu cầu căn và trộn lại. Chỉ tạo lại WAV thô khi khóa hoặc dữ liệu kiểm tra giọng yêu cầu.
+
+## D018 · Dùng chung số đo âm lượng với bản nghe thử
+
+**2026-12-22 · bổ sung D006 và D009 · [kiểm thử bộ xuất](tests/test_export_state.py)**
+
+Đo riêng đoạn ngắn làm sai mức tương đối giữa những phần đọc to và nhỏ. Khi xuất hai lượt, công bố số đo cùng bộ tệp qua `export.json`. Khi thử lại, đối chiếu chữ ký giọng và thiết lập chuẩn hóa. Bản cũ thiếu số đo có thể mất thêm thời gian trong lần thử đầu. Chỉ giữ phép đo bổ sung trong RAM để tránh sửa bản xuất khi kéo thanh âm lượng. Nếu thiếu số đo toàn bài, Studio báo ước lượng. Giữ nguyên mức trộn và định dạng mặc định.
+
+## D019 · Đo tốc độ đọc từng ngôn ngữ trong khung phụ đề
+
+**2026-12-22 · bổ sung D004 và D008 · [đối chứng đợt 4](docs/ket-qua-chat-luong-dot-4.md)**
+
+Hai tiếng trong khung song ngữ có độ dài khác nhau và mỗi tiếng có thể xuống nhiều dòng. Giữ riêng hai phần từ khi chia khung. Đếm ký tự sau khi gộp khoảng trắng, kể cả một dấu cách giữa hai từ, rồi chia cho thời gian hiển thị của chính khung theo mốc SRT. So ngưỡng trước khi làm tròn.
+
+Dùng mốc trên 20 ký tự/giây để lọc trong Studio. Khung ngắn chứa vài chữ số có thể đọc kịp, còn khung dài vừa dòng vẫn có thể quá nhanh. Giữ riêng gợi ý tốc độ, độ dài và QC kỹ thuật. Giữ cách chia hiện tại vì 15 tệp SRT đối chứng có nội dung và mốc ổn định, các trường hợp cắt cụm cần thử thêm trước khi đổi cách chia cho mọi video.

@@ -211,6 +211,12 @@ _NEGATIVE_CONTEXT = re.compile(
     r"disabled?|offline|is down|unavailable|unable|unsupported|impossible|disallow\w*|prevent\w*|"
     r"optional|unnecessary|needless|free|lack\w*|stop\w*|forbid\w*|refus\w*)\b|n['’]t\b", re.I)
 
+# Chỉ xét khi có từ tương ứng ở nguồn. “Unsafe” hoặc “as a guest” có thể dịch bằng phủ định.
+_POLARITY_PAIRS = (
+    (r"\b(?:(?:log(?:s|ged|ging)?|sign(?:s|ed|ing)?)\s+in(?:to)?|login)\b", r"đăng nhập"),
+    (r"\bsafe\b", r"an toàn"),
+)
+
 
 def _check_polarity(en: str, vi: str) -> list[dict]:
     """Chỉ gợi ý khi có hành động cụ thể, tránh câu hỏi đuôi “có ... không?”."""
@@ -218,7 +224,15 @@ def _check_polarity(en: str, vi: str) -> list[dict]:
         clause = re.search(r"\bnếu\b([^,;.!?]*)", vi, re.I)
         if clause and not re.search(r"\b(?:không|chẳng|chưa|trừ khi)\b", clause[1], re.I):
             return [dict(kind="condition", reason="kiểm tra điều kiện ngoại lệ “unless” dịch thành “nếu”")]
-    if not _NEGATIVE_CONTEXT.search(en) and (m := _NEGATED_ACTION.search(vi)):
+    if _NEGATIVE_CONTEXT.search(en):
+        return []
+    for source, target in _POLARITY_PAIRS:
+        if not re.search(source, en, re.I):
+            continue
+        m = re.search(r"\b(?:không|chưa|chẳng|đừng)\s+(?:(?:thể|được|nên|còn)\s+)?" + target + r"\b", vi, re.I)
+        if m:
+            return [dict(kind="negation", reason=f"có thể thêm phủ định “{m[0]}”")]
+    if m := _NEGATED_ACTION.search(vi):
         return [dict(kind="negation", reason=f"có thể thêm phủ định “{m[0]}”")]
     return []
 

@@ -126,7 +126,7 @@ def recover(work: Path) -> None:
         log.warning("Đã phục hồi bản xuất trước lần trộn bị gián đoạn.")
 
 
-def publish(work: Path, incoming: Path, background: bool) -> dict:
+def publish(work: Path, incoming: Path, background: bool, *, loudnorm: dict | None = None) -> dict:
     """Thay tệp nguyên tử, giữ bản trước tới khi đã ghi xong export.json."""
     recover(work)
     keys = [*SRT, VOICE] + ([MUSIC] if background else []) + [VIDEO]
@@ -175,6 +175,8 @@ def publish(work: Path, incoming: Path, background: bool) -> dict:
                 files[key] = dst.name
         data = {"generation": generation, "files": files, "srt": hashes,
                 "signatures": {n: _signature(_target(work, n)) for n in (*files.values(), VOICE)}}
+        if loudnorm is not None:
+            data["loudnorm"] = loudnorm
         write_json(work / MANIFEST, data)
     finally:
         recover(work)

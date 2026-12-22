@@ -350,7 +350,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         cfg_prosody: dict | None = None) -> dict:
     from dub.sync import validate_translation
     from dub.utils import wav_stamp
-    from dub.timeline import dynamic_place, prepare_timing_rows
+    from dub.timeline import balance_pauses, dynamic_place, prepare_timing_rows
     from dub.tts import Synth, build_jobs, effective_text
 
     translated = read_json(work / "translated.json")
@@ -599,6 +599,9 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
 
     qc_cfg = cfg_align.get("qc", {}) if isinstance(cfg_align.get("qc"), dict) else {}
     spoken_rows = [{**r, "vi": effective_text(r, shortened)} for r in rows]
+    scenes = (read_optional_json(work / "anchors.json", {}).get("scene_times", [])
+              if cfg_align.get("dynamic_timeline") and cfg_align.get("scene_detect", True) else [])
+    balance_pauses(timeline, spoken_rows, cfg_align, scenes)
     qc_report = evaluate_timeline(timeline, spoken_rows, tts_index=index, cfg_qc=qc_cfg,
                                   cfg_tts_qc=cfg_tts.get("qc"), cfg_pause=pause_cfg, video_duration=total)
     from dub.voice_review import review

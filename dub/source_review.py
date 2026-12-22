@@ -27,7 +27,19 @@ def backup_edits(work: Path) -> None:
         for p in manual.iterdir():
             if p.is_file() and not p.is_symlink() and p.suffix in (".json", ".txt"):
                 shutil.copyfile(p, pending / "manual" / p.name)
-    pending.rename(folder)
+    # Windows có thể tạm khóa thư mục vừa ghi. Chỉ thử lại bước đổi tên cùng bản sao.
+    delays = (0.05, 0.1, 0.2, 0.4)
+    for attempt in range(len(delays) + 1):
+        try:
+            pending.rename(folder)
+            break
+        except PermissionError as exc:
+            if attempt == len(delays):
+                raise PermissionError(
+                    f"Chưa thể hoàn tất sao lưu tại {pending}. Đã dừng trước khi thay đổi lời gốc. "
+                    "Hãy kiểm tra quyền ghi hoặc đóng ứng dụng đang giữ thư mục rồi thử lại."
+                ) from exc
+            time.sleep(delays[attempt])
     log.info("Đã sao lưu lời gốc, bản dịch và dữ liệu biên tập tại %s.", folder)
 
 

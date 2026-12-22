@@ -43,6 +43,7 @@ tts:
     backend: auto           # auto (PyTorch trên GPU, ONNX trên CPU) | pytorch | onnx
     precision: fp32         # chỉ áp cho ONNX/CPU: fp32 | int8
     batch_size: 8           # số câu gộp mỗi lô trên GPU (tự chia đôi nếu hết VRAM)
+    # seed: 42              # tùy chọn, đặt lại trước từng câu để đọc ổn định hơn, có thể chậm hơn trên GPU
     temperature: 0.68       # 0.65–0.70 giúp ngữ điệu đằm và ổn định hơn giữa các câu
     repetition_penalty: 1.2
     babble_retries: 2

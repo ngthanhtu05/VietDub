@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,16 @@ def draft(work: Path, body: dict) -> tuple[list, dict, bool]:
     return rows, read_optional_json(work / "shortened.json", {}), bool(changed)
 
 
+CPS_LIMIT = 20  # Gợi ý riêng trong Studio, không tham gia QC hay chia khung.
+
+
+def _cue_speed(parts: dict[str, str], duration_ms: int) -> dict[str, float]:
+    """Đếm ký tự hiển thị, tính một dấu cách giữa các từ kể cả khi xuống dòng."""
+    if duration_ms <= 0:
+        return {}
+    return {lang: len(" ".join(text.split())) * 1000 / duration_ms for lang, text in parts.items()}
+
+
 def subtitles(work: Path, cfg: dict, body: dict) -> dict:
     rows, short, edited = draft(work, body)
     layout = cfg["mix"]
@@ -88,17 +99,22 @@ def subtitles(work: Path, cfg: dict, body: dict) -> dict:
                 pass
     if aligned:
         subs = mix.subtitle_entries(tl, by_id, texts)
-        ids = [t["id"] for t in tl]
+        ids = [t["id"] for t in tl if t.get("file")]
     else:
         subs = [(r["start"], r["end"], texts[r["id"]], r["en"], r["end"]) for r in rows]
         ids = list(by_id)
 
     tracks = {}
-    for name, cues in mix.subtitle_cues(subs, by_id, layout, ids).items():
+    for name, cues in mix.subtitle_parts(subs, by_id, layout, ids).items():
         frames = []
         last_end = 0
-        for sid, start, end, text in cues:
+        for sid, start, end, parts in cues:
+            if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
+                raise ValueError(f"Mốc thời gian phụ đề không hợp lệ ở câu {sid}.")
+            text = "\n".join(parts.values())
             a, b = round(start * 1000), round(max(end, start + .001) * 1000)
+            cps = _cue_speed(parts, b - a)
+            fast = [lang for lang, speed in cps.items() if speed > CPS_LIMIT]
             issues = []
             size = max(map(len, text.splitlines()))
             if size > width:
@@ -113,9 +129,9 @@ def subtitles(work: Path, cfg: dict, body: dict) -> dict:
                 issues.append(f"Chồng {min(last_end, b) - a} ms")
             last_end = max(last_end, b)
             frames.append(dict(id=sid, start=srt_time(a / 1000), end=srt_time(b / 1000),
-                               text=text, issues=issues))
+                               text=text, issues=issues, cps=cps, fast_languages=fast))
         tracks[name] = frames
-    return {"aligned": aligned, "tracks": tracks}
+    return {"aligned": aligned, "tracks": tracks, "cps_limit": CPS_LIMIT}
 
 
 def _section(rows: list, body: dict) -> list:

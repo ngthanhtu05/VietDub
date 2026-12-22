@@ -177,6 +177,83 @@ def test_preview_matches_all_three_export_files_and_marks_drafts(studio, tmp_pat
     assert snapshot(w) == before
 
 
+def test_subtitle_rates_use_display_time_and_preserve_draft(studio):
+    w, c, rows = studio
+    before = snapshot(w)
+    body = {"revision": sync.digest(rows)}
+    data = c.post(URL + "preview-subtitles", json=body).json()
+    assert data["aligned"] and data["cps_limit"] == 20
+    frame = data["tracks"]["song_ngu"][0]
+    assert frame["id"] == 9 and frame["text"] == "Mở bài.\nFirst."
+    # Bắt đầu ở 0,1 và giữ tới 1,6 dù chỉ đọc trong một giây.
+    assert frame["cps"] == pytest.approx({"vi": 7/1.5, "en": 6/1.5})
+    assert not frame["fast_languages"]
+    body["updates"] = {"9": "Một   hai\nba " + "a"*24}
+    draft = c.post(URL + "preview-subtitles", json=body).json()
+    assert not draft["aligned"]
+    first = draft["tracks"]["song_ngu"][0]
+    assert first["cps"] == {"vi": 35/1.6, "en": 6/1.6}
+    assert first["fast_languages"] == ["vi"]
+    assert draft["tracks"]["vi"][0]["cps"] == {"vi": 35/1.6}
+    assert draft["tracks"]["en"][0]["cps"] == {"en": 6/1.6}
+    assert snapshot(w) == before
+
+
+@pytest.mark.parametrize("ms,fast", [(1001, []), (1000, []), (999, ["vi", "en"])])
+def test_subtitle_speed_strict_cutoff_and_wrapped_languages(tmp_path, ms, fast):
+    rows = [dict(id=71, start=0., end=ms/1000, en="one two three four x", vi="một hai ba bốn năm a")]
+    write_json(tmp_path / "translated.json", rows)
+    cfg = {"mix": {"subtitle_max_chars": 8, "subtitle_wrap_bilingual_overflow": True}}
+    data = preview.subtitles(tmp_path, cfg, {"revision": sync.digest(rows)})
+    frame, = data["tracks"]["song_ngu"]
+    assert len(frame["text"].splitlines()) > 2
+    assert frame["cps"] == {"vi": 20000/ms, "en": 20000/ms}
+    assert frame["fast_languages"] == fast
+
+
+def test_fast_english_only_is_independent_of_layout_warnings(tmp_path):
+    rows = [dict(id=3, start=1., end=2.5, en="The trip will take thirty minutes.", vi="Mất 30 phút.")]
+    write_json(tmp_path / "translated.json", rows)
+    tracks = preview.subtitles(tmp_path, {"mix": {}}, {"revision": sync.digest(rows)})["tracks"]
+    assert tracks["vi"][0]["fast_languages"] == []
+    for name in ("en", "song_ngu"):
+        assert tracks[name][0]["fast_languages"] == ["en"]
+        assert tracks[name][0]["issues"] == []
+
+
+def test_repeated_id_uses_each_cues_own_text_and_milliseconds(tmp_path):
+    rows = [dict(id=92, start=1.0004, end=5.2006, en="First part, next part, last part.",
+                 vi="Mở đầu, giải thích thật kỹ nội dung rồi kết thúc.")]
+    write_json(tmp_path / "translated.json", rows)
+    cfg = {"mix": {"subtitle_max_chars": 15, "subtitle_min_duration": 1.2}}
+    result = preview.subtitles(tmp_path, cfg, {"revision": sync.digest(rows)})
+    cues = result["tracks"]["song_ngu"]
+    assert len(cues) == 3 and all(f["id"] == 92 for f in cues)
+    assert cues[0]["start"] == "00:00:01,000" and cues[-1]["end"] == "00:00:05,201"
+    for frame in cues:
+        vi, en = frame["text"].splitlines()
+        a, b = (int(frame[k][-6:].replace(",", "")) for k in ("start", "end"))
+        assert frame["cps"] == {"vi": len(vi)*1000/(b-a), "en": len(en)*1000/(b-a)}
+
+
+@pytest.mark.parametrize("end", [1., .5, float("nan"), float("inf")])
+def test_invalid_generated_cue_rejected_before_division(studio, monkeypatch, end):
+    w, c, rows = studio
+    before = snapshot(w)
+    monkeypatch.setattr(mix, "subtitle_parts", lambda *args: {"vi": [(9, 1., end, {"vi": "Chào."})]})
+    res = c.post(URL + "preview-subtitles", json={"revision": sync.digest(rows)})
+    assert res.status_code == 400 and "câu 9" in res.json()["detail"]
+    assert snapshot(w) == before
+
+
+@pytest.mark.parametrize("bad", [0., -1., float("nan"), float("inf")])
+def test_subtitle_invalid_time_does_not_produce_a_rate(tmp_path, bad):
+    rows = [dict(id=8, start=0., end=bad, en="Test.", vi="Thử.")]
+    write_json(tmp_path / "translated.json", rows)
+    with pytest.raises(ValueError, match="Mốc thời gian"):
+        preview.subtitles(tmp_path, {"mix": {}}, {"revision": sync.digest(rows)})
+
+
 def test_history_undo_and_redo_restores_spoken_text_and_ipa(studio):
     w, c, rows = studio
     url = URL + "edit-history"

@@ -55,13 +55,15 @@ Khi có dữ liệu phát hiện giọng nói (VAD), VietDub tính thời gian t
 
 Sau khi căn giờ, chọn **Biên tập → Rà giọng** để tìm câu có khoảng nghỉ, tiếng lấy hơi, cao độ, âm cuối hoặc tốc độ đáng nghe lại. Mở **Chi tiết kỹ thuật** để xem mốc nghỉ trên video và phần trùng với khoảng nghỉ gốc hoặc khoảng chèn khi căn. Các gợi ý này tách riêng khỏi tỷ lệ QC và không làm dừng xuất video. Xem [cách thử nhịp đọc và rà giọng](so-tay.md#nhịp-đọc-tự-nhiên-và-rà-giọng).
 
-**Xem phụ đề** cho phép xem trước ba bản Việt, song ngữ và Anh, lọc khung khó đọc và chọn ID để sửa. Khi chưa có mốc đã căn phù hợp, Studio ghi rõ mốc dự kiến.
+Trong **Biên tập → Xem phụ đề**, chọn **Tiếng Việt**, **Song ngữ** hoặc **Tiếng Anh** rồi lọc **Đọc nhanh**. Studio đánh dấu riêng từng tiếng vượt 20 ký tự/giây. Chọn mã câu để sửa lời Việt. Chỉ số này là gợi ý biên tập, không chặn xuất video. Khi chưa có mốc đã căn phù hợp, Studio ghi rõ mốc dự kiến.
 
 **Hoàn tác** dưới câu bỏ thay đổi chưa lưu của câu đó. **Lưu sửa đổi** giữ bản sửa để dựng sau. Vào **Lịch sử chỉnh sửa** để so sánh và khôi phục lời, ngữ điệu và IPA đã lưu. **Dựng lại video** lưu rồi chạy lại phần đọc, căn giờ và xuất video. Xem [hướng dẫn biên tập](so-tay.md#biên-tập-trong-studio).
 
 Nếu hai cửa sổ cùng sửa một câu hoặc mục IPA, Studio sẽ hiển thị hai giá trị khi có xung đột. Chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu** rồi lưu lại. Trong **Biên tập → Lọc thêm**, có thể xem riêng các câu cần **Rà lời gốc** và các câu **Trong prompt ③**.
 
 Trong **Bộ trộn âm**, **Lưu** và **Lưu & xuất lại MP4** chỉ áp dụng cho video đang mở. Dùng **Đặt làm mặc định** để đổi thiết lập chung cho video mới và các mục chưa lưu riêng. [Cấu hình thường dùng](config.yaml) được ưu tiên hơn [cấu hình nâng cao](config.advanced.yaml).
+
+**Nghe thử 15s** cho biết đoạn thử dùng số đo âm lượng toàn bài hay chỉ ước lượng theo đoạn. Với bản xuất cũ, lần thử đầu có thể mất thêm thời gian để đo lại. Nếu cần so sánh nhiều lần đọc trên cùng thiết bị, xem [cách đặt seed và kiểm tra khoảng nghỉ](so-tay.md#đặt-seed-và-kiểm-tra-khoảng-nghỉ).
 
 ## Kết quả
 
