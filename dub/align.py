@@ -244,7 +244,7 @@ def find_internal_pause_valleys(wav: np.ndarray, sr: int, min_valley_ms: float =
 
 def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
                            text: str = "", cfg: dict | None = None, *,
-                           source_breaks: list | None = None) -> float:
+                           source_breaks: list | None = None, inserted_ms: list | None = None) -> float:
     """Dàn thêm khoảng nghỉ thở tự nhiên vào các điểm ngắt giữa câu khi TTS đọc xong sớm.
 
     Thay vì dồn toàn bộ khoảng im lặng dư ra cuối câu, chèn thêm tối đa ~260ms tại mỗi điểm
@@ -313,6 +313,7 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
     fade_n = max(1, int(round(0.008 * sr)))
     parts: list[np.ndarray] = []
     prev = 0
+    shift_samples = 0
     for (pos, _), add_sec in zip(valleys, adds):
         pad_n = int(round(add_sec * sr))
         if pad_n <= 0 or pos <= prev:
@@ -326,6 +327,11 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
             seg[-fn_out:] *= np.cos(np.linspace(0.0, math.pi * 0.5, fn_out, dtype=np.float32))
         parts.append(seg)
         parts.append(np.zeros(pad_n, dtype=np.float32))
+        if inserted_ms is not None:
+            # Ghi đúng vị trí trên WAV sau khi chèn, tính cả các chỗ đã dàn trước đó.
+            start = pos + shift_samples
+            inserted_ms.append([round(1000 * start / sr), round(1000 * (start + pad_n) / sr)])
+            shift_samples += pad_n
         prev = pos
     tail = wav[prev:].astype(np.float32, copy=True)
     if parts and tail.size > 1:
@@ -343,6 +349,7 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
 def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         cfg_prosody: dict | None = None) -> dict:
     from dub.sync import validate_translation
+    from dub.utils import wav_stamp
     from dub.timeline import dynamic_place, prepare_timing_rows
     from dub.tts import Synth, build_jobs, effective_text
 
@@ -356,10 +363,9 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
     synth = Synth(cfg_tts, root, work)
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True):
-        from dub.prosody import analyze_video_prosody
+        from dub.tts import prosody_segments
 
-        base_t = float(cfg_tts.get("vieneu", {}).get("temperature", 0.68))
-        prosody_segs = analyze_video_prosody(work, rows, cfg_prosody, base_temperature=base_t).get("segments") or {}
+        prosody_segs = prosody_segments(work, rows, shortened, cfg_tts, cfg_prosody)
 
     adaptive = (cfg_prosody or {}).get("adaptive_temperature", True)
     index = synth.ensure(build_jobs(synth, rows, shortened, prosody_segs if adaptive else {}))
@@ -381,6 +387,8 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
 
     fit_dir = work / "tts_fit"
     fit_dir.mkdir(exist_ok=True)
+    from dub.emphasis import render as render_emphasis
+    focused, focus_status = render_emphasis(work, rows, shortened, cfg_tts)
     fit_index_path = fit_dir / "index.json"
     old_fit_index = read_optional_json(fit_index_path, {})
 
@@ -446,13 +454,14 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
                 cur_dur = trimmed_c.size / sr_c
 
         added_ms = 0
+        inserted_ms = []
         pspec = task["pause_spec"]
         if pspec is not None:
             room = pspec["safe_end"] - (pspec["start"] + cur_dur)
             if room >= 0.20:
                 out_paused = fit_dir / f"{sid:04d}.paused.wav"
                 added = extend_internal_pauses(src, out_paused, target_add=room, text=pspec["text"], cfg=cfg_align,
-                                               source_breaks=pspec["breaks"])
+                                               source_breaks=pspec["breaks"], inserted_ms=inserted_ms)
                 if added > 0.03:
                     src = out_paused
                     cur_dur = _dur(src)
@@ -461,8 +470,10 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         return {
             "key": task["key"],
             "file": src.relative_to(work).as_posix(),
+            "wav_stamp": wav_stamp(src),
             "duration": round(cur_dur, 3),
             "internal_pause_ms": added_ms,
+            "inserted_ms": inserted_ms,
         }
 
     timeline: list[dict] = []
@@ -472,10 +483,12 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
 
     for idx_i, p in enumerate(placed):
         sid = p["id"]
-        base = work / "tts" / f"{sid:04d}.wav"
+        base = focused.get(sid, work / "tts" / f"{sid:04d}.wav")
         p_seg = prosody_segs.get(str(sid)) if prosody_segs else None
         entry = {"id": sid, "start": p["start"], "speed": p["speed"], "drift": p["drift"], "notes": p["notes"],
                  "orig_start": by_id[sid]["start"], "orig_end": by_id[sid]["end"], "file": None, "duration": 0.0}
+        if sid in focus_status:
+            entry["emphasis"] = focus_status[sid]
         if "is_anchor" in p:
             entry["is_anchor"] = p["is_anchor"]
             entry["block_end_anchor"] = p.get("block_end_anchor", False)
@@ -484,6 +497,8 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
             entry["prosody_style"] = p_seg.get("style", "neutral")
             entry["delivery"] = p_seg.get("delivery", "neutral")
             entry["linked_to_next"] = p_seg.get("linked_to_next", False)
+            if "flow_next" in p_seg:
+                entry["flow_next"] = p_seg["flow_next"]
             entry["pitch_st"] = p_seg.get("target_pitch_st", 0.0)
             entry["target_energy_db"] = p_seg.get("target_energy_db", 0.0)
         timeline.append(entry)
@@ -523,6 +538,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         st_b = base.stat()
         dsp_key = _make_dsp_key({
             "base": [st_b.st_size, st_b.st_mtime_ns],
+            **({"focus": focus_status[sid]} if sid in focused else {}),
             "raw_dur": round(float(durations[sid]), 4),
             "speed": round(float(p["speed"]), 4),
             "use_prosody": use_prosody_dsp,
@@ -535,11 +551,14 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
 
         cached = old_fit_index.get(str(sid))
         if (isinstance(cached, dict) and cached.get("key") == dsp_key
-                and cached.get("file") and valid_wav(work / cached["file"], cached.get("duration", 0))):
+                and (not cached.get("internal_pause_ms") or "inserted_ms" in cached)
+                and cached.get("file") and valid_wav(work / cached["file"], cached.get("duration", 0),
+                                                     cached.get("wav_stamp"))):
             entry["file"] = cached["file"]
             entry["duration"] = cached["duration"]
             if cached.get("internal_pause_ms"):
                 entry["internal_pause_ms"] = cached["internal_pause_ms"]
+                entry["inserted_ms"] = cached["inserted_ms"]
             new_fit_index[str(sid)] = cached
             cached_hits += 1
         else:
@@ -563,6 +582,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
             entry["duration"] = res["duration"]
             if res.get("internal_pause_ms"):
                 entry["internal_pause_ms"] = res["internal_pause_ms"]
+                entry["inserted_ms"] = res["inserted_ms"]
             new_fit_index[str(task["sid"])] = res
         log.info("DSP hậu xử lý (tts_fit): xử lý %d câu (%d từ cache) với %d luồng sau %.1fs.",
                  len(todo_tasks), cached_hits, workers, time.perf_counter() - t_dsp)
@@ -581,11 +601,15 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
     spoken_rows = [{**r, "vi": effective_text(r, shortened)} for r in rows]
     qc_report = evaluate_timeline(timeline, spoken_rows, tts_index=index, cfg_qc=qc_cfg,
                                   cfg_tts_qc=cfg_tts.get("qc"), cfg_pause=pause_cfg, video_duration=total)
+    from dub.voice_review import review
+    qc_report["voice_review"] = review(work, timeline, spoken_rows, index, cfg_prosody)
     qc_by_id = {seg["id"]: seg for seg in qc_report["segments"]}
     from dub.sync import digest
 
     source_rows = {r["id"]: r for r in read_json(work / "translated.json")}
     for entry in timeline:
+        if entry.get("file"):
+            entry["wav_stamp"] = wav_stamp(work / entry["file"])
         entry["row_digest"] = digest(source_rows[entry["id"]])
         entry["spoken_digest"] = digest(effective_text(source_rows[entry["id"]], shortened))
         entry["tts_key"] = index[str(entry["id"])].get("key")

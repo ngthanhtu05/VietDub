@@ -21,14 +21,14 @@ import sys
 import threading
 import time
 import webbrowser
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
 import yaml
 from starlette.requests import Request
 
-from dub import exports, fidelity, source_review, sync, translation_parts
+from dub import exports, fidelity, rhythm, source_review, sync, translation_parts, voice_review
 
 from dub.utils import (PROJECT_ID_RE, WorkLockError, atomic_output, delete_project, ffmpeg_exe, log, project_disk_usage,
                        read_json, read_optional_json, resolve_project_dir, work_lock)
@@ -444,11 +444,12 @@ def _silence_details(q: dict, row: dict, report: dict) -> dict | None:
 def create_app(config_path: Path | None = None, root: Path | None = None):
     """Tạo ứng dụng FastAPI cho VietDub Local Web UI."""
     from fastapi import Body, FastAPI, HTTPException
-    from fastapi.responses import FileResponse, HTMLResponse
+    from fastapi.responses import FileResponse, HTMLResponse, Response
 
     from dub.cli import apply_project_config, load_config, load_project_config, save_project_config, translation_timing
     from dub.mix import WEAK_BACKGROUND_VOLUME
-    from dub.prosody import DELIVERY_BIAS, delivery_for, infer_speaker_gender
+    from dub import edit_history, preview
+    from dub.prosody import delivery_for, infer_speaker_gender
     from dub.translate import (STYLE_PRESETS, apply_partial_reply, build_manual_prompt, export_manual_prompt,
                                export_qc_fix_prompt, import_manual_reply, normalize_style_config, pending_translation,
                                prompt_parts, qc_groups, save_rows)
@@ -457,6 +458,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     app_root = (root or ROOT).resolve()
     cfg_path = (config_path or (app_root / "config.yaml")).resolve()
     jobs = JobManager()
+    voice_preview = preview.VoicePreview()
 
     def _load_cfg() -> dict:
         return load_config(cfg_path, None)
@@ -510,6 +512,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                                                                         WEAK_BACKGROUND_VOLUME)),
             "dynamic_timeline": bool((cfg.get("align") or {}).get("dynamic_timeline", True)),
             "prosody_enabled": bool((cfg.get("prosody") or {}).get("enabled", True)),
+            "natural_reading": bool((cfg.get("tts") or {}).get("natural_reading", False)),
             "style": normalize_style_config((cfg.get("translate") or {}).get("style")).get("preset", "auto"),
         }
 
@@ -522,7 +525,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         for key, limit in (("original_volume", 1.5), ("background_volume", 2.0), ("weak_background_volume", 1.5)):
             if body.get(key) is not None:
                 updates[key] = round(max(0.0, min(limit, float(body[key]))), 2)
-        for key in ("dynamic_timeline", "prosody_enabled"):
+        for key in ("dynamic_timeline", "prosody_enabled", "natural_reading"):
             if body.get(key) is not None:
                 updates[key] = bool(body[key])
         return updates
@@ -548,6 +551,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "weak_background_volume": ("mix", "weak_background_volume"),
             "dynamic_timeline": ("align", "dynamic_timeline"),
             "prosody_enabled": ("prosody", "enabled"),
+            "natural_reading": ("tts", "natural_reading"),
         }
         updates = [(paths[key], value) for key, value in _audio_updates(body).items()]
         if updates:
@@ -603,6 +607,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
 
         tl_by = {t["id"]: t for t in tl}
         qc_by = {s["id"]: s for s in (qc.get("segments") or [])} if qc else {}
+        review_data = (qc or {}).get("voice_review", {})
+        if review_data.get("version") != voice_review.VERSION:
+            review_data = {}  # Giữ QC chính, cho phép đo lại các khoảng nghỉ trên WAV đã có.
+        show_flow = (not status["stale"] and project_cfg["tts"].get("natural_reading")
+                     and (prosody or {}).get("sig", {}).get("natural_reading") == rhythm.VERSION)
         pr_by = (prosody.get("segments") or {}) if prosody else {}
         merged_rows = []
         for r in rows:
@@ -637,6 +646,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "edited": sid in dirty,
                 "spoken_vi": spoken,
                 "delivery": r.get("delivery", ""),
+                "emphasis": r.get("emphasis", ""),
+                "focus_status": t.get("emphasis"),
                 "inferred_delivery": delivery_for({**r, "delivery": None}),
                 "source_tail_ms": q.get("source_tail_ms", 0),
                 "source_break_ms": q.get("source_break_ms", 0),
@@ -644,6 +655,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "manual_review": q.get("manual_review", passed is False),
                 "review_source": sid in source_ids,
                 "in_qc_prompt": sid in rewrite_ids,
+                "voice_review": review_data.get("by_id", {}).get(str(sid)),
+                "flow_next": t.get("flow_next") if show_flow else None,
                 "silence": _silence_details(q, r, qc) if q else None,
                 "issues": q.get("issues", []),
                 "has_wav": play_file is not None,
@@ -680,8 +693,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "pending_ids": pending,
             "partial": {"received": len(staged["vi"]), "total": len(staged["ids"]),
                         "conflicts": staged.get("conflicts", [])} if staged else None,
+            "has_translation_history": bool(translation_parts.history(work)),
             "source_mismatch": mismatch,
-            "qc": {k: v for k, v in qc.items() if k != "segments"} if qc else None,
+            "qc": {k: v for k, v in qc.items() if k not in ("segments", "voice_review")} if qc else None,
+            "voice_reviewed": bool(review_data),
+            "voice_skipped": review_data.get("skipped", []),
             "anchors": {"scenes": len(anchors.get("scene_times", [])), "anchors": len(anchors.get("anchor_ids", []))} if anchors else None,
             "prosody": {"baseline": prosody.get("baseline"), "styles": prosody.get("style_counts")} if prosody else None,
             "speaker_gender": infer_speaker_gender(med_f0),
@@ -693,7 +709,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "flags": {
                 **status,
                 "needs_export": status["needs_export"] or mismatch,
-                "has_voice_track": not status["stale"] and exports.voice_current(work),
+                "has_voice_track": not (status["stale"] or status["export_blocked"]) and exports.voice_current(work),
                 "has_stems": (work / "stems" / "no_vocals.wav").exists(),
             },
         }
@@ -737,21 +753,68 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
 
     @app.post("/api/project/{vid}/preview-mix")
     def api_preview_mix(vid: str, body: dict = Body(...)):
-        try:
-            work = resolve_project_dir(_work_root(), vid)
+        with _edit_project(vid) as work:
             cfg = apply_project_config(_load_cfg(), work, persist=False)
+            status = sync.render_state(work, cfg=cfg)
+            if status["stale"] or status["export_blocked"] or not exports.voice_current(work):
+                raise ValueError("Cần xuất lại giọng Việt trước khi nghe thử bộ trộn.")
             out_mp3 = render_mix_preview(
-                work, cfg.get("mix") or {}, str(body.get("mode") or "long_tieng"),
+                work, cfg.get("mix") or {}, str(body.get("mode") or cfg["mode"]),
                 start=float(body.get("start", 0.0)), duration=float(body.get("duration", 15.0)),
                 original_volume=body.get("original_volume"),
                 background_volume=body.get("background_volume"),
                 weak_background_volume=body.get("weak_background_volume"),
             )
-            status = sync.render_state(work, cfg=cfg)
-            return {"ok": True, "stale": status["stale"],
+            return {"ok": True, "stale": False,
                     "url": f"/api/media/{vid}/out/{out_mp3.name}?t={int(time.time() * 1000)}"}
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/project/{vid}/preview-line")
+    def api_preview_line(vid: str, body: dict = Body(...)):
+        work = _project(vid)
+        if body.get("kind") == "draft" and jobs.status()["running"]:
+            raise HTTPException(status_code=409, detail="Hãy đợi tác vụ đang chạy trước khi tạo giọng thử.")
+        try:
+            with work_lock(work) if body.get("kind") == "draft" else nullcontext():
+                _check_import(work)
+                cfg = apply_project_config(_load_cfg(), work, persist=False)
+                result = voice_preview.render(work, app_root, cfg, body)
+            if isinstance(result, bytes):
+                headers = {"Cache-Control": "no-store"}
+                if isinstance(result, preview.Audition):
+                    headers["X-VietDub-Focus"] = json.dumps(result.focus)
+                return Response(result, media_type="audio/wav", headers=headers)
+            return result
+        except WorkLockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (*_PROJECT_ERRORS, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
+
+    @app.post("/api/preview-line/cancel")
+    def api_cancel_preview(body: dict = Body(...)):
+        return {"stopped": voice_preview.cancel(body.get("token"))}
+
+    @app.post("/api/project/{vid}/preview-subtitles")
+    def api_preview_subtitles(vid: str, body: dict = Body(...)):
+        work = _project(vid)
+        try:
+            cfg = apply_project_config(_load_cfg(), work, persist=False)
+            return preview.subtitles(work, cfg, body)
+        except _PROJECT_ERRORS as exc:
+            raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
+
+    @app.get("/api/project/{vid}/edit-history")
+    def api_edit_history(vid: str, key: str = ""):
+        try:
+            diff, _ = edit_history.compare(_project(vid), key)
+            return diff
+        except _PROJECT_ERRORS as exc:
+            raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
+
+    @app.post("/api/project/{vid}/edit-history")
+    def api_restore_history(vid: str, body: dict = Body(...)):
+        with _edit_project(vid) as work:
+            cfg = apply_project_config(_load_cfg(), work, persist=False)
+            return edit_history.restore(work, app_root, cfg, body.get("key"), body.get("revision"))
 
     @app.post("/api/project/{vid}/sentences")
     def api_save_sentences(vid: str, body: dict = Body(...)):
@@ -759,33 +822,10 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             tr_p = work / "translated.json"
             if not tr_p.exists():
                 raise FileNotFoundError("Chưa có translated.json")
-            updates = body.get("updates") or {}
-            deliveries = body.get("deliveries") or {}
             rows = read_json(tr_p)
             if body.get("revision") and body["revision"] != sync.digest(rows):
                 raise HTTPException(status_code=409, detail="Lời dịch vừa thay đổi. Cần đối chiếu bản nháp.")
-            if (set(updates) | set(deliveries)) - {str(r["id"]) for r in rows}:
-                raise ValueError("ID câu đã thay đổi. Hãy tải lại dự án.")
-            changed = 0
-            for r in rows:
-                sid = str(r["id"])
-                before = dict(r)
-                if sid in updates:
-                    new_vi = str(updates[sid]).strip()
-                    if not new_vi:
-                        raise ValueError(f"Lời Việt câu {sid} đang trống. Hãy nhập lời trước khi lưu.")
-                    if new_vi != r.get("vi"):
-                        r["vi"] = new_vi
-                if sid in deliveries:
-                    label = deliveries[sid]
-                    if label == "":
-                        r.pop("delivery", None)
-                    elif isinstance(label, str) and label in DELIVERY_BIAS:
-                        r["delivery"] = label
-                    else:
-                        raise ValueError(f"Nhãn ngữ điệu của câu {sid} không hợp lệ.")
-                if before != r:
-                    changed += 1
+            changed = preview.apply_edits(rows, body)
             if changed:
                 save_rows(work, rows)
             return {"ok": True, "changed": changed, "revision": sync.digest(rows)}
@@ -889,6 +929,24 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             return {"ok": True, "count": len(clean), "affected_ids": affected, "terms_audit": rep,
                     "phonemes": clean, "revision": sync.digest(clean)}
 
+    @app.get("/api/project/{vid}/translation-session")
+    def api_translation_session(vid: str, key: str = ""):
+        from dub.translate import translation_session
+
+        try:
+            return translation_session(_project(vid), key)
+        except _PROJECT_ERRORS as exc:
+            raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
+
+    @app.post("/api/project/{vid}/translation-session")
+    def api_change_translation_session(vid: str, body: dict = Body(...)):
+        from dub.translate import change_translation_session
+
+        with _edit_project(vid) as work:
+            cfg = apply_project_config(_load_cfg(), work, persist=False)
+            change_translation_session(work, app_root, body, translation_timing(work, cfg), cfg["translate"].get("style"))
+            return {"ok": True}
+
     @app.get("/api/project/{vid}/prompt-parts")
     def api_prompt_parts(vid: str, limit: int = 40):
         work = _project(vid)
@@ -944,12 +1002,31 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                     "phonemes_count": res.get("phonemes_count", 0), "terms_audit": rep,
                     "length_fix": length_fix, "validation": res.get("validation")}
 
+    @app.post("/api/project/{vid}/voice-review")
+    def api_voice_review(vid: str, body: dict = Body(...)):
+        from dub.utils import write_json
+        from dub.vad import with_pauses
+        from dub.voice_review import review
+
+        with _edit_project(vid) as work:
+            cfg = apply_project_config(_load_cfg(), work, persist=False)
+            sync.require_current_qc(work, cfg)
+            rows = read_json(work / "translated.json")
+            if body.get("revision") != sync.digest(rows):
+                raise ValueError("Lời đã thay đổi. Hãy tải lại dự án trước khi rà giọng.")
+            tl = read_json(work / "timeline.json")
+            sync.validate_timeline(work, rows, tl, float(read_json(work / "meta.json")["duration"]), for_review=True)
+            report = read_json(work / "qc_report.json")
+            result = review(work, tl, with_pauses(work, rows), read_json(work / "tts/index.json"), cfg["prosody"])
+            report["voice_review"] = result
+            write_json(work / "qc_report.json", report)
+            return {"ok": True, "count": len(result["ids"]), "skipped": result["skipped"]}
+
     @app.post("/api/project/{vid}/qc-fix-prompt")
     def api_qc_fix_prompt(vid: str, body: dict = Body(default={})):
         with _edit_project(vid) as work:
             cfg = apply_project_config(_load_cfg(), work)
-            if sync.render_state(work, cfg=cfg)["stale"]:
-                raise ValueError("QC đã cũ. Hãy tạo giọng và kiểm tra lại trước khi tạo prompt.")
+            sync.require_current_qc(work, cfg)
             res = export_qc_fix_prompt(work, app_root, align_cfg=cfg.get("align"),
                                        content_ids=body.get("content", []), natural_ids=body.get("natural", []),
                                        pronunciation_ids=body.get("pronunciation", []))
@@ -968,6 +1045,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             reply_p = work / "manual" / "qc_fix_reply.txt"
             reply_p.parent.mkdir(parents=True, exist_ok=True)
             cfg = apply_project_config(_load_cfg(), work)
+            sync.require_current_qc(work, cfg)
             res = apply_partial_reply(work, app_root, raw_text, tts_cfg=cfg.get("tts"))
             reply_p.write_text(raw_text, encoding="utf-8")
             rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if (work / "translated.json").exists() else None
@@ -994,6 +1072,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
 
     @app.post("/api/jobs/run")
     def api_jobs_run(body: dict = Body(...)):
+        if voice_preview.busy:
+            raise HTTPException(status_code=409, detail="Hãy dừng nghe thử trước khi chạy tác vụ.")
         src = str(body.get("source") or "").strip()
         action = str(body.get("action") or "").strip()
         if not src or src.startswith("-"):

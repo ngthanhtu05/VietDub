@@ -91,16 +91,21 @@ def test_web_ui_endpoints_and_preview_mix(tmp_path):
     assert client.get(f"/api/project/{vid}").status_code == 200
     assert client.get("/api/project/..bad..").status_code == 404
 
+    # Nghe thử nhanh 15 giây (preview-mix thật bằng FFmpeg) trước khi đổi lời.
+    preview = {"start": 0, "duration": 3, "mode": "thuyet_minh", "original_volume": 0.4}
+    r_prev = client.post(f"/api/project/{vid}/preview-mix", json=preview)
+    assert r_prev.status_code == 200 and r_prev.json()["ok"] is True
+    mp3 = w / "out/preview_mix.mp3"
+    before = mp3.stat().st_mtime_ns
+
     # Sửa câu dịch inline & sao lưu translated.prev.json
     r_save = client.post(f"/api/project/{vid}/sentences", json={"updates": {"1": "Xin chào API nhé."}})
     assert r_save.status_code == 200 and r_save.json()["changed"] == 1
     assert read_json(w / "translated.json")[0]["vi"] == "Xin chào API nhé."
     assert (w / "translated.prev.json").exists()
 
-    # Nghe thử nhanh 15 giây (preview-mix thật bằng FFmpeg)
-    r_prev = client.post(f"/api/project/{vid}/preview-mix", json={"start": 0, "duration": 3, "mode": "thuyet_minh", "original_volume": 0.4})
-    assert r_prev.status_code == 200 and r_prev.json()["ok"] is True
-    assert (w / "out" / "preview_mix.mp3").exists()
+    assert client.post(f"/api/project/{vid}/preview-mix", json=preview).status_code == 400
+    assert mp3.stat().st_mtime_ns == before
 
 
 def test_web_save_config_keeps_comments(tmp_path):

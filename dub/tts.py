@@ -17,10 +17,12 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-from dub.textnorm import count_syllables_bilingual, expand_numbers, normalize_bilingual, sanitize_ipa
+from dub import bilingual
+from dub.textnorm import count_syllables_bilingual, expand_numbers, localize_numbers, normalize_bilingual, sanitize_ipa
 from dub.timing import measured_rate
+from dub.vad import with_pauses
 from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, read_optional_json, trim_silence,
-                       valid_wav, write_json, write_wav)
+                       valid_wav, wav_stamp, write_json, write_wav)
 
 SR = 48000
 
@@ -130,19 +132,23 @@ def relevant_ipa(text: str, dictionary: dict[str, str]) -> dict[str, str]:
     """So khớp từ/cụm dài trước trên văn bản đã chuẩn hóa như VieNeu."""
     if not dictionary:
         return {}
-    variants = {text}
+    prepared, filtered = bilingual.prepare([text], dictionary)
+    variants = set(prepared)
     try:
         from vieneu_utils.phonemize_text import _get_normalizer
 
         norm = _get_normalizer()
-        variants.update(norm.normalize(text, punc_norm=pn) for pn in (False, True))
+        variants.update(norm.normalize(prepared[0], punc_norm=pn) for pn in (False, True))
     except Exception:
         # Không xác định được dạng thật mà engine đọc, ưu tiên đọc lại an toàn.
         return dictionary
     alts = "|".join(re.escape(k) for k in sorted(dictionary, key=len, reverse=True))
     pattern = re.compile(r"(?<!\w)(?<!\w['’])(?:" + alts + r")(?!['’]?\w)")
-    return {m[0]: dictionary[m[0]] for sentence in variants
-            for m in pattern.finditer(" ".join(unicodedata.normalize("NFC", sentence).lower().split()))}
+    result = {m[0]: dictionary[m[0]] for sentence in variants
+              for m in pattern.finditer(" ".join(unicodedata.normalize("NFC", sentence).lower().split()))
+              if m[0] in filtered}
+    result.update({f"v{bilingual.VERSION}:{name}": ipa for name, ipa in bilingual.readings(text, dictionary).items()})
+    return result
 
 
 def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list[int]:
@@ -157,8 +163,8 @@ def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list
         return []
     shortened = read_optional_json(work / "shortened.json", {})
     changed = []
-    for row in read_json(work / "translated.json"):
-        text = normalize_bilingual(effective_text(row, shortened))
+    for row in with_pauses(work, read_json(work / "translated.json")):
+        text = normalize_bilingual(speech_input(row, shortened, cfg))
         if relevant_ipa(voice_text(text, old), old) != relevant_ipa(voice_text(text, new), new):
             changed.append(row["id"])
     return changed
@@ -170,7 +176,7 @@ class VieNeuEngine:
     name = "vieneu"
     mode = "v3turbo"
 
-    def __init__(self, cfg: dict, root: Path, work: Path | None = None):
+    def __init__(self, cfg: dict, root: Path, work: Path | None = None, *, ipa: dict | None = None):
         from dub.translate import load_ipa_phonemes
 
         self.cfg = cfg
@@ -184,7 +190,7 @@ class VieNeuEngine:
         self.repetition_penalty = float(v.get("repetition_penalty", 1.2))
         self.babble_retries = int(v.get("babble_retries", 2))
         self.use_ipa_dict = bool(v.get("use_ipa_dict", True))
-        raw_ipa = load_ipa_phonemes(root, work) if self.use_ipa_dict else {}
+        raw_ipa = load_ipa_phonemes(root, work, overrides=ipa) if self.use_ipa_dict else {}
         self.legacy_dict = expand_phoneme_keys(raw_ipa)
         self.phoneme_dict = voice_ipa(self.legacy_dict) if self.use_ipa_dict else {}
         self.tts = None
@@ -265,6 +271,8 @@ class VieNeuEngine:
         self._seed_torch(seed)
         kw = self._infer_kwargs(temperature=temperature)
         texts = [voice_text(text, self.phoneme_dict) for text in texts]
+        if self.phoneme_dict:
+            texts, kw["phoneme_dict"] = bilingual.prepare(texts, self.phoneme_dict)
         if hasattr(self.tts, "infer_batch") and len(texts) > 1:
             wavs = self.tts.infer_batch(texts, batch_size=len(texts), **kw)
             return [self._to_sr(w) for w in wavs]
@@ -430,14 +438,23 @@ def qc_complete(entry: dict, qc: dict) -> bool:
     return entry.get("qc_key", True) is not None and (not needs_cer or entry.get("cer") is not None)
 
 
+def current_wav(path: Path, entry: dict, index_time: int) -> bool:
+    """Các chỉ mục trước khi lưu dấu WAV vẫn có mốc hoàn thành QC."""
+    if not valid_wav(path, entry.get("duration", 0), entry.get("wav_stamp")):
+        return False
+    if "wav_stamp" not in entry and entry.get("qc_key"):
+        return path.stat().st_mtime_ns <= index_time
+    return True
+
+
 class Synth:
     """Đọc các câu vào một thư mục, có index để không đọc lại câu không đổi."""
 
-    def __init__(self, cfg: dict, root: Path, work: Path):
+    def __init__(self, cfg: dict, root: Path, work: Path, *, ipa: dict | None = None):
         self.cfg = cfg
         self.root = root
         self.work = work
-        self.engine = VieNeuEngine(cfg, root, work)
+        self.engine = VieNeuEngine(cfg, root, work, ipa=ipa)
         self.seed = cfg.get(self.engine.name, {}).get("seed")
         qc = cfg.get("qc", {})
         self.qc_key = hashlib.sha256(json.dumps(qc, sort_keys=True).encode()).hexdigest()[:16]
@@ -480,6 +497,7 @@ class Synth:
         folder.mkdir(parents=True, exist_ok=True)
         index_path = folder / "index.json"
         index = read_optional_json(index_path, {})
+        index_time = index_path.stat().st_mtime_ns if index else 0
         todo = []
         recheck = []
         migrated = False
@@ -490,12 +508,13 @@ class Synth:
             key = self._key(job["text"], job.get("speed", 1.0), job.get("temperature"))
             entry = index.get(str(job["id"]))
             path = folder / f"{job['id']:04d}.wav"
-            if entry and (not job["text"] or valid_wav(path, entry.get("duration", 0))):
+            if entry and (not job["text"] or current_wav(path, entry, index_time)):
                 if "qc_key" not in entry:
                     old_key = self._key(job["text"], job.get("speed", 1.0), job.get("temperature"), legacy_sig)
                     old_dict = self.engine.legacy_dict if legacy_ipa is None else legacy_ipa
                     spoken = voice_text(job["text"], self.engine.phoneme_dict)
                     if (entry.get("key") == old_key and spoken == job["text"] and
+                            not bilingual.readings(spoken, self.engine.phoneme_dict) and
                             relevant_ipa(spoken, old_dict) == relevant_ipa(spoken, self.engine.phoneme_dict)):
                         entry["key"] = key
                         migrated = True
@@ -580,7 +599,7 @@ class Synth:
                 entry["qc_key"] = None
             self._quality_control(active + recheck, index, folder)
             for job in active + recheck:
-                index[str(job["id"])]["qc_key"] = self.qc_key
+                index[str(job["id"])].update(qc_key=self.qc_key, wav_stamp=wav_stamp(job["path"]))
             if legacy_file.exists() and all("qc_key" in e for e in index.values()):
                 legacy_file.unlink(missing_ok=True)
         finally:
@@ -715,6 +734,32 @@ def text_hash(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:12]
 
 
+def reading_plan(row: dict, shortened: dict, cfg: dict | None = None) -> tuple[str, list[str]]:
+    """Cả bản thử và bản dựng dùng cùng lời đọc và thời gian có tiếng theo VAD."""
+    text = localize_numbers(effective_text(row, shortened), row.get("en", ""))
+    if (cfg or {}).get("natural_reading"):
+        from dub.rhythm import phrasing, reading_time
+        return phrasing(text, reading_time(row))
+    return text, []
+
+
+def speech_input(row: dict, shortened: dict, cfg: dict | None = None) -> str:
+    return reading_plan(row, shortened, cfg)[0]
+
+
+def prosody_segments(work, prepared, shortened, cfg_tts, cfg_prosody, *, save=True, cached_only=False):
+    """Đọc thử, tạo WAV và căn giờ cùng phân tích một bản lời."""
+    from dub.prosody import analyze_video_prosody
+
+    natural = bool(cfg_tts.get("natural_reading"))
+    if natural:
+        prepared = [{**r, "vi": effective_text(r, shortened)} for r in prepared]
+    data = analyze_video_prosody(work, prepared, cfg_prosody,
+                                 base_temperature=float(cfg_tts.get("vieneu", {}).get("temperature", .68)),
+                                 save=save, natural_reading=natural, cached_only=cached_only)
+    return data.get("segments") or {}
+
+
 def verified_legacy_samples(work: Path, cfg: dict, root: Path, index: dict) -> dict:
     """Đối chiếu khóa cũ chứa tên giọng, chế độ, IPA và nhiệt độ, không nạp mô hình."""
     candidates = {sid: e for sid, e in index.items() if e.get("key") and e.get("text")
@@ -736,7 +781,7 @@ def build_jobs(synth: Synth, rows: list[dict], shortened: dict, prosody_segs: di
     """Dùng cùng văn bản và nhiệt độ cho TTS và căn giờ để khớp khóa cache."""
     jobs = []
     for row in rows:
-        text = synth.normalize(effective_text(row, shortened))
+        text = synth.normalize(speech_input(row, shortened, getattr(synth, "cfg", None)))
         # VieNeu đọc tự nhiên. Giữ 1.0 trong khóa cache, căn tốc độ sau khi có âm thanh.
         job = {"id": row["id"], "text": text, "speed": 1.0}
         segment = prosody_segs.get(str(row["id"])) or {}
@@ -753,17 +798,15 @@ def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None,
 
     rows = read_json(work / "translated.json")
     sync.validate_translation(work, rows)
+    rows = with_pauses(work, rows)
     shortened = read_optional_json(work / "shortened.json", {})
     synth = Synth(cfg, root, work)
     prosody_segs: dict = {}
     if cfg_prosody and cfg_prosody.get("enabled", True) and cfg_prosody.get("adaptive_temperature", True):
-        from dub.prosody import analyze_video_prosody
         from dub.timeline import prepare_timing_rows
 
         prepared = prepare_timing_rows(work, rows, cfg_align or {})
-        pdata = analyze_video_prosody(work, prepared, cfg_prosody,
-                                      base_temperature=float(getattr(synth.engine, "temperature", 0.68)))
-        prosody_segs = pdata.get("segments") or {}
+        prosody_segs = prosody_segments(work, prepared, shortened, cfg, cfg_prosody)
     index = synth.ensure(build_jobs(synth, rows, shortened, prosody_segs))
     # Dọn các khóa cũ trong tts/index.json nếu số câu thay đổi sau khi chia lại câu
     valid_ids = {str(r["id"]) for r in rows}
@@ -871,7 +914,7 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
     shortened = read_optional_json(work / "shortened.json", {})
     raw_ipa = load_ipa_phonemes(root, work)
     raw_ipa_lower = {k.lower() for k in raw_ipa}
-    expanded_ipa = voice_ipa(expand_phoneme_keys(raw_ipa))
+    expanded_ipa = voice_ipa(expand_phoneme_keys(raw_ipa)) if cfg_tts.get("vieneu", {}).get("use_ipa_dict", True) else {}
     known_lower = raw_ipa_lower | set(expanded_ipa)
 
     try:
@@ -940,6 +983,14 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
         if has_g2p and phonemize_text_with_emotions is not None and norm is not None:
             for form in forms:
                 b = voice_text(normalize_bilingual(form), expanded_ipa)
+                readings = bilingual.readings(b, expanded_ipa)
+                if b in readings:
+                    value = readings[b]
+                    if _ipa_core(value) not in ipa_cores:
+                        ipas.append(value)
+                        ipa_cores.add(_ipa_core(value))
+                    g2p_keys.add(b.lower())
+                    continue
                 framed = phonemize_text_with_emotions(f"đây là {b} trong", phoneme_dict=expanded_ipa).strip().rstrip(".")
                 toks = framed.split()
                 p_ctx = " ".join(toks[pre_n: len(toks) - suf_n]).strip() if len(toks) > pre_n + suf_n else ""
@@ -971,7 +1022,8 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
             "sids": st["sids"][:10],
             "g2p_keys": sorted(g2p_keys),
             "ipas": ipas,
-            "in_dict": k in raw_ipa_lower or any(gk in expanded_ipa for gk in g2p_keys),
+            "in_dict": k in raw_ipa_lower or any(gk in expanded_ipa for gk in g2p_keys)
+                       or bool(bilingual.readings(voice_text(normalize_bilingual(st["term"]), expanded_ipa), expanded_ipa)),
             "flags": flags,
         })
 

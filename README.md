@@ -35,11 +35,27 @@ Trong **Phòng thu**, thanh tiến độ hiển thị sáu bước từ **Nhập
    | ② Dịch tiếng Việt | Trong **Dịch & IPA**, sao chép prompt sang ChatGPT hoặc Claude, dán JSON trả về và chọn **Nhập bản dịch và dựng video**. Để lưu bản dịch trước, chọn **••• → Chỉ nhập JSON**. |
    | ③ Sửa sau khi nghe | Mở **Biên tập → Sửa bằng AI**. Bấm **Tạo và sao chép prompt**, gửi sang ChatGPT hoặc Claude, dán JSON rồi chọn **Áp dụng và kiểm tra lại**. |
 
-3. Khi không còn câu cần biên tập, VietDub tự xuất video. Bạn cũng có thể chọn **Giữ lời và xuất MP4** để bỏ qua lượt ③.
+3. Khi không còn câu cần biên tập, VietDub tự xuất video. Bạn cũng có thể chọn **Giữ lời và xuất MP4** để bỏ qua lượt ③ nếu lời đọc nằm trong thời lượng video. Nếu câu cuối vượt mốc, mở **Biên tập → Cần nghe lại**, rút gọn lời hoặc dùng **Sửa bằng AI**, rồi dựng lại.
 
 Với video dài, trong **Dịch & IPA** đổi **Gửi cả bài** thành tối đa 20, 40 hoặc 80 câu mỗi phần. Chọn từng phần, sao chép prompt và nhập JSON riêng. Các phần có thể đến khác thứ tự. Sau khi nhập, bạn có thể đóng Studio rồi mở lại để dịch tiếp. Bản dịch đang dùng được giữ nguyên đến khi đủ câu. Xem [cách dịch từng phần](so-tay.md#dịch-từng-phần).
 
-Để tự sửa, mở **Biên tập**, nghe từng câu rồi chỉnh lời Việt hoặc ngữ điệu. **Lưu sửa đổi** giữ bản sửa để dựng sau. **Dựng lại video** lưu và chạy lại phần đọc, căn giờ và xuất video. Xem [cách lọc và nghe lại câu](so-tay.md#biên-tập-trong-studio).
+Mở **Dịch & IPA → Phần đã nhận và bản sao** để xem và sửa JSON đang chờ, hủy phiên hoặc khôi phục bản sao. Nếu bạn đã sửa IPA bằng tay, một phản hồi lặp lại cách đọc cũ sẽ giữ nguyên bản sửa. Nếu có xung đột, bỏ mục đó khỏi JSON hoặc sửa bảng IPA trước khi nhập.
+
+Để tự sửa, mở **Biên tập**, chỉnh lời Việt hoặc ngữ điệu rồi bấm **Nghe thử** ngay dưới câu. Bạn có thể xem chữ thực tế gửi cho VieNeu, nghe **Một câu** hoặc **Cùng câu kề**, rồi so sánh **Giọng gốc**, **Bản đã căn** và **Nghe bản thử**. Không cần lưu hay dựng lại MP4 để thử. Bản thử chưa căn giờ, chưa qua QC và chưa trộn nền.
+
+Để **nhấn một cụm từ**, bôi đen 1–8 từ liền nhau trong ô lời Việt, bấm **Nhấn cụm → Nghe thử**. Bật hoặc tắt **Nhấn cụm đang chọn** rồi bấm **Nghe bản thử** để đối chiếu. Chọn **Lưu sửa đổi** để giữ lựa chọn hoặc **Dựng lại video** để áp dụng. Whisper tìm mốc từ trên giọng Việt. Khi không xác định được mốc đáng tin cậy, VietDub giữ giọng cũ và báo **Chưa khớp mốc từ**.
+
+Trong **Nghe thử**, bật hoặc tắt **Nhịp đọc tự nhiên** rồi bấm **Nghe bản thử** để so sánh. Chế độ này gợi ngắt giữa các vế câu và tự chọn tối đa một cụm nhấn, ưu tiên phủ định, số kèm đơn vị và ý chính. Cụm chọn tay được ưu tiên ngay cả khi chế độ tự động tắt. Khi bật cả **Giữ ngữ điệu gốc**, VietDub điều chỉnh nhẹ độ biểu cảm giữa các câu nối ý. Để dùng cho video đang mở, bật **Phòng thu → Nhịp đọc tự nhiên** và chọn **Lưu & xuất lại MP4**. Mặc định tính năng này tắt để giữ cách đọc hiện có.
+
+Với câu Việt–Anh, **Nghe thử** hiển thị IPA áp dụng cho các tên và chữ viết tắt đã nhận diện. Ví dụ, `RabbitMQ`, `MongoDB` và `Node.js` được xử lý theo cụm. Chỉnh cách đọc trong **Dịch & IPA**. Phụ đề vẫn giữ tên ban đầu. Xem [cách nhấn cụm và kiểm tra phát âm](so-tay.md#nhấn-cụm-và-phát-âm-việtanh).
+
+Khi có dữ liệu phát hiện giọng nói (VAD), VietDub tính thời gian thực sự có lời để tránh ngắt thêm vào câu chật. Các cụm như “ý nghĩa”, “một điều quan trọng” và “thì hiện tại đơn” được giữ liền khi gợi ngắt.
+
+Sau khi căn giờ, chọn **Biên tập → Rà giọng** để tìm câu có khoảng nghỉ, tiếng lấy hơi, cao độ, âm cuối hoặc tốc độ đáng nghe lại. Mở **Chi tiết kỹ thuật** để xem mốc nghỉ trên video và phần trùng với khoảng nghỉ gốc hoặc khoảng chèn khi căn. Các gợi ý này tách riêng khỏi tỷ lệ QC và không làm dừng xuất video. Xem [cách thử nhịp đọc và rà giọng](so-tay.md#nhịp-đọc-tự-nhiên-và-rà-giọng).
+
+**Xem phụ đề** cho phép xem trước ba bản Việt, song ngữ và Anh, lọc khung khó đọc và chọn ID để sửa. Khi chưa có mốc đã căn phù hợp, Studio ghi rõ mốc dự kiến.
+
+**Hoàn tác** dưới câu bỏ thay đổi chưa lưu của câu đó. **Lưu sửa đổi** giữ bản sửa để dựng sau. Vào **Lịch sử chỉnh sửa** để so sánh và khôi phục lời, ngữ điệu và IPA đã lưu. **Dựng lại video** lưu rồi chạy lại phần đọc, căn giờ và xuất video. Xem [hướng dẫn biên tập](so-tay.md#biên-tập-trong-studio).
 
 Nếu hai cửa sổ cùng sửa một câu hoặc mục IPA, Studio sẽ hiển thị hai giá trị khi có xung đột. Chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu** rồi lưu lại. Trong **Biên tập → Lọc thêm**, có thể xem riêng các câu cần **Rà lời gốc** và các câu **Trong prompt ③**.
 
@@ -54,6 +70,8 @@ Với liên kết YouTube có mã bắt đầu bằng `_` hoặc `-`, VietDub th
 Nếu trình phát đang khóa tệp, bản mới có thể mang tên `dubbed_new.mp4` hoặc `nhac_nen_new.m4a`. Studio đọc `work/<id>/export.json` để phát và tải đúng bản. Khi hiện **Tải bản cũ**, hãy xem lý do và khâu cần chạy lại trong Phòng thu. Đổi riêng âm lượng cho phép giữ giọng và QC còn hợp lệ.
 
 Nhật ký cho biết khâu đang chạy. **Chờ biên tập** là lúc cần xem lại lời trước khi trộn. Khi tác vụ kết thúc trong lúc bạn đang sửa video khác, bấm **Mở kết quả** để chuyển đến dự án vừa xử lý.
+
+Sau khi đổi giọng, sửa lời hoặc thay WAV, hãy tạo giọng và căn giờ lại trước khi dùng lượt ③. Chỉ đổi âm lượng vẫn dùng lại được QC. Khi đọc số, VietDub đối chiếu dấu thập phân với lời gốc và giữ cách viết trên phụ đề. Xem [quy ước số và đơn vị](so-tay.md#số-và-đơn-vị).
 
 Phụ đề ưu tiên giữ liền cụm từ, tên riêng và số kèm đơn vị. Nếu cần giới hạn chiều rộng phụ đề song ngữ ngay cả khi câu quá ngắn để chia khung, bật `mix.subtitle_wrap_bilingual_overflow` trong [cấu hình nâng cao](config.advanced.yaml). Để áp dụng cách ngắt mới cho video cũ, vào **Phòng thu → Lưu & xuất lại MP4**. Chỉ mở dự án sẽ giữ nguyên bản xuất cũ. Xem [quy tắc ngắt phụ đề](so-tay.md#phụ-đề).
 

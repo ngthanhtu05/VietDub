@@ -26,6 +26,56 @@ Khi tác vụ vừa xong thuộc video khác, **Mở kết quả** trong thanh n
 - Đổi tab giữ bản nháp, tìm kiếm và bộ lọc. Khi hai cửa sổ cùng sửa, Studio đối chiếu riêng lời Việt, ngữ điệu và từng khóa IPA. Nếu hai giá trị khác nhau cho cùng một mục, chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu**, sau đó bấm lưu lần nữa. Nếu câu bị đổi nguồn hoặc đổi mốc, hãy sao chép bản nháp trước khi tải lại. Bản nháp chưa lưu không tồn tại sau khi đóng trang.
 - Khi đã có QC, dùng **Sửa bằng AI** nếu muốn nhờ ChatGPT hoặc Claude. Nhập thêm ID vào **Sai nội dung**, **Thiếu tự nhiên** hoặc **Sai phát âm** nếu cần. Bấm **Tạo và sao chép prompt**, gửi prompt rồi dán JSON và chọn **Áp dụng và kiểm tra lại**. Số câu cần viết lại có thể ít hơn số cảnh báo. Mở bảng không tạo yêu cầu mới. Khi đang chờ phản hồi, tránh tạo lại prompt vì mã yêu cầu có thể thay đổi.
 
+### Nghe và so sánh lời vừa sửa
+
+1. Sửa lời Việt hoặc ngữ điệu trong **Biên tập**. Bấm **Nghe thử** ngay dưới ô lời Việt. Bạn có thể dùng ngay sau khi nhập bản dịch. Kiểm tra mục **Lời gửi cho TTS** để biết VieNeu nhận văn bản nào sau khi chuẩn hóa số, đơn vị, tên và cách viết tắt. IPA được truyền riêng cho mô hình. Nếu lời hiển thị khác lời đọc, dòng **Phụ đề** cho biết cách viết trên video.
+2. Chọn **Một câu** hoặc **Cùng câu kề**. Studio lấy câu liền trước và liền sau theo thứ tự thời gian, kể cả khi bộ lọc đang ẩn chúng. Ở đầu hoặc cuối video chỉ có một câu kề.
+3. Bấm **Giọng gốc** để nghe đoạn âm thanh gốc. **Bản đã căn** phát các WAV đã căn và khoảng nghỉ đã lưu khi còn hợp lệ. **Nghe bản thử** dùng giọng đã lưu cho video, lời, ngữ điệu và bảng IPA đang sửa. Nếu muốn thử giọng khác, hãy lưu lựa chọn giọng trong **Phòng thu** trước. Cách nhấn giọng còn phụ thuộc thiết lập **Giữ ngữ điệu gốc**.
+4. **Dừng** hoặc đóng bảng để hủy. Giọng thử được tạo cục bộ trong thư mục tạm. Studio giữ các đoạn thử gần đây trong RAM để nghe lại nhanh. Lần đầu hoặc khi đổi lời có thể cần nạp lại mô hình. Các câu có WAV thô phù hợp được dùng lại. Khi đang tạo giọng thử, hãy đợi hoặc bấm **Dừng** trước khi bắt đầu tác vụ dựng.
+
+Bản thử dùng khoảng nghỉ rút gọn giữa các câu và chưa qua căn giờ, xử lý cao độ, QC hay trộn nền. Hãy nghe lại bản đã căn sau khi dựng. Nghe thử không lưu bản nháp, thay WAV chính, tạo yêu cầu ③ hoặc thay MP4. Để so mức nền, dùng **Phòng thu → Nghe thử 15s** khi giọng đã xuất còn khớp. Âm lượng đoạn ngắn có thể khác đôi chút so với chuẩn hóa cả video.
+
+### Nhấn cụm và phát âm Việt–Anh
+
+1. Trong **Biên tập**, bôi đen một cụm trong ô lời Việt, chẳng hạn “không cần phải” hoặc “môi trường biệt lập”, rồi chọn **Nhấn cụm**. Chọn nguyên từ, tối đa 8 từ và 90 ký tự. Nếu cụm lặp lại, chọn thêm từ liền kề để xác định đúng chỗ. Với câu có lời đọc riêng, cụm phải có mặt trong cả hai bản.
+2. Mở **Nghe thử**. Bấm **Nghe bản thử** hai lần, một lần bật và một lần tắt **Nhấn cụm đang chọn**. Công tắc này chỉ dùng để nghe so sánh. Lần đầu có thể phải đợi Whisper đo mốc từ. Bản thử chưa qua bước căn giờ và trộn nền.
+3. Bấm **Đặt lại** để về lựa chọn theo cấu hình hoặc **Tắt nhấn** để bỏ nhấn riêng câu này. **Hoàn tác** bỏ các thay đổi chưa lưu của câu. Dùng **Lưu sửa đổi** hoặc **Dựng lại video** khi đã hài lòng. **Lịch sử chỉnh sửa** lưu cả cụm nhấn. Nếu sửa lời khiến cụm không còn khớp hoặc xuất hiện nhiều lần, hãy chọn lại.
+4. Với **Nhịp đọc tự nhiên**, VietDub tự tìm một cụm phù hợp ở câu đủ dài, chẳng hạn một ý phủ định, số kèm đơn vị hoặc tên mới được giới thiệu. Khi không có cụm phù hợp, câu giữ cách đọc hiện tại. Cụm chọn tay dùng được cả khi tắt chế độ tự động.
+
+Whisper đo mốc trên WAV Việt trước khi căn giờ. Bước nhấn tăng tương phản âm lượng của cụm tối đa 2,2 dB với hai mép chuyển êm, giữ thời lượng, cao độ và mức RMS toàn câu. Nếu nhận dạng không đủ chắc chắn, thiếu mốc hoặc cụm bị lặp, hãy xem thông báo **Chưa khớp mốc từ** và thử chọn một cụm rõ hơn. Việc đo mốc này độc lập với kiểm tra CER. Khi chỉ đổi cụm, VietDub có thể dùng lại WAV thô và số đo từ trong `tts_fit/emphasis.json`.
+
+**Kiểm tra phát âm tiếng Anh.** Mở **Nghe thử** và xem IPA dưới lời gửi cho VieNeu. Bảng chỉ liệt kê các mục có cách đọc được áp dụng riêng. Các từ khác được bộ đọc xử lý tự động. Tên ghép như `GitHub`, `MongoDB` hoặc `RabbitMQ` được ưu tiên khớp cả cụm. Tên miền như `NetNinja.dev` được đọc với “dot”. Giữ đúng chữ hoa trong `AI`, `CPU`, `GPU` và `RAM`. VietDub phân biệt “Ai” trong câu hỏi với “AI” chỉ công nghệ.
+
+Để đổi cách đọc, vào **Dịch & IPA** và sửa từ điển của video. Bạn có thể nghe thử bảng IPA đang sửa trước khi lưu. Sau khi lưu, kiểm tra danh sách câu bị ảnh hưởng và dựng lại. Khi nâng cấp, Studio có thể hiển thị **Tải bản cũ** do cách đọc một số thuật ngữ đã thay đổi. Mở dự án không tự thay MP4.
+
+### Nhịp đọc tự nhiên và rà giọng
+
+1. Mở **Biên tập → Nghe thử → Cùng câu kề**. Tắt **Nhịp đọc tự nhiên**, bấm **Nghe bản thử**, sau đó bật và nghe lại. Hãy giữ nguyên lời và giọng khi so sánh. Công tắc trong bảng nghe thử chỉ tác động đến lần nghe, không ghi vào cấu hình.
+2. Kiểm tra **Lời gửi cho TTS**. Với câu dài còn đủ thời gian, VietDub có thể thêm một hoặc hai dấu phẩy trước vế kết quả, nguyên nhân hay ý tương phản, chẳng hạn “Nếu bạn đã cài phiên bản mới, thì chỉ cần mở lại ứng dụng để thử”. Bảng nghe thử ghi vị trí và lý do ngắt. Đây là gợi ý nhịp cho VieNeu, không ấn định độ dài khoảng nghỉ hay cao độ từng từ. Lời dịch, số liệu, IPA và chữ trên phụ đề vẫn giữ nguyên.
+3. Để nối giọng giữa hai câu, bật **Giữ ngữ điệu gốc** cùng **Nhịp đọc tự nhiên**. VietDub xét khoảng cách giữa hai phần có tiếng theo mili giây, kể cả đuôi lặng của câu trước và đầu lặng của câu sau khi VAD đủ tin cậy. Hai câu liền ý cách nhau đúng 450 ms vẫn có thể nối. Từ 451 ms trở lên, khi gặp mốc chuyển cảnh đã ghim, đổi người nói, chuyển chủ đề hoặc nhãn nhấn giọng riêng, VietDub dừng nối. Giữ thiết lập tự động điều chỉnh độ biểu cảm và xử lý ngữ cảnh trong cấu hình nâng cao. **Chi tiết kỹ thuật** chỉ hiện nhãn **Nối ngữ điệu** nếu cặp câu thực sự làm thay đổi tham số biểu cảm sau khi làm tròn.
+4. Nếu muốn áp dụng, vào **Phòng thu**, bật **Nhịp đọc tự nhiên** rồi chọn **Lưu** để dựng sau hoặc **Lưu & xuất lại MP4** để dựng ngay. **Đặt làm mặc định** thay đổi lựa chọn chung trong `tts.natural_reading` của `config.yaml`. Tắt tùy chọn này để về cách đọc cũ. Khi dựng lại, VietDub dùng lại những WAV có khóa còn khớp. Các câu gần đó có thể được căn giờ lại. Do mô hình có biến thiên khi tạo giọng, lần dựng có thể khác bản thử.
+
+Khi gợi dấu ngắt, VietDub giữ liền những cụm dễ nhầm như “ý nghĩa là”, “lý do đó”, “một điều quan trọng” và tên các thì trong ngữ pháp. VietDub dựa vào số âm tiết và thời gian có tiếng theo VAD. Khi thiếu số đo đủ tin cậy, phần mềm dùng mốc câu và thông tin nghỉ sẵn có. Dấu ngắt có thể khác giữa hai câu cùng số chữ nhưng khác thời lượng nói. Việc này giữ nguyên mốc câu gốc và nội dung phụ đề.
+
+**Rà giọng** đo WAV Việt sau khi căn giờ. Trong **Biên tập**, bấm **Rà giọng** hoặc mở **Lọc thêm → Nhịp và ngữ điệu**. Với báo cáo cũ, bấm **Rà giọng** để cập nhật `qc_report.json` mà không tạo lại giọng hoặc thay yêu cầu ③ nếu bản đã căn vẫn hợp lệ. Nếu đã sửa lời, đổi giọng hoặc thay quy tắc đọc đang dùng, hãy dựng lại trước. Bản nháp đang gõ chưa tham gia phép đo.
+
+| Gợi ý | Cách nghe lại |
+|---|---|
+| Nghỉ giữa câu lâu | Mở **Chi tiết kỹ thuật** để xem các khoảng nghỉ từ 350 ms. Chỉ phần trùng thời gian với chỗ nghỉ gốc hoặc khoảng chèn đã biết mới được trừ, phần giao nhau chỉ tính một lần. Bản cũ chỉ có tổng thời gian chèn sẽ chưa được trừ phần đó nếu thiếu mốc cụ thể. |
+| Có thể lấy hơi hoặc ngập ngừng | Nghe tại mốc ghi trên video hoặc chọn **Nghe thử → Cùng câu kề → Bản đã căn**. Tiếng gió nhẹ nằm giữa hai khoảng yên có thể là hơi thở. Hai nhịp nghỉ gần nhau có thể do ngập ngừng hoặc do người nói chủ động nhấn ý. Hãy nghe trước khi quyết định sửa. |
+| Cao độ ít thay đổi hoặc thay đổi đột ngột | Nghe cả câu trước để kiểm tra điểm nhấn, câu hỏi và ý chuyển tiếp. |
+| Nhịp hoặc mức giọng thay đổi | Đối chiếu số âm tiết mỗi giây và mức giọng ước tính trước khi trộn với nền. |
+| Âm cuối còn lớn hoặc giọng quá nhỏ | Nghe bản đã căn để xác định có cụt tiếng hay mất âm. |
+
+Các số đo chỉ giúp chọn câu để nghe. Chúng không kết luận phát âm đúng sai, không thay tỷ lệ QC, không đưa câu vào prompt ③ và không chặn xuất. Nếu muốn sửa bằng lượt ③, thêm ID đã xác nhận vào **Thiếu tự nhiên**. Qua CLI, dùng `& $py -m dub qc-report $src --all`. Thêm `--recompute` để đo lại trên timeline còn hợp lệ.
+
+### Hoàn tác và khôi phục
+
+- Khi chưa lưu, bấm **Hoàn tác** dưới câu để trả cả lời Việt và ngữ điệu về bản đã lưu. Các câu khác vẫn giữ bản nháp.
+- Sau khi lưu, mở **Biên tập → Lịch sử chỉnh sửa**. Chọn thời điểm để xem nội dung hiện tại và bản trước của từng câu, ngữ điệu, lời đọc riêng và IPA. Chọn **Hoàn tác lần lưu gần nhất** hoặc **Khôi phục phiên bản**. Lưu hoặc bỏ các bản nháp trước khi khôi phục. Nếu một cửa sổ khác đã sửa dữ liệu, hãy mở lại lịch sử để đối chiếu.
+- Studio lưu bản trước trong `backups/edits/` của từng video khi thay đổi lời hoặc IPA sau khi đã có bản dịch, kể cả khi nhập lại lượt ② hoặc áp dụng lượt ③. Khôi phục cũng tạo một bản sao, nên có thể hoàn tác lần khôi phục. Dự án cũ chỉ có `translated.prev.json` sẽ khôi phục lời và giữ bảng IPA hiện tại.
+- Chỉ có thể khôi phục khi ID, lời gốc và mốc thời gian còn khớp. Lịch sử này không thay nguồn, cấu hình, WAV, QC hay MP4. Chọn **Dựng lại video** sau khi kiểm tra lời. Để khôi phục phiên dịch chưa đủ câu, dùng **Dịch & IPA → Phần đã nhận và bản sao**.
+
 ### Mượn thời gian và giữ ngữ điệu
 
 Khi bật **Mượn thời gian**, VietDub ưu tiên tăng tốc câu quá dài. Nếu câu đó đã chạm trần QC, VietDub thử tăng nhẹ tốc độ câu liền kề trong cùng cụm để giữ khoảng nghỉ và mốc bắt đầu. Nếu vẫn không thể xếp vừa, hãy xem cảnh báo QC và nghe lại cả cụm.
@@ -81,7 +131,16 @@ $src = "D:\Video\bai-hoc.mp4"
 3. Kiểm tra số câu đã nhận và còn thiếu. Chỉ các phần đã nhập thành công được lưu trong `manual/translation_pending.json`. Bạn có thể mở lại dự án và dán riêng phần kế tiếp. Nếu gửi lại cùng nội dung, mỗi ID vẫn chỉ được tính một lần. Nếu hai phần cho lời, ngữ điệu hoặc IPA khác nhau, phần cũ được giữ. Bỏ mục trùng trong JSON mới hoặc sửa cho khớp rồi nhập lại.
 4. Với phần cuối, chọn **Nhập bản dịch và dựng video** nếu muốn chạy tiếp. Khi đủ câu, VietDub gộp lời, ngữ điệu và IPA, lưu phản hồi đầy đủ vào `manual/reply.txt` và kết thúc phiên nhập. Nếu sửa nguồn giữa chừng, hãy lấy prompt mới. Phần đang chờ của phiên bản khác sẽ không được gộp vào lời mới.
 
-Trong **Dịch & IPA**, Ctrl+S ưu tiên lưu bảng IPA đang sửa, tiếp đến là lời gốc, rồi mới nhập JSON dịch. Lệnh tắt không khởi chạy dựng video.
+### Sửa hoặc khôi phục phần đã nhận
+
+Mở **Dịch & IPA → Phần đã nhận và bản sao** ở phía trên ô dán JSON. Mục này xuất hiện khi có phần đang chờ hoặc có bản sao.
+
+- **Lưu phần đã nhận** lưu lại toàn bộ JSON trong ô của phiên đang nhập. Bạn có thể sửa lời, ngữ điệu, IPA hoặc bỏ riêng câu cần dịch lại. Giữ nguyên `source_id` và ID câu. Dán phần cuối vào ô trả lời chính để hoàn tất.
+- **Hủy phiên nhập** sao lưu phần đang chờ rồi xóa phần này khỏi phiên hiện tại. Bản dịch và IPA đang dùng được giữ nguyên.
+- Để quay lại, chọn bản sao theo thời gian, xem số câu phù hợp rồi bấm **Khôi phục**. Phần phục hồi thay thế phiên đang chờ sau khi sao lưu. Nếu lời gốc đã đổi, chỉ câu trùng ID, nguyên văn và cả hai mốc được lấy lại. Khi chỉ khôi phục được một phần hoặc khác phiên bản nguồn, hãy kiểm tra lại IPA vì bảng cũ sẽ không được nhập kèm.
+- Nếu phần đã nhận xung đột với lời sửa tay, sửa giá trị trong phiên đang nhập rồi dán lại phần cuối. Nếu cửa sổ khác vừa lưu, sao chép bản nháp trước khi bấm **Tải lại**.
+
+VietDub lưu bản sao trong `backups/translations/` trước khi thay phiên hoặc đổi nguồn đang dịch dở. Các thay đổi còn đang gõ chỉ tồn tại trên trang. Trong **Dịch & IPA**, Ctrl+S ưu tiên phần đã nhận đang sửa, tiếp đến là bảng IPA, lời gốc và ô trả lời chính. Lệnh tắt không khởi chạy dựng video.
 
 Qua CLI, cờ `--part-size` nhận giới hạn từ 1 đến 500 câu. Mỗi lần xuất tạo một thư mục riêng trong `manual/parts/`. Cờ `--clip` chỉ sao chép phần đầu. Thay nội dung `manual/reply.txt` bằng từng phản hồi rồi chạy lệnh nhập tương ứng.
 
@@ -93,7 +152,17 @@ Qua CLI, cờ `--part-size` nhận giới hạn từ 1 đến 500 câu. Mỗi l�
 & $py -m dub import-translate $src --run
 ```
 
+## Số và đơn vị
+
+Giữ chữ số trong `vi`. Lời đọc và phần đối chiếu số liệu dùng chung cách tách hàng nghìn và thập phân. Nếu dấu phân cách đứng trước đúng ba chữ số, VietDub ưu tiên cách viết tiếng Việt, trừ khi cả số được chép nguyên từ lời tiếng Anh. Ví dụ, với nguồn `1.234 seconds`, cả `1,234 giây` và `1.234 giây` đều đọc là “một phẩy hai ba bốn giây”. Với nguồn `1,234 seconds`, giá trị là một nghìn hai trăm ba mươi tư giây.
+
+VietDub đọc `-5%` là “âm năm phần trăm”, `5–10%` là “năm đến mười phần trăm”, `1/2` là “một phần hai” và `60s` là “sáu mươi giây”. Với thập niên, hãy ghi rõ “thập niên 60”. Nghe lại các số dễ nhầm với ngày tháng, mã hoặc phiên bản. Lời trên phụ đề giữ nguyên cách viết.
+
 ## Phụ đề
+
+Vào **Biên tập → Xem phụ đề** rồi chọn **Tiếng Việt**, **Song ngữ** hoặc **Tiếng Anh**. Chọn **Chỉ khung cần kiểm tra** để lọc các dòng quá dài, khung ngắn, mốc chồng nhau hoặc vượt cuối video. Bấm mã câu để trở về đúng ô sửa lời. Khung xem trước dùng cùng quy tắc chia câu và xuống dòng với ba tệp SRT khi xuất.
+
+Tiếng Anh dùng mốc gốc. Tiếng Việt và song ngữ dùng mốc đã căn, kể cả lời đọc rút gọn còn hiệu lực. Nếu chưa tạo giọng, đang sửa lời hoặc mốc đã cũ, nhãn **Dự kiến theo mốc gốc** cho biết kết quả có thể thay đổi khi dựng lại. Trên màn hình hẹp, cuộn ngang trong khung để đọc hết dòng dài. Xem trước không ghi đè SRT và không thay điều kiện dừng QC.
 
 Khâu trộn tạo ba tệp trong `work/<id>/out/`. Phụ đề Việt đi theo lời đọc thực tế. Phụ đề song ngữ dùng chung mốc cho hai ngôn ngữ. Phụ đề Anh riêng dùng mốc gốc.
 
@@ -131,6 +200,9 @@ Khi hiện **Tải bản cũ**, video vẫn xem được để đối chiếu. P
 |---|---|
 | Thiếu câu | Dùng `missing.txt` rồi dán riêng JSON bổ sung vào `reply.txt`. Vẫn có thể dán nối các khối có cùng mã nguồn. Nếu vừa sửa nguồn đã dịch, chỉ nhập các ID được yêu cầu. |
 | Sai mã hoặc xung đột | Giữ bản sửa tay, tạo lại prompt và đối chiếu ID. |
+| Xung đột IPA ở lượt ② | Bỏ từ đang xung đột khỏi JSON để giữ cách đọc hiện tại. Nếu muốn đổi, sửa và lưu trong bảng IPA rồi nhập lại. Việc sửa lời gốc không xóa mốc đối chiếu IPA. |
+| Câu vượt cuối video | QC vẫn dùng được. Mở **Biên tập → Cần nghe lại**, nghe câu bị đánh dấu, rút gọn lời hoặc dùng lượt ③ rồi dựng lại. Chưa thể xuất khi lời đọc còn vượt thời lượng video. |
+| QC đã cũ | Dùng **Dựng lại video** hoặc `& $py -m dub $src --until align` rồi tạo lại prompt ③. `qc-report --recompute` chỉ đo lại trên timeline còn khớp lời và WAV. Lệnh này có thể tạo lại báo cáo bị thiếu. |
 | Phát âm sai | Giữ tên gốc trong `vi`. Chỉnh IPA ở `phonemes.json` hoặc [từ điển chung](dub/assets/phonemes_en.csv). Nghe thử bằng `& $py -m dub audit-terms $src --preview`. |
 | Quá nhanh hoặc dư lặng | Số câu ngắn và dài lúc nhập dịch chỉ là dự báo. Xem nhãn QC sau khi đọc và căn giờ, mở **Chi tiết kỹ thuật** nếu cần xem tỷ lệ R trước khi căn. Nghe cả câu bên cạnh trước khi sửa. QC mặc định cho phép tốc độ 0,90–1,15× và dư lặng 500–900 ms tùy độ dài câu. |
 | Nhập bị gián đoạn | Đóng trình phát, chạy lại lệnh nhập bằng nguồn ban đầu. Nếu đã có dự án, có thể dùng mã dự án với `--until download`. Khi còn nhật ký thay tệp, lần ghi kế tiếp sẽ phục hồi bản trước. |
@@ -153,4 +225,4 @@ Khi hiện **Tải bản cũ**, video vẫn xem được để đối chiếu. P
 - Khi so sánh các lần dựng, dùng cùng tệp nguồn ở chế độ chỉ đọc và chọn `work_dir` riêng cho từng bản thử. Báo cáo HTML có thể dùng đường dẫn đến MP4 đã xuất để tránh nhân đôi video. Giữ nguyên các tệp mà báo cáo cũ đang tham chiếu. Nếu các bản thử dùng liên kết cứng, hãy tạo bản sao riêng rồi thay thế tệp cần sửa trước khi chỉnh bằng phần mềm khác. Ghi trực tiếp sẽ thay đổi cả hai bản.
 - Sao lưu `sentences.json`, `translated.json` và `phonemes.json` trước khi chia lại câu hoặc xóa dự án.
 
-**Khi sửa mã**, xem [thứ tự chạy](dub/cli.py) và [xử lý Web](dub/web.py), kiểm thử rồi nghe lại một video ngắn. Các đề xuất còn lại gồm chia prompt dài, nghe ngay câu vừa sửa và gán giọng theo người nói.
+**Khi sửa mã**, xem [thứ tự chạy](dub/cli.py) và [xử lý Web](dub/web.py), kiểm thử rồi nghe lại một video ngắn.

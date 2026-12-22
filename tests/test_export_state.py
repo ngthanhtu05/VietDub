@@ -89,6 +89,116 @@ def info(client):
     return project
 
 
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_overflow_keeps_qc_visible_and_blocks_mix(project, monkeypatch, dynamic):
+    w, cfg, run, _, client = project
+    url = "/api/project/demo"
+    before = (w / "out/dubbed.mp4").read_bytes()
+
+    def long_line(self, text, seed, out, temperature=None):
+        write_wav(out, tone(5), 48000)
+        return 5, 0
+
+    client.post(url + "/config", json={"dynamic_timeline": dynamic}).raise_for_status()
+    client.post(url + "/sentences", json={"updates": {"2": "Câu cuối quá dài."}}).raise_for_status()
+    with monkeypatch.context() as patch:
+        patch.setattr(tts.Synth, "_gen", long_line)
+        assert run("--review-qc") == 0
+    p = info(client)
+    assert p["flags"]["export_blocked"] and not p["flags"]["stale"]
+    assert not p["flags"]["has_dubbed"] and not p["flags"]["has_voice_track"]
+    assert p["qc"]["failed"] >= 1 and p["rows"][1]["manual_review"] and p["rows"][1]["has_wav"]
+    assert 2 in client.post(url + "/qc-fix-prompt", json={}).json()["flagged_ids"]
+    assert run("--redo", "mix") == 1
+    assert (w / "out/dubbed.mp4").read_bytes() == before
+    req = read_json(w / "manual/qc_request.json")
+    reply = {"request_id": req["request_id"], "sentences": [{"id": 2, "vi": "Cảm ơn."}]}
+    client.post(url + "/apply-partial", json={"reply_text": json.dumps(reply)}).raise_for_status()
+    assert run() == 0 and info(client)["flags"]["has_dubbed"]
+
+
+@pytest.mark.parametrize("change", ["voice", "text", "wav", "ipa", "timing"])
+def test_stale_qc_rejected_before_writing(project, change):
+    w, cfg, _, _, client = project
+    url = "/api/project/demo"
+    client.post(url + "/qc-fix-prompt", json={"natural": [1]}).raise_for_status()
+    req = read_json(w / "manual/qc_request.json")
+    raw = json.dumps({"request_id": req["request_id"], "sentences": [{"id": 1, "vi": "Lời từ QC cũ."}]})
+    (w / "manual/qc_fix_reply.txt").write_text(raw, encoding="utf8")
+    if change == "wav":
+        write_wav(w / "tts/0001.wav", -tone(1.4), 48000)
+    else:
+        endpoint, data = {
+            "voice": ("config", {"voice": "Trúc Ly"}),
+            "text": ("sentences", {"updates": {"2": "Lời mới."}}),
+            "ipa": ("phonemes", {"phonemes": {"Carbon": "kˈɑːbən"}}),
+            "timing": ("config", {"dynamic_timeline": True}),
+        }[change]
+        client.post(url + "/" + endpoint, json=data).raise_for_status()
+    before = snapshot(w)
+    assert client.post(url + "/apply-partial", json={"reply_text": raw}).status_code == 400
+    assert client.post(url + "/qc-fix-prompt", json={}).status_code == 400
+    for cmd, options in [("fix-qc", ["--apply"]), ("fix-qc", []), ("qc-report", []), ("qc-report", ["--recompute"])]:
+        assert cli.main([cmd, w.name, "--config", str(cfg), *options]) == 1
+    assert snapshot(w) == before
+
+
+def test_mix_change_and_missing_report_allow_recompute(project):
+    w, cfg, _, _, client = project
+    client.post("/api/project/demo/config", json={"original_volume": .23}).raise_for_status()
+    (w / "qc_report.json").unlink()
+    assert cli.main(["qc-report", w.name, "--config", str(cfg), "--recompute"]) == 0
+    assert info(client)["qc"]["total"] == 2
+
+
+def test_rhythm_switch_and_advisory_scan_do_not_force_unrelated_audio(project):
+    w, cfg, run, calls, client = project
+    assert "voice_review" in read_json(w / "qc_report.json")
+    url = "/api/project/demo"
+    client.post(url + "/qc-fix-prompt", json={"natural": [1]}).raise_for_status()
+    req = read_json(w / "manual/qc_request.json")
+    body = {"revision": info(client)["translation_revision"]}
+    client.post(url + "/voice-review", json=body).raise_for_status()
+    assert req["revision"] == translate._qc_revision(w)
+    assert info(client)["flags"]["has_dubbed"]
+    client.post(url + "/config", json={"natural_reading": True}).raise_for_status()
+    assert info(client)["flags"]["next_stage"] == "tts"
+    assert run() == 0 and not calls
+    assert info(client)["flags"]["has_dubbed"]
+    assert cli.main(["qc-report", w.name, "--config", str(cfg), "--recompute"]) == 0
+    assert "voice_review" in read_json(w / "qc_report.json")
+
+
+def test_old_numeric_audio_only_invalidates_affected_sentence(project):
+    w, _, run, calls, client = project
+    client.post("/api/project/demo/sentences", json={"updates": {"1": "Chờ 60s."}}).raise_for_status()
+    assert run() == 0
+    path = w / "tts/index.json"
+    idx = read_json(path)
+    assert idx["1"]["text"] == "Chờ sáu mươi giây."
+    idx["1"].update(text="Chờ sáu mươi.", key="old")
+    write_json(path, idx)
+    assert info(client)["flags"]["dirty_ids"] == [1]
+    calls.clear()
+    assert run() == 0 and calls == ["0001.wav"]
+
+
+def test_previous_index_checks_audio_replaced_after_qc(project):
+    w, _, run, calls, client = project
+    path = w / "tts/index.json"
+    idx = read_json(path)
+    for item in idx.values():
+        item.pop("wav_stamp")
+    write_json(path, idx)
+    assert run() == 0 and not calls
+    path = w / "tts/0002.wav"
+    original = path.stat().st_mtime_ns
+    write_wav(path, -tone(1.4), 48000)
+    assert path.stat().st_mtime_ns > original
+    assert info(client)["flags"]["dirty_ids"] == [2]
+    assert run() == 0 and calls == ["0002.wav"]
+
+
 def test_old_timing_dependencies_reuse_verified_audio_only(project):
     w, cfg, run, calls, client = project
     path = w / "stages.json"

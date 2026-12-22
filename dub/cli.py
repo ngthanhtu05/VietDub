@@ -30,7 +30,7 @@ from typing import Callable
 import yaml
 
 from dub.utils import (WorkLockError, delete_project, fmt_time, log, project_disk_usage, read_json, read_optional_json,
-                       resolve_project_dir, set_ffmpeg, valid_wav, work_lock, write_json)
+                       resolve_project_dir, set_ffmpeg, work_lock, write_json)
 
 ROOT = Path(__file__).resolve().parent.parent
 QC_PAUSE_MARKER = "[VietDub:waiting_qc]"
@@ -78,7 +78,7 @@ def _rel(p: Path, root: Path) -> str:
 # ---------------------------------------------------------------- cấu hình
 
 PROJECT_CFG_KEYS = ("mode", "voice", "original_volume", "background_volume", "weak_background_volume",
-                    "style", "dynamic_timeline", "prosody_enabled")
+                    "style", "dynamic_timeline", "prosody_enabled", "natural_reading")
 
 
 def load_project_config(work: Path) -> dict:
@@ -123,6 +123,11 @@ def apply_project_config(cfg: dict, work: Path, args=None, *, overrides: dict | 
         cfg.setdefault("align", {})["dynamic_timeline"] = proj["dynamic_timeline"]
     if "prosody_enabled" in proj:
         cfg.setdefault("prosody", {})["enabled"] = proj["prosody_enabled"]
+    if "natural_reading" in proj:
+        if proj["natural_reading"]:
+            cfg.setdefault("tts", {})["natural_reading"] = True
+        else:
+            cfg.get("tts", {}).pop("natural_reading", None)
     mix_cfg = cfg.setdefault("mix", {})
     for key in ("original_volume", "background_volume", "weak_background_volume"):
         if proj.get(key) is not None:
@@ -164,6 +169,8 @@ def load_config(path: Path, args) -> dict:
     for key in ("download", "asr", "segment", "translate", "tts", "align", "prosody", "separate", "mix"):
         cfg.setdefault(key, {})
     cfg.setdefault("mode", "long_tieng")
+    if not cfg["tts"].get("natural_reading"):
+        cfg["tts"].pop("natural_reading", None)  # Giữ cache cũ khi tính năng tắt.
     if getattr(args, "mode", None):
         cfg["mode"] = args.mode
     if getattr(args, "voice", None):
@@ -227,7 +234,13 @@ def _tts_fingerprint(cfg: dict) -> dict:
     keys = ("enabled", "adaptive_temperature", "temp_delta_excited", "temp_delta_calm")
     if "contextual" in pr:
         keys += ("contextual",)
-    return {"tts": cfg["tts"], "prosody_temp": {k: pr.get(k) for k in keys}}
+    result = {"tts": cfg["tts"], "prosody_temp": {k: pr.get(k) for k in keys}}
+    if cfg["tts"].get("natural_reading"):
+        from dub.rhythm import VERSION
+        result["rhythm"] = VERSION
+        result["boundaries"] = {k: v for k, v in cfg.get("align", {}).items()
+                                if k.startswith("scene_") or k in ("anchor_pause", "dynamic_timeline")}
+    return result
 
 
 @lru_cache(maxsize=128)
@@ -294,8 +307,16 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
 
     t = cfg["tts"]
     pr = cfg.get("prosody") or {}
+    align_fingerprint = {"align": cfg["align"], "tts": t, "prosody": pr}
+    from dub import emphasis
+    if t.get("natural_reading") or any(r.get("emphasis") for r in read_optional_json(work / "translated.json", [])):
+        align_fingerprint["emphasis"] = emphasis.VERSION
+    if t.get("natural_reading"):
+        from dub.rhythm import VERSION
+        align_fingerprint["rhythm"] = VERSION
     mode = cfg["mode"]
-    tts_dict_files = [ROOT / translate.IPA_FILE, work / "phonemes.json"]
+    from dub import bilingual
+    tts_dict_files = [ROOT / translate.IPA_FILE, work / "phonemes.json", Path(bilingual.__file__)]
     spoken = [work / "shortened.json"] if (work / "shortened.json").is_file() else []
     stems = [work / "stems" / "vocals.wav", work / "stems" / "no_vocals.wav"]
     asr_inputs = [work / "audio.wav"]
@@ -334,7 +355,7 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
               lambda: tts.run(work, t, ROOT, cfg_prosody=pr, cfg_align=cfg["align"])),
         Stage("align", [work / "translated.json", work / "tts" / "index.json", work / "meta.json",
                         *spoken, *vad_inputs, *timing_inputs],
-              [work / "timeline.json", work / "qc_report.json"], {"align": cfg["align"], "tts": t, "prosody": pr},
+              [work / "timeline.json", work / "qc_report.json"], align_fingerprint,
               lambda: align.run(work, cfg["align"], t, ROOT, cfg_prosody=pr)),
         Stage("mix", [work / "timeline.json", work / "video.mp4", work / "audio.wav", work / "translated.json"]
               + (stems[1:] if mode == "long_tieng" else []),
@@ -349,22 +370,37 @@ def build_stages(source: str, work: Path, cfg: dict) -> list[Stage]:
 def tts_changes(work: Path, cfg: dict, rows: list[dict], *, check_keys: bool = False) -> set[int]:
     """Kiểm tra WAV mà không nạp mô hình. Khóa chỉ tính các mục IPA dùng trong từng câu."""
     from dub import tts
+    from dub.vad import with_pauses
 
-    index = read_optional_json(work / "tts/index.json", {})
+    index_path = work / "tts/index.json"
+    index = read_optional_json(index_path, {})
+    index_time = index_path.stat().st_mtime_ns if index else 0
+    short = read_optional_json(work / "shortened.json", {})
+    if cfg["tts"].get("natural_reading") or check_keys:
+        rows = with_pauses(work, rows)
     changed = set()
     for row in rows:
         sid = row["id"]
         item = index.get(str(sid), {})
+        # Các dự án cũ chưa ghi phiên bản chuẩn hóa số. Chỉ đọc lại câu thực sự đổi.
+        spoken = tts.speech_input(row, short, cfg["tts"])
+        if any(c.isdecimal() for c in spoken) and item.get("text") != tts.normalize_bilingual(spoken):
+            changed.add(sid)
         if (not tts.qc_complete(item, cfg["tts"].get("qc", {}))
-                or not valid_wav(work / "tts" / f"{sid:04d}.wav", item.get("duration", 0))):
+                or not tts.current_wav(work / "tts" / f"{sid:04d}.wav", item, index_time)):
             changed.add(sid)
     if check_keys:
         synth = tts.Synth(cfg["tts"], ROOT, work)
         pr = cfg.get("prosody", {})
         segments = {}
         if pr and pr.get("enabled", True) and pr.get("adaptive_temperature", True):
-            segments = read_optional_json(work / "prosody.json", {}).get("segments", {})
-        short = read_optional_json(work / "shortened.json", {})
+            saved = read_optional_json(work / "prosody.json", {})
+            segments = saved.get("segments", {})
+            if cfg["tts"].get("natural_reading") or saved.get("sig", {}).get("natural_reading"):
+                from dub.timeline import prepare_timing_rows
+                prepared = prepare_timing_rows(work, rows, cfg["align"], save=False, cached_only=True)
+                segments = tts.prosody_segments(work, prepared, short, cfg["tts"], pr,
+                                                 save=False, cached_only=True) or segments
         for job in tts.build_jobs(synth, rows, short, segments):
             item = index.get(str(job["id"]), {})
             if (item.get("key") != synth._key(job["text"], 1.0, job.get("temperature"))
@@ -413,13 +449,13 @@ def stage_problem(stage: Stage, work: Path, cfg: dict, stored: dict | None,
         if reason and stamp["config"] == stored.get("config"):
             def without_ipa(s):
                 return {k: v for k, v in s.get("inputs", {}).items()
-                        if Path(k).name not in ("phonemes.json", "phonemes_en.csv")}
+                        if Path(k).name not in ("phonemes.json", "phonemes_en.csv", "bilingual.py")}
             if without_ipa(stamp) == without_ipa(stored):
                 reason = ""
     elif stage.name == "align" and (not reason or legacy_timing):
         try:
             sync.validate_timeline(work, read_json(work / "translated.json"), read_json(work / "timeline.json"),
-                                   float(read_json(work / "meta.json")["duration"]))
+                                   float(read_json(work / "meta.json")["duration"]), True)
             reason = ""
         except (ValueError, KeyError, OSError) as exc:
             reason = str(exc)
@@ -555,7 +591,7 @@ def _run_pipeline_locked(args, cfg: dict, work_root: Path, work: Path) -> int:
                 if os.environ.get("VIETDUB_STUDIO") == "1":
                     print(QC_PAUSE_MARKER, flush=True)
                 log.info('Tạm dừng trước khi trộn. Còn %d câu cần biên tập. Chạy python -m dub fix-qc "%s" --clip '
-                         'hoặc python -m dub "%s" để xuất luôn.', fixes["count"], work.name, work.name)
+                         'để sửa lời. Chỉ có thể xuất khi lời đọc nằm trong thời lượng video.', fixes["count"], work.name)
                 return 0
         if stage.name == "asr":
             if cfg["asr"].get("use_vocals", True):
@@ -989,6 +1025,8 @@ def _qc_report(args, cfg: dict, work: Path, *, cached: bool) -> int:
         log.error("Chưa có dữ liệu timeline/bản dịch tại %s. Hãy chạy pipeline ít nhất tới khâu align.", work)
         return 1
     rows = read_json(tr_path)
+    from dub.sync import require_current_qc
+    require_current_qc(work, cfg, recompute=not cached)
     by_id = {r["id"]: r for r in rows}
     if cached:
         report = read_json(qc_path)
@@ -1005,9 +1043,12 @@ def _qc_report(args, cfg: dict, work: Path, *, cached: bool) -> int:
         shortened = read_json(short_path) if short_path.is_file() else {}
         spoken = [{**r, "vi": effective_text(r, shortened)} for r in rows]
         meta = read_json(work / "meta.json") if (work / "meta.json").is_file() else {}
-        report = evaluate_timeline(tl, with_pauses(work, spoken), tts_index=idx, cfg_qc=qc_cfg,
+        spoken = with_pauses(work, spoken)
+        report = evaluate_timeline(tl, spoken, tts_index=idx, cfg_qc=qc_cfg,
                                    cfg_tts_qc=cfg["tts"].get("qc"), cfg_pause=pause_cfg,
                                    video_duration=float(meta.get("duration") or 0))
+        from dub.voice_review import review
+        report["voice_review"] = review(work, tl, spoken, idx, cfg.get("prosody"))
         write_json(qc_path, report)
         if not (work / "manual/qc_request.json").exists():
             from dub.translate import export_qc_fix_prompt
@@ -1034,6 +1075,7 @@ def _qc_report(args, cfg: dict, work: Path, *, cached: bool) -> int:
 
 
 def cmd_fix_qc(args) -> int:
+    from dub.sync import require_current_qc
     from dub.translate import apply_partial_reply, export_qc_fix_prompt
 
     cfg, work = _command_project(args)
@@ -1045,6 +1087,7 @@ def cmd_fix_qc(args) -> int:
         try:
             with _project_lock(work, args.source):
                 apply_project_config(cfg, work, args, persist=False)
+                require_current_qc(work, cfg)
                 res = apply_partial_reply(work, ROOT, reply_p.read_text(encoding="utf-8-sig"), tts_cfg=cfg["tts"])
         except (WorkLockError, FileNotFoundError, ValueError) as exc:
             log.error("%s", exc)
@@ -1071,6 +1114,7 @@ def cmd_fix_qc(args) -> int:
     try:
         with _project_lock(work, args.source):
             apply_project_config(cfg, work, args, persist=False)
+            require_current_qc(work, cfg)
             res = export_qc_fix_prompt(work, ROOT, align_cfg=cfg["align"],
                                        content_ids=getattr(args, "content", ()),
                                        natural_ids=getattr(args, "natural", ()),

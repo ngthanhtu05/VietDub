@@ -7,6 +7,7 @@ import math
 import re
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -73,30 +74,36 @@ def subtitle_entries(timeline: list[dict], rows: dict, spoken: dict) -> list[tup
     return out
 
 
+def subtitle_cues(subs: list[tuple], rows: dict, cfg: dict, ids=None) -> dict:
+    """Dùng cùng bộ khung cho Studio và bản xuất. Gắn ID trước khi chia từng câu."""
+    from dub.subtitles import split_bilingual_cue, split_cue
+
+    width = int(cfg.get("subtitle_max_chars", 42))
+    lines = int(cfg.get("subtitle_max_lines", 2))
+    minimum = float(cfg.get("subtitle_min_duration", 1.2))
+    wrap = bool(cfg.get("subtitle_wrap_bilingual_overflow", False))
+    result = {"vi": [], "song_ngu": [], "en": []}
+    if ids is None:
+        ids = [None] * len(subs)
+    for sid, (start, end, vi, en, speech_end) in zip(ids, subs, strict=True):
+        for a, b, text in split_cue(start, end, vi, width, lines, minimum, speech_end=speech_end):
+            result["vi"].append((sid, a, b, text))
+        for a, b, v, e in split_bilingual_cue(start, end, vi, en, width, 1, minimum,
+                                              speech_end=speech_end, wrap_overflow=wrap):
+            result["song_ngu"].append((sid, a, b, f"{v}\n{e}" if e else v))
+    for sid, row in sorted(rows.items(), key=lambda pair: pair[1]["start"]):
+        for a, b, text in split_cue(row["start"], row["end"], row["en"], width, lines, minimum):
+            result["en"].append((sid, a, b, text))
+    return result
+
+
 def write_subtitle_files(out: Path, subs: list[tuple], rows: dict, cfg: dict) -> None:
     """Ghi vi.srt, song_ngu.srt và en.srt; câu dài được tách thành nhiều phụ đề ngắn dễ đọc.
 
     vi.srt / en.srt: tối đa subtitle_max_lines dòng. Song ngữ dùng một dòng mỗi thứ tiếng.
     Nếu thiếu thời gian hoặc có từ quá dài, giữ nguyên chữ và cho phép dòng dài hơn."""
-    from dub.subtitles import split_bilingual_cue, split_cue
-
-    max_chars = int(cfg.get("subtitle_max_chars", 42))
-    max_lines = int(cfg.get("subtitle_max_lines", 2))
-    min_dur = float(cfg.get("subtitle_min_duration", 1.2))
-    wrap_overflow = bool(cfg.get("subtitle_wrap_bilingual_overflow", False))
-    vi_cues: list[tuple[float, float, str]] = []
-    bi_cues: list[tuple[float, float, str]] = []
-    for start, end, vi, en, speech_end in subs:
-        vi_cues += split_cue(start, end, vi, max_chars, max_lines, min_dur, speech_end=speech_end)
-        bi_cues += [(a, b, f"{v}\n{e}" if e else v)
-                    for a, b, v, e in split_bilingual_cue(start, end, vi, en, max_chars, 1, min_dur,
-                                                          speech_end=speech_end, wrap_overflow=wrap_overflow)]
-    en_cues: list[tuple[float, float, str]] = []
-    for r in sorted(rows.values(), key=lambda r: r["start"]):
-        en_cues += split_cue(r["start"], r["end"], r["en"], max_chars, max_lines, min_dur)
-    write_srt(out / "vi.srt", vi_cues)
-    write_srt(out / "song_ngu.srt", bi_cues)
-    write_srt(out / "en.srt", en_cues)
+    for name, cues in subtitle_cues(subs, rows, cfg).items():
+        write_srt(out / f"{name}.srt", [(a, b, text) for _, a, b, text in cues])
 
 
 def auto_bg_gain(bg_rms_db: float, target_db: float = -24.0, min_active_db: float = -34.0) -> float:
@@ -175,22 +182,16 @@ def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None,
     )
 
 
-def background_level(bg_path: Path, cfg: dict) -> tuple[float | None, dict]:
-    """Âm lượng nhạc nền chế độ lồng tiếng và cấu hình trộn thực tế; dùng chung cho xuất MP4 và nghe thử trên Web.
-
-    Trả về (bg_vol_override, cfg hiệu lực). bg_vol_override là None khi tắt normalize_background."""
-    if not cfg.get("normalize_background", True):
-        return None, cfg
+@lru_cache(maxsize=32)
+def _background_stats(bg_path: Path, size_bytes: int, modified_ns: int, min_active: float,
+                      duck: bool) -> tuple[float, bool]:
+    """Chỉ giữ số đo nhỏ trong RAM khi người dùng thay đổi thanh âm lượng."""
     bg_wav, sr = read_wav(bg_path)
     # Demucs có thể để lại độ lệch DC lớn trên nền. Không tính phần này như tiếng nhạc.
     if bg_wav.size:
         bg_wav -= bg_wav.mean(dtype=np.float64)
     bg_rms = rms_db(bg_wav)
-    target_db = float(cfg.get("background_target_db", -24.0))
-    min_active = float(cfg.get("background_min_active_db", -34.0))
-    gain = auto_bg_gain(bg_rms, target_db=target_db, min_active_db=min_active)
-    bg_vol = float(cfg.get("background_volume", 1.0)) * gain
-    if bg_rms < min_active and cfg.get("duck_background", True):
+    if bg_rms < min_active and duck:
         # Nền hiện trường có tiếng động rõ từng đợt. Tránh hạ cả đoạn như tiếng phòng
         # đều đều hoặc dìm thêm khi giọng Việt vang lên.
         size = max(1, sr // 4)
@@ -201,7 +202,24 @@ def background_level(bg_path: Path, cfg: dict) -> tuple[float | None, dict]:
             quiet, active = np.percentile(levels, [10, 90])
             if active >= min_active and active - quiet >= 3:
                 log.debug("Giữ tiếng môi trường (RMS %.1f dBFS, phân vị 90%% %.1f dBFS).", bg_rms, active)
-                return bg_vol, {**cfg, "duck_background": False}
+                return bg_rms, True
+    return bg_rms, False
+
+
+def background_level(bg_path: Path, cfg: dict) -> tuple[float | None, dict]:
+    """Dùng chung mức nền cho nghe thử và xuất MP4."""
+    if not cfg.get("normalize_background", True):
+        return None, cfg
+    target_db = float(cfg.get("background_target_db", -24.0))
+    min_active = float(cfg.get("background_min_active_db", -34.0))
+    duck = bool(cfg.get("duck_background", True))
+    st = bg_path.stat()
+    bg_rms, ambient = _background_stats(bg_path.resolve(), st.st_size, st.st_mtime_ns, min_active, duck)
+    gain = auto_bg_gain(bg_rms, target_db=target_db, min_active_db=min_active)
+    bg_vol = float(cfg.get("background_volume", 1.0)) * gain
+    if ambient:
+        return bg_vol, {**cfg, "duck_background": False}
+    if bg_rms < min_active and duck:
         # Video chỉ có nền phòng yếu (không có nhạc rõ): giảm nhẹ nền phòng tránh lạo xạo và bỏ ducking phập phồng
         bg_vol *= float(cfg.get("weak_background_volume", WEAK_BACKGROUND_VOLUME))
         log.debug("Nền phòng yếu (RMS=%.1f dBFS < %.1f): đặt âm lượng %.2f, bỏ ducking tránh phập phồng.",

@@ -14,6 +14,7 @@ translate:
     preset: auto  # auto, technical_explainer, tutorial, ted_talk, podcast, lecture, interview, conference_talk
 
 tts:
+  natural_reading: false  # Ngắt theo ý và nối ngữ điệu. Có thể thử riêng trong Biên tập.
   vieneu:
     voice: "Hải Đăng"  # Xem các giọng bằng python -m dub voices
   qc:

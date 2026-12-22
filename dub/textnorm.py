@@ -15,7 +15,7 @@ UNITS = [
     ("fps", "khung hình trên giây"), ("°C", "độ xê"), ("°F", "độ ép"), ("°", "độ"),
     ("km²", "ki lô mét vuông"), ("m²", "mét vuông"), ("m2", "mét vuông"), ("m³", "mét khối"),
     ("km", "ki lô mét"), ("kg", "ki lô gam"), ("mg", "mi li gam"), ("ml", "mi li lít"), ("cm", "xen ti mét"),
-    ("mm", "mi li mét"), ("ms", "mi li giây"), ("kW", "ki lô oát"), ("kWh", "ki lô oát giờ"),
+    ("mm", "mi li mét"), ("ms", "mi li giây"), ("min", "phút"), ("kW", "ki lô oát"), ("kWh", "ki lô oát giờ"),
     ("g", "gam"), ("m", "mét"), ("l", "lít"), ("W", "oát"), ("V", "vôn"), ("h", "giờ"), ("s", "giây"),
     ("K", "ca"), ("x", "lần"),
 ]
@@ -26,6 +26,7 @@ SCALES = {"k": "nghìn", "K": "nghìn", "nghìn": "nghìn", "ngàn": "nghìn", "
           "million": "triệu", "billion": "tỷ", "M": "triệu", "B": "tỷ"}
 
 NUM = r"\d+(?:[.,]\d+)*"
+UNIT_PATTERN = "|".join(sorted((re.escape(unit) for unit, _ in UNITS), key=len, reverse=True))
 
 
 # ---------------------------------------------------------------- đọc số
@@ -77,23 +78,45 @@ def read_digits(s: str) -> str:
     return " ".join(DIGITS[int(d)] for d in s if d.isdigit())
 
 
-def read_number(token: str) -> str:
-    """Đọc một chuỗi số có thể chứa dấu phân cách nghìn hoặc thập phân (kiểu Việt hoặc kiểu Anh)."""
+def number_parts(token: str, vietnamese: bool | None = None) -> tuple[str, str]:
+    """Tách phần nguyên và thập phân cho cả đối chiếu nghĩa và lời đọc."""
     seps = set(re.findall(r"[.,]", token))
-    int_part, frac = token, ""
     if len(seps) == 2:  # 1.234,5 hoặc 1,234.5: dấu cuối cùng là dấu thập phân
         last = max(token.rfind("."), token.rfind(","))
-        int_part, frac = token[:last], token[last + 1:]
-        int_part = re.sub(r"[.,]", "", int_part)
-    elif len(seps) == 1:
-        if re.fullmatch(r"[1-9]\d{0,2}(?:[.,]\d{3})+", token):  # nhóm nghìn: 1.000, 10,000 (không bắt đầu bằng 0)
-            int_part = re.sub(r"[.,]", "", token)
-        else:
-            parts = re.split(r"[.,]", token)
-            if len(parts) == 2:
-                int_part, frac = parts
-            else:  # chuỗi lạ như 1.2.3: đọc từng phần
-                return " chấm ".join(read_number(p) for p in parts)
+        return re.sub(r"[.,]", "", token[:last]), token[last + 1:]
+    if seps:
+        sep = seps.pop()
+        if (re.fullmatch(r"[1-9]\d{0,2}(?:[.,]\d{3})+", token)
+                and (token.count(sep) > 1 or vietnamese is None or sep == ("." if vietnamese else ","))):
+            return token.replace(sep, ""), ""
+        if token.count(sep) == 1:
+            whole, frac = token.split(sep)
+            return whole, frac
+    return token, ""
+
+
+def localize_numbers(vi: str, en: str) -> str:
+    """Số có ba chữ số sau dấu phân cách được chép nguyên từ tiếng Anh."""
+    if not en or not re.search(r"\d[.,]\d{3}", vi):
+        return vi
+    pattern = r"(?<![\w.,])([1-9]\d{0,2})([.,])(\d{3})(?!\d|[.,]\d)"
+    copied = {m[0] for m in re.finditer(pattern, en)}
+
+    def convert(m):
+        if m[0] not in copied:
+            return m[0]
+        return m[1] + ("," if m[2] == "." else "") + m[3]
+
+    return re.sub(pattern, convert, vi)
+
+
+def read_number(token: str, *, vietnamese: bool | None = None) -> str:
+    """Khi chưa biết ngôn ngữ, giữ tương thích với cả hai kiểu nhóm nghìn."""
+    if token.startswith(("-", "−")):
+        return "âm " + read_number(token[1:], vietnamese=vietnamese)
+    int_part, frac = number_parts(token, vietnamese)
+    if not int_part.isdecimal():  # phiên bản như 1.2.3
+        return " chấm ".join(read_number(p) for p in re.split(r"[.,]", token))
     if len(int_part) > 1 and int_part.startswith("0"):
         text = read_digits(int_part)
     elif len(int_part) > 15:
@@ -138,6 +161,9 @@ def split_camel_case(text: str) -> str:
 
 
 def expand_numbers(text: str) -> str:
+    def number(token: str) -> str:
+        return read_number(token, vietnamese=True)
+
     # thứ 1, thứ 4
     text = re.sub(r"\bthứ\s+1\b", "thứ nhất", text, flags=re.IGNORECASE)
     text = re.sub(r"\bthứ\s+4\b", "thứ tư", text, flags=re.IGNORECASE)
@@ -149,34 +175,43 @@ def expand_numbers(text: str) -> str:
         flags=re.IGNORECASE,
     )
     # thập niên: 1990s, 2000s, 80s (tránh dính đơn vị "s" = giây)
-    text = re.sub(r"(?<![\w])((?:19|20)\d0|[5-9]0)s(?![\w])", lambda m: read_int(int(m.group(1))), text)
+    text = re.sub(r"\b(thập niên|thập kỷ|những năm|đầu những năm|cuối những năm)\s+(\d{1,3}0)s\b",
+                  lambda m: m[1] + " " + read_int(int(m[2])), text, flags=re.I)
+    text = re.sub(r"\b((?:19|20)\d0)s\b", lambda m: read_int(int(m[1])), text)
     # giờ:phút
     text = re.sub(r"\b(\d{1,2}):(\d{2})\b",
                   lambda m: f"{read_int(int(m.group(1)))} giờ" + ("" if m.group(2) == "00"
                                                                   else f" {read_int(int(m.group(2)))}"), text)
+    # Xử lý khoảng và dấu âm trước khi thay số kèm đơn vị thành chữ.
+    text = text.replace("−", "-")
+    text = re.sub(r"(?<=\d)(\s*(?:%|" + UNIT_PATTERN + r"))?\s*[-–—]\s*(?=-?\d)", r"\1 đến ", text)
+    text = re.sub(r"(?<=[A-Za-z])-(?=\d)", " ", text)
+    text = re.sub(r"([$€£¥])-(?=\d)", r"âm \1", text)
+    text = re.sub(r"(?<!\w)-\s*(?=[$€£¥]?\d)", "âm ", text)
+    # Giữ ngày tháng và đường dẫn, chỉ đọc phân số độc lập.
+    def fraction(m: re.Match) -> str:
+        denominator = "tư" if m[2] == "4" else number(m[2])
+        unit = " " + dict(UNITS)[m[3]] if m[3] else ""
+        return f"{number(m[1])} phần {denominator}{unit}"
+
+    text = re.sub(r"(?<![\w/])(\d+)\s*/\s*([1-9]\d*)(?:\s?(" + UNIT_PATTERN + r"))?(?![\w/])",
+                  fraction, text)
     # tiền tệ đứng trước: $5, $5 triệu, $3.5M
     scale_re = "|".join(sorted(map(re.escape, SCALES), key=len, reverse=True))
     for sym, name in CURRENCY_BEFORE.items():
         text = re.sub(re.escape(sym) + r"\s?(" + NUM + r")(?:\s?(" + scale_re + r")(?![\w]))?",
-                      lambda m, name=name: f"{read_number(m.group(1))}"
+                      lambda m, name=name: f"{number(m.group(1))}"
                       + (f" {SCALES[m.group(2)]}" if m.group(2) else "") + f" {name}", text)
     # tiền tệ đứng sau
     cur_re = "|".join(sorted(map(re.escape, CURRENCY_AFTER), key=len, reverse=True))
     text = re.sub(r"(" + NUM + r")\s?(" + cur_re + r")(?![\w])",
-                  lambda m: f"{read_number(m.group(1))} {CURRENCY_AFTER[m.group(2)]}", text)
+                  lambda m: f"{number(m.group(1))} {CURRENCY_AFTER[m.group(2)]}", text)
     # phần trăm
-    text = re.sub(r"(" + NUM + r")\s?%", lambda m: f"{read_number(m.group(1))} phần trăm", text)
-    # khoảng: 5-10, 5–10
-    text = re.sub(r"(?<![\w.,])(" + NUM + r")\s?[-–]\s?(" + NUM + r")(?![\w])",
-                  lambda m: f"{m.group(1)} đến {m.group(2)}", text)
-    # tách gạch nối giữa chữ và số (vd GPT-4o -> GPT 4o, Llama-3.1 -> Llama 3.1)
-    text = re.sub(r"(?<=[A-Za-z])-(?=\d)", " ", text)
-    # số âm
-    text = re.sub(r"(?<![\w.,])-(\d)", r"âm \1", text)
+    text = re.sub(r"(" + NUM + r")\s?%", lambda m: f"{number(m.group(1))} phần trăm", text)
     # đơn vị
     for unit, name in UNITS:
         text = re.sub(r"(?<![A-Za-z])(" + NUM + r")\s?" + re.escape(unit) + r"(?![\w])",
-                      lambda m, name=name: f"{read_number(m.group(1))} {name}", text)
+                      lambda m, name=name: f"{number(m.group(1))} {name}", text)
     # x2 -> nhân hai
     text = re.sub(r"(?<![\w])x(\d+)\b", lambda m: f"nhân {read_number(m.group(1))}", text)
     # còn lại: mọi con số (chèn khoảng trắng nếu số dính sát chữ như Web3, MP4, 5G, 3D, GPT 4o, H2O)
@@ -184,7 +219,7 @@ def expand_numbers(text: str) -> str:
         s, e = m.start(), m.end()
         pre = " " if s > 0 and text[s - 1].isalpha() else ""
         post = " " if e < len(text) and text[e].isalpha() else ""
-        return pre + read_number(m.group(0)) + post
+        return pre + number(m.group(0)) + post
 
     text = re.sub(NUM, _repl_num, text)
     return text
@@ -216,6 +251,7 @@ def _normalize_text(text: str) -> str:
 
 
 BILINGUAL_PRE_FIXES = [
+    (r"\bASP\.NET\b", "ASP dot NET"),
     (r"(?<!\w)\.NET\b", "dot NET"),
     (r"\bVSCode\b", "VS Code"),
     (r"\bNext\.js\b", "Next JS"),
@@ -286,6 +322,9 @@ def normalize_bilingual(text: str, *, legacy_allcaps: bool = False) -> str:
     masked = EMOTION_CUES_RE.sub(_stash, text)
     for pat, rep in BILINGUAL_PRE_FIXES:
         masked = re.sub(pat, rep, masked, flags=re.IGNORECASE)
+    # Tên miền là một cụm đọc. Không để dấu chấm bị nhận thành cuối câu.
+    masked = re.sub(r"\b([A-Za-z][A-Za-z0-9-]*)\.(com|net|org|dev|io|ai|edu|vn|app)\b",
+                    r"\1 dot \2", masked, flags=re.I)
     masked = _fix_bilingual_extensions(masked)
     if not legacy_allcaps:
         masked = _fix_bilingual_allcaps(masked)

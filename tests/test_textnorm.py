@@ -34,6 +34,50 @@ def test_normalize_units_and_currency():
     assert normalize_bilingual("Đây là lần thứ 4") == "Đây là lần thứ tư"
 
 
+@pytest.mark.parametrize("text,spoken", [
+    ("Mất 1,234 giây.", "Mất một phẩy hai ba bốn giây."),
+    ("-5% và −5 USD", "âm năm phần trăm và âm năm đô la"),
+    ("-$5 và $-5", "âm năm đô la và âm năm đô la"),
+    ("5-10%", "năm đến mười phần trăm"),
+    ("5%–10%", "năm phần trăm đến mười phần trăm"),
+    ("-5–-2°C", "âm năm đến âm hai độ xê"),
+    ("50-60s", "năm mươi đến sáu mươi giây"),
+    ("thập niên 60s", "thập niên sáu mươi"),
+    ("1/2 và 3/4", "một phần hai và ba phần tư"),
+    ("1/2 kg", "một phần hai ki lô gam"),
+    ("3/4GB", "ba phần tư gi ga bai"),
+    ("5kg-10kg", "năm ki lô gam đến mười ki lô gam"),
+    ("-1,234 GB", "âm một phẩy hai ba bốn gi ga bai"),
+])
+def test_spoken_numbers(text, spoken):
+    assert normalize_bilingual(text) == spoken
+
+
+@pytest.mark.parametrize("en,vi,spoken", [
+    ("1.234 seconds", "1,234 giây", "một phẩy hai ba bốn giây"),
+    ("1.234 seconds", "1.234 giây", "một phẩy hai ba bốn giây"),
+    ("1,234 seconds", "1,234 giây", "một nghìn hai trăm ba mươi tư giây"),
+    ("1,234 seconds", "1.234 giây", "một nghìn hai trăm ba mươi tư giây"),
+    ("-1.234 GB", "-1,234 GB", "âm một phẩy hai ba bốn gi ga bai"),
+])
+def test_fidelity_and_tts_use_same_precision(en, vi, spoken):
+    from dub import fidelity, tts
+
+    row = dict(id=1, en=en, vi=vi)
+    assert not fidelity.check(en, vi)
+    assert normalize_bilingual(tts.speech_input(row, {})) == spoken
+    assert tts.effective_text(row, {}) == vi
+
+
+def test_fraction_meaning_and_unusual_groups():
+    from dub import fidelity
+
+    assert fidelity.check("Use 1/2.", "Dùng 2/1.")
+    assert not fidelity.check("Use 0.5 GB.", "Dùng 1/2 GB.")
+    assert not fidelity.check("It takes 5-10 seconds.", "Mất 5–10 giây.")
+    assert not fidelity.check("0,000,000 USD", "0 USD")
+
+
 def test_acronyms_and_bilingual_normalization():
     assert normalize_bilingual("GPU của Nvidia") == "GPU của Nvidia"
     assert normalize_bilingual("AI rất mạnh") == "AI rất mạnh"

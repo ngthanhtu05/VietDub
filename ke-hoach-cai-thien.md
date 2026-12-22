@@ -1,6 +1,6 @@
 # Kế hoạch cải thiện VietDub
 
-Mốc rà soát ban đầu là `2e6fc8a`. **Đợt 1, 2 và 3 đã triển khai và kiểm thử.** Đợt 4 vẫn là đề xuất. Phần căn cứ ghi lại hiện trạng trước khi sửa.
+Mốc rà soát ban đầu là `2e6fc8a`. **Cả bốn đợt đã triển khai và kiểm thử.** Phần căn cứ ghi lại hiện trạng trước khi sửa.
 
 **Ưu tiên đầu tiên là giữ đúng video, giữ lời đã sửa và phát đúng bản vừa xuất.** Khi ba điều này ổn định, người biên tập có thể tin vào cảnh báo QC, nghe thử và dựng lại từng phần.
 
@@ -134,17 +134,23 @@ Trước đợt 3, hai prompt ② đã lưu dài khoảng 33–34 nghìn ký t�
 
 ## Đợt 4 · Nghe thử và phụ đề
 
+Đã bổ sung [21 ca kiểm thử](tests/test_editor_tools.py) cho nghe thử, phụ đề, lịch sử chỉnh sửa và số đo nền. Toàn bộ 423 kiểm thử đạt. Đã kiểm tra Studio ở 390 và 1.440 px, bao gồm hoàn tác bản nháp, xem phiên bản trước, khôi phục, nghe câu kề và chuyển từ khung phụ đề về câu cần sửa.
+
+Trên RTX 3050 Laptop 4 GB, khi thay lời câu 28 trên bản sao tạm của video Docker, hai WAV liền kề được dùng lại. Bản thử tạo một WAV mới trong 19,4 giây, nghe lại cùng nội dung mất 0,23 giây. Các mốc này chỉ áp dụng cho lần thử trên máy này. Kích thước và thời điểm sửa các tệp dự án thử giữ nguyên. Đã nghe thêm các cụm có câu mượn nhịp 19 và mốc chuyển cảnh gần câu 58. Xem [cách so sánh và khôi phục](so-tay.md#nghe-và-so-sánh-lời-vừa-sửa).
+
+Ba bản xem trước khớp toàn văn, cách ngắt và thời gian của 129 khung Việt, 236 khung song ngữ và 129 khung Anh đã xuất trên video này. Có 3 khung song ngữ vượt chiều rộng và một khung ngắn ở mỗi bản. Các cảnh báo chỉ dùng để biên tập.
+
 ### 10. Nghe bản sửa trước khi dựng cả video
 
-- [ ] Dùng lại chuẩn hóa, IPA, giọng và ngữ điệu hiện hành của [tts.py](dub/tts.py). Tách WAV thử khỏi chỉ mục TTS chính. Ghi rõ câu nào đang nghe là bản thử, bản đã lưu hay bản đã căn.
-- [ ] Cho nghe thêm câu trước và sau. Với nghe thử bộ trộn, kiểm tra trạng thái giọng trước khi gọi FFmpeg, dùng lại số đo nền khi tệp chưa đổi và nêu rõ nếu âm lượng thử chỉ gần đúng.
+- [x] Dùng lại chuẩn hóa, IPA, giọng và ngữ điệu hiện hành của [tts.py](dub/tts.py). Tách WAV thử khỏi chỉ mục TTS chính. Ghi rõ câu nào đang nghe là bản thử, bản đã lưu hay bản đã căn.
+- [x] Cho nghe thêm câu trước và sau. Với nghe thử bộ trộn, kiểm tra trạng thái giọng trước khi gọi FFmpeg, dùng lại số đo nền khi tệp chưa đổi và nêu rõ nếu âm lượng thử chỉ gần đúng.
 
 **Nghiệm thu** trên GPU 4 GB với câu chứa tên riêng, số, câu sát chuyển cảnh và câu mượn nhịp. Đo thời gian chờ lần đầu và lần sau. Hủy nghe thử phải giữ nguyên WAV chính, QC, yêu cầu ③ và MP4.
 
 ### 11. Rà phụ đề trước khi xuất
 
-- [ ] Báo ID và mốc các khung vượt chiều rộng, khung nguồn quá ngắn hoặc mốc chồng nhau. Cho xem trước cách xuống dòng Việt và song ngữ bằng chính hàm xuất SRT.
-- [ ] Giữ cách chia hiện tại trong đợt đầu. Nếu sau này đổi quy tắc, tăng `LAYOUT_VERSION` và chỉ làm mới khâu trộn.
+- [x] Báo ID và mốc các khung vượt chiều rộng, khung nguồn quá ngắn hoặc mốc chồng nhau. Cho xem trước cách xuống dòng Việt và song ngữ bằng chính hàm xuất SRT.
+- [x] Giữ cách chia hiện tại trong đợt đầu. Nếu sau này đổi quy tắc, tăng `LAYOUT_VERSION` và chỉ làm mới khâu trộn.
 
 **Nghiệm thu** bằng cách so lại toàn văn, thứ tự, mốc đầu cuối, thời lượng, số dòng và ranh giới cụm từ trên ba SRT. Tách câu nguồn vốn ngắn khỏi khung bị chia quá ngắn.
 

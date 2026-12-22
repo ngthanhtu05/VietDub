@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from decimal import Decimal
 
-from dub.textnorm import read_int
+from dub.textnorm import localize_numbers, number_parts, read_int
 
 _SCALES = {"thousand": 1000, "nghìn": 1000, "ngàn": 1000, "million": 10**6, "triệu": 10**6,
            "billion": 10**9, "tỷ": 10**9, "tỉ": 10**9, "trillion": 10**12}
@@ -21,7 +21,7 @@ _SMALL = {s: i for i, s in enumerate((
     "fifteen sixteen seventeen eighteen nineteen twenty").split())}
 _SMALL.update({read_int(i): i for i in range(21)})
 _NUMBER = re.compile(
-    r"(?<![\w.])(?P<currency>\$)?(?P<num>-?\d+(?:[.,]\d+)*|" +
+    r"(?<![\w.])(?P<currency>\$)?(?P<num>-?\d+\s*/\s*[1-9]\d*(?![\d/])|-?\d+(?:[.,]\d+)*|" +
     "(?:" + "|".join(sorted(_SMALL, key=len, reverse=True)) + r")\b)"
     r"(?:\s+(?P<scale>" + "|".join(_SCALES) + r")\b)?"
     r"(?:\s*(?P<unit>" + "|".join(_UNITS.values()) + r")(?!\w))?(?!\w)", re.I,
@@ -31,18 +31,19 @@ _NUMBER = re.compile(
 def _value(token: str, vietnamese: bool) -> Decimal:
     if token in _SMALL:
         return Decimal(_SMALL[token])
-    sep = "." if vietnamese else ","
-    if "." in token and "," in token:
-        sep = "," if token.rfind(".") > token.rfind(",") else "."
-        return Decimal(token.replace(sep, "").replace(",", "."))
-    if token.count(".") + token.count(",") > 1 or re.fullmatch(r"-?[1-9]\d{0,2}" + re.escape(sep) + r"\d{3}", token):
-        return Decimal(token.replace(".", "").replace(",", ""))
-    return Decimal(token.replace(",", "."))
+    if "/" in token:
+        a, b = token.split("/")
+        return Decimal(a) / Decimal(b)
+    whole, frac = number_parts(token.removeprefix("-"), vietnamese)
+    sign = "-" if token.startswith("-") else ""
+    return Decimal(sign + whole + ("." + frac if frac else ""))
 
 
 def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
     result = []
     text = re.sub(r"\ba (?=thousand|million|billion|trillion)", "one ", text.lower())
+    text = text.replace("−", "-")
+    text = re.sub(r"(?<=\d)(%?)\s*[-–—]\s*(?=-?\d)", r"\1 " + ("đến " if vietnamese else "to "), text)
     for match in _NUMBER.finditer(text):
         num, scale, unit = match.group("num", "scale", "unit")
         if unit == "s" and re.search(r"(?:the|early|mid|late|in)\s*$", text[:match.start()], re.I) and re.fullmatch(r"(?:19|20)?\d0", num):
@@ -50,7 +51,7 @@ def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
         # Không coi "one of", "một", "năm" trong văn xuôi là số liệu độc lập.
         if num in _SMALL and not (scale or unit or match["currency"]):
             continue
-        if num.count(".") + num.count(",") > 1 and not re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", num):
+        if num.count(".") + num.count(",") > 1 and not re.fullmatch(r"-?[1-9]\d{0,2}(?:[.,]\d{3})+", num):
             if not re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\.\d{3})+,\d+", num):
                 continue  # phiên bản, địa chỉ IP
         value = _value(num, vietnamese) * _SCALES.get(scale, 1)
@@ -165,7 +166,7 @@ def check(en: str, vi: str) -> list[dict]:
         if not re.search(r"(?<![\w-])" + pattern + r"(?!\w|[.-]\w)", vi, flags):
             issues.append(dict(kind="technical", reason=f"kiểm tra tên hoặc phiên bản “{token}”"))
     en_text, src = _measurements(en, False)
-    vi_text, dst = _measurements(vi, True)
+    vi_text, dst = _measurements(localize_numbers(vi, en), True)
     if src and dst:
         issues.extend(_compare_relations(en_text, vi_text, src, dst))
     actual = [m[:3] for m in dst]

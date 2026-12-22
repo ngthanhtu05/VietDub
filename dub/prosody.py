@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from dub.sync import digest
+from dub import rhythm
 from dub.utils import ffmpeg_exe, log, read_json, read_wav, run_ffmpeg, soft_limit, time_stretch, write_json, write_wav
 
 
@@ -199,19 +200,20 @@ def _smooth_continuations(sentences: list[dict], segments: dict, min_pitch: floa
     for left, right in zip(sentences, sentences[1:]):
         a, b = str(left["id"]), str(right["id"])
         if (original[a]["delivery"] != "continuation" or original[b]["delivery"] == "transition"
-                or right.get("anchor") or left.get("pause_type") == "topic_shift"
-                or left.get("speaker") != right.get("speaker")
-                or right["start"] - left["end"] > .45):
+                or not rhythm.same_passage(left, right)):
             continue
         for current, neighbor in ((a, b), (b, a)):
             for key in ("target_pitch_st", "target_energy_db"):
                 value = segments[current][key] + .18 * (original[neighbor][key] - original[current][key])
                 segments[current][key] = 0.0 if key == "target_pitch_st" and abs(value) < min_pitch else round(value, 2)
-        segments[a]["linked_to_next"] = True
+        if any(segments[k][field] != original[k][field] for k in (a, b)
+               for field in ("target_pitch_st", "target_energy_db")):
+            segments[a]["linked_to_next"] = True
 
 
 def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict | None = None,
-                          base_temperature: float = 0.68) -> dict:
+                           base_temperature: float = 0.68, *, save: bool = True,
+                           natural_reading: bool = False, cached_only: bool = False) -> dict:
     """Phân tích ngữ điệu toàn video từ vocals.wav (hoặc audio.wav) và lưu work/prosody.json."""
     c = cfg_prosody or {}
     if not c.get("enabled", True) or not sentences:
@@ -242,6 +244,10 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
         )},
         "base_temp": round(float(base_temperature), 3),
     }
+    if natural_reading:
+        sig["natural_reading"] = rhythm.VERSION
+    sig["voice_edges"] = digest([(s.get("source_head_ms", 0), s.get("voice_tail_ms", s.get("source_tail_ms", 0)))
+                                  for s in sentences])
     features = {}
     if cache_path.exists():
         try:
@@ -256,6 +262,8 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
         except Exception:  # noqa: BLE001
             features = {}
 
+    if not features and cached_only:
+        return {}  # Khi mở Studio không quét lại WAV dài để dự báo câu cần đọc.
     if not features:
         wav, sr = read_wav(audio_path)
         for s in sentences:
@@ -326,6 +334,8 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
 
     if contextual:
         _smooth_continuations(sentences, segments, min_p)
+        if natural_reading and adapt_temp:
+            rhythm.connect(sentences, segments)
     data = {
         "enabled": True,
         "sig": sig,
@@ -338,7 +348,8 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
         "style_counts": style_counts,
         "segments": segments,
     }
-    write_json(cache_path, data)
+    if save:
+        write_json(cache_path, data)
     log.info("Ngữ điệu gốc (GĐ 7): F0 chuẩn %.1f Hz, năng lượng %.1f dBFS (%s) | nhấn mạnh: %d, hỏi: %d, trầm: %d, thường: %d.",
              med_f0, med_e, audio_path.name,
              style_counts["excited"], style_counts["question"], style_counts["calm"], style_counts["neutral"])

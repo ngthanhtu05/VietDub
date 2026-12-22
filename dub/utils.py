@@ -152,11 +152,18 @@ def _wav_duration(path: Path, size: int, modified: int) -> float:
     return media_duration(path)
 
 
-def valid_wav(path: Path, duration: float) -> bool:
+def wav_stamp(path: Path) -> list[int]:
+    st = path.stat()
+    return [st.st_size, st.st_mtime_ns]
+
+
+def valid_wav(path: Path, duration: float, stamp: list[int] | None = None) -> bool:
     """Kiểm tra cả WAV bị cắt dở. Chỉ đọc lại thông tin khi tệp thay đổi."""
     try:
-        st = path.stat()
-        actual = _wav_duration(path, st.st_size, st.st_mtime_ns)
+        current = wav_stamp(path)
+        if stamp is not None and current != stamp:
+            return False
+        actual = _wav_duration(path, *current)
         return actual > 0 and abs(actual - float(duration)) <= 0.002
     except (OSError, RuntimeError, ValueError, TypeError):
         return False

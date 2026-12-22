@@ -354,6 +354,8 @@ def run(work: Path, cfg: dict) -> None:
         max_merge_gap=float(cfg.get("merge_max_gap", 1.5)),
         vad_segments=vad_segments,
     )
+    from dub.translation_parts import before_source_change
+    before_source_change(work, sentences)
     write_json(work / "sentences.json", sentences)
     log.info("Gom được %d câu từ %d từ%s.", len(sentences), len(words),
              " (có kết hợp Silero VAD)" if vad_segments else "")

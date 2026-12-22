@@ -145,14 +145,22 @@ def with_pauses(work: Path, rows: list[dict]) -> list[dict]:
             if b > a:
                 parts.append((a, b))
         slot = end - start
-        if slot < 1.5 or sum(b-a for a, b in parts) < slot * .55:
+        active = sum(b-a for a, b in parts)
+        if not parts or active < slot * .55:
             result.append(row)
             continue
+        head = parts[0][0] - start
         tail = end - parts[-1][1]
+        edges = {"source_head_ms": round(head * 1000), "voice_tail_ms": round(tail * 1000),
+                 "voice_active_ms": round(min(slot, active) * 1000)}
+        if slot < 1.5:
+            result.append({**row, **edges})
+            continue
         breaks = [(b, c) for (a, b), (c, d) in zip(parts, parts[1:])
                   if c-b >= .30 and min(b-a, d-c) >= .16]
         internal = sum(c-b for b, c in breaks)
-        result.append({**row, "source_tail_ms": round(min(1.2, tail)*1000) if tail >= .18 else 0,
+        result.append({**row, **edges,
+                       "source_tail_ms": round(min(1.2, tail)*1000) if tail >= .18 else 0,
                        "source_break_ms": round(internal*1000), "source_breaks": breaks})
     return result
 

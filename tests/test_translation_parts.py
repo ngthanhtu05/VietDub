@@ -272,3 +272,113 @@ def test_manual_updates_during_parts_survive_merge(corpus):
     translate.import_manual_reply(w,cli.ROOT,raw_text=raw(rows,[3,17,9]))
     assert read_json(w/"translated.json")[0]==old[0]
     assert read_json(w/"phonemes.json")=={"Demo":"dˈiːmoʊ"}
+
+
+@pytest.mark.parametrize("local", [{"Carbon": "kˈɪbən"}, {}])
+def test_source_change_preserves_manual_ipa_even_with_different_case(corpus, local):
+    w, cfg, rows = corpus
+    ids = [r["id"] for r in rows]
+    translate.import_manual_reply(w, cli.ROOT, raw_text=raw(rows, ids, {"Carbon": "kˈɑːbən"}))
+    with TestClient(web.create_app(cfg)) as c:
+        c.post(URL + "/phonemes", json={"phonemes": local}).raise_for_status()
+        c.post(URL + "/source", json={"updates": {"8": "Carbon changed."}}).raise_for_status()
+        new = read_json(w / "sentences.json")
+        before = files(w)
+        conflict = raw(new, [8], {"carbon": "kˈɛbən"})
+        r = c.post(URL + "/import-reply", json={"reply_text": conflict})
+        assert r.status_code == 400 and "Xung đột IPA" in r.json()["detail"]
+        assert files(w) == before
+        identical = raw(new, [8], {"carbon": "kˈɑːbən"})
+        assert c.post(URL + "/import-reply", json={"reply_text": identical}).json()["ok"]
+        assert read_json(w / "phonemes.json") == local
+
+
+def test_session_edit_cancel_restore_and_complete(corpus):
+    w, cfg, rows = corpus
+    url = URL + "/translation-session"
+    with TestClient(web.create_app(cfg)) as c:
+        first = raw(rows, [8, 12], {"Demo": "dˈɛmoʊ"}, delivery="calm")
+        c.post(URL + "/import-reply", json={"reply_text": first}).raise_for_status()
+        before = files(w)
+        session = c.get(url).json()
+        assert session["reply"] == json.loads(first) and files(w) == before
+        reply = session["reply"]
+        reply["sentences"][0]["vi"] = "Đã sửa."
+        reply["sentences"].pop()
+        edit = dict(action="edit", revision=session["revision"], reply_text=json.dumps(reply))
+        c.post(url, json=edit).raise_for_status()
+        assert c.get(URL).json()["pending_ids"] == [12, 3, 17, 9]
+        assert c.post(url, json=edit).status_code == 400
+        session = c.get(url).json()
+        assert session["reply"] == reply
+        c.post(url, json=dict(action="cancel", revision=session["revision"])).raise_for_status()
+        assert c.get(URL).json()["partial"] is None
+        assert not (w / "manual/missing.txt").exists()
+        current = c.get(url).json()
+        assert len(current["history"]) == 2 and not current["active"]
+        assert c.get(url, params={"key": "../manual/source"}).status_code == 400
+        restore = dict(action="restore", key=current["history"][0], revision=current["revision"])
+        c.post(url, json=restore).raise_for_status()
+        assert c.get(url).json()["reply"] == reply
+        assert not (w / "translated.json").exists() and not (w / "phonemes.json").exists()
+        assert c.post(URL + "/import-reply", json={"reply_text": raw(rows, [12, 3, 17, 9])}).json()["ok"]
+        assert read_json(w / "translated.json")[0]["vi"] == "Đã sửa."
+        assert read_json(w / "phonemes.json") == reply["phonemes"]
+
+
+def test_source_change_archives_and_only_restores_verified_lines(corpus):
+    w, cfg, rows = corpus
+    url = URL + "/translation-session"
+    with TestClient(web.create_app(cfg)) as c:
+        first = raw(rows, [8, 12], {"Demo": "dˈɛmoʊ"}, delivery="calm")
+        c.post(URL + "/import-reply", json={"reply_text": first}).raise_for_status()
+        c.post(URL + "/source", json={"updates": {"8": "Different."}}).raise_for_status()
+        current = c.get(url).json()
+        assert not current["active"]
+        key, = current["history"]
+        preview = c.get(url, params={"key": key}).json()
+        assert preview["reply"] == json.loads(first)
+        assert [r["id"] for r in preview["restore"]["sentences"]] == [12]
+        assert not preview["restore"]["phonemes"]
+        c.post(url, json=dict(action="restore", revision=current["revision"], key=key)).raise_for_status()
+        assert c.get(URL).json()["pending_ids"] == [8, 3, 17, 9]
+        assert c.get(url).json()["reply"] == preview["restore"]
+
+
+def test_fix_conflict_in_received_part_preserves_local_edits(corpus):
+    w, cfg, rows = corpus
+    url = URL + "/translation-session"
+    with TestClient(web.create_app(cfg)) as c:
+        def submit(text):
+            return c.post(URL + "/import-reply", json={"reply_text": text})
+        assert submit(raw(rows, [8, 12, 3, 17, 9])).json()["ok"]
+        c.post(URL + "/sentences", json={"updates": {"8": "Lời sửa tay."}}).raise_for_status()
+        submit(raw(rows, [8, 12]).replace("8.", "8!")).raise_for_status()
+        last = raw(rows, [3, 17, 9])
+        assert submit(last).status_code == 400
+        old = read_json(w / "translated.json")
+        session = c.get(url).json()
+        for invalid in [raw(rows, [8, 8]), raw(rows, [90]), raw(rows, [8, 12, 3, 17, 9]), "{}"]:
+            r = c.post(url, json=dict(action="edit", revision=session["revision"], reply_text=invalid))
+            assert r.status_code == 400
+        c.post(url, json=dict(action="edit", revision=session["revision"],
+                              reply_text=raw(rows, [8, 12]))).raise_for_status()
+        assert submit(last).json()["ok"]
+        assert read_json(w / "translated.json") == old
+
+
+def test_backup_failure_keeps_pending_and_source(corpus, monkeypatch):
+    w, cfg, rows = corpus
+    translate.import_manual_reply(w, cli.ROOT, raw_text=raw(rows, [8]))
+    before = files(w)
+
+    def fail(*args):
+        raise OSError("Không còn chỗ trống.")
+
+    monkeypatch.setattr(translation_parts, "write_json", fail)
+    with TestClient(web.create_app(cfg)) as c:
+        session = c.get(URL + "/translation-session").json()
+        assert c.post(URL + "/translation-session", json={"action": "cancel",
+                      "revision": session["revision"]}).status_code == 400
+        assert c.post(URL + "/source", json={"updates": {"8": "New."}}).status_code == 400
+    assert files(w) == before

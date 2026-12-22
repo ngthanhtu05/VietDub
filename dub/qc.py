@@ -222,6 +222,17 @@ def format_qc_summary(report: dict, by_id: dict | None = None, limit: int = 12) 
         f"{start_lbl} | im lặng dư max: {report['max_excess_silence_ms']}ms."
     ]
     checks = report.get("fidelity_issues") or []
+    from dub.voice_review import VERSION
+    review = report.get("voice_review")
+    if review and review.get("version") != VERSION:
+        lines.append("Số đo nhịp đọc thuộc phiên bản cũ. Dùng qc-report --recompute để đo lại.")
+        review = None
+    if review:
+        ids = review["ids"]
+        lines.append(f"Nhịp và ngữ điệu · {len(ids)} câu nên nghe, {len(review['skipped'])} câu chưa đo. "
+                     "Gợi ý riêng, không tính vào tỷ lệ QC.")
+        for sid in ids[:limit]:
+            lines.append(f"  - câu {sid} · {' '.join(review['by_id'][str(sid)]['issues'])}")
     if checks:
         lines.append(f"Đối chiếu nội dung · {len(checks)} cảnh báo, tính riêng với QC âm thanh")
         lines.extend(f"  - câu {i['id']} · {i['reason']}" for i in checks[:limit])

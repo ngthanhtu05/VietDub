@@ -145,7 +145,7 @@ def find_anchors(sentences: list[dict], scene_times: list[float] | None = None,
     return anchors
 
 
-def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None) -> dict:
+def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None, *, save: bool = True) -> dict:
     """Phát hiện và lưu bộ nhớ đệm các mốc chuyển cảnh + câu anchor vào work/anchors.json."""
     c = cfg or {}
     video_path = work / "video.mp4"
@@ -180,14 +180,15 @@ def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None) -> d
         "scene_times": scene_times,
         "anchor_ids": anchors,
     }
-    if old != data:
+    if save and old != data:
         write_json(cache_path, data)
     log.info("Mốc cố định (GĐ 6): %d chuyển cảnh từ video -> ghim %d/%d mốc anchor.",
              len(scene_times), len(anchors), len(sentences))
     return data
 
 
-def prepare_timing_rows(work: Path, rows: list[dict], cfg: dict) -> list[dict]:
+def prepare_timing_rows(work: Path, rows: list[dict], cfg: dict, *, save: bool = True,
+                        cached_only: bool = False) -> list[dict]:
     """Dùng chung mốc cho ngữ điệu và căn giờ, không ghi mốc tự động vào bản dịch."""
     source = {s["id"]: s for s in read_optional_json(work / "sentences.json", [])}
     prepared = []
@@ -197,7 +198,11 @@ def prepare_timing_rows(work: Path, rows: list[dict], cfg: dict) -> list[dict]:
         meta = {k: orig[k] for k in ("pause_after", "pause_type", "speaker", "anchor") if k in orig}
         prepared.append({**meta, **row})
     if cfg.get("dynamic_timeline"):
-        fixed = set(run_anchors(work, prepared, cfg)["anchor_ids"])
+        if cached_only:
+            scenes = read_optional_json(work / "anchors.json", {}).get("scene_times", [])
+            fixed = find_anchors(prepared, scenes if cfg.get("scene_detect", True) else [], cfg)
+        else:
+            fixed = set(run_anchors(work, prepared, cfg, save=save)["anchor_ids"])
         for row in prepared:
             if row["id"] in fixed:
                 row["anchor"] = True

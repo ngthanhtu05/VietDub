@@ -32,7 +32,10 @@ def backup_edits(work: Path) -> None:
 
 
 def save_source(work: Path, rows: list[dict], *, structural: bool) -> None:
+    from dub.translation_parts import before_source_change
+
     path = work / "sentences.json"
+    before_source_change(work, rows)
     if structural:
         backup_edits(work)
     shutil.copyfile(path, work / "sentences.prev.json")

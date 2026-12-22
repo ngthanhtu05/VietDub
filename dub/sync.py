@@ -68,9 +68,17 @@ def validate_translation(work: Path, rows: list[dict]) -> None:
         raise ValueError("Bản dịch đã lệch câu gốc. Hãy tạo lại prompt và nhập các câu thay đổi.")
 
 
-def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total: float) -> None:
+def export_problem(timeline: list[dict], total: float) -> str:
+    for t in timeline:
+        if t["start"] >= total or t["start"] + t["duration"] > total + 0.01:
+            return f"Câu {t['id']} trong timeline vượt thời lượng video. Hãy sửa lời trước khi xuất."
+    return ""
+
+
+def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total: float,
+                      for_review: bool = False) -> None:
     from dub.textnorm import normalize_bilingual
-    from dub.tts import effective_text
+    from dub.tts import effective_text, speech_input
 
     validate_translation(work, rows)
     by_id = {t["id"]: t for t in timeline}
@@ -88,20 +96,23 @@ def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total:
                 (t.get("row_digest") and t["row_digest"] != digest(r)) or
                 (t.get("spoken_digest") and t["spoken_digest"] != digest(spoken))):
             raise ValueError(f"Câu {sid} trong timeline không còn khớp bản dịch. Chạy lại từ bước TTS.")
-        if not t.get("file") or not valid_wav(work / t["file"], t.get("duration", 0)):
+        if not t.get("file") or not valid_wav(work / t["file"], t.get("duration", 0), t.get("wav_stamp")):
             raise ValueError(f"Thiếu âm thanh hợp lệ trong timeline ở câu {sid}. Chạy lại từ bước TTS.")
-        if not (0 <= t["start"] < total and t["start"] + t["duration"] <= total + 0.01):
-            raise ValueError(f"Câu {sid} trong timeline vượt thời lượng video. Kiểm tra trước khi xuất.")
+        if not (math.isfinite(total) and total > 0 and math.isfinite(t["start"]) and t["start"] >= 0
+                and math.isfinite(t["duration"]) and t["duration"] > 0):
+            raise ValueError(f"Mốc thời gian không hợp lệ ở câu {sid} trong timeline.")
         entry = idx.get(str(sid), {})
-        if not t.get("spoken_digest") and entry.get("text") != normalize_bilingual(spoken):
+        if not t.get("spoken_digest") and entry.get("text") != normalize_bilingual(speech_input(r, shortened)):
             # Chỉ mục trước quy tắc hạ chữ HOA phải khớp chính xác cách chuẩn hóa cũ.
             # Không bỏ qua khác biệt hoa/thường tùy ý của tên riêng và từ viết tắt.
-            if "qc_key" in entry or entry.get("text") != normalize_bilingual(spoken, legacy_allcaps=True):
+            if "qc_key" in entry or entry.get("text") != normalize_bilingual(speech_input(r, shortened), legacy_allcaps=True):
                 raise ValueError(f"Lời đọc TTS cũ của câu {sid} không khớp bản dịch.")
         if (t.get("tts_key") and t["tts_key"] != entry.get("key")) or entry.get("qc_key", True) is None:
             raise ValueError(f"Câu {sid} chưa hoàn thành TTS hoặc QC. Chạy lại từ bước TTS.")
     if edit_state(work, False)["stale"]:
         raise ValueError("Lời đọc đã thay đổi sau khi căn thời gian. Chạy lại từ bước TTS.")
+    if not for_review and (reason := export_problem(timeline, total)):
+        raise ValueError(reason)
 
 
 def mark_edited(work: Path, ids: list[int], *, checked_ipa: bool = False) -> None:
@@ -121,7 +132,8 @@ def remember_legacy_config(work: Path, cfg: dict) -> None:
     from dub import cli
 
     stamps = read_optional_json(work / "stages.json", {})
-    if stamps.get("mix") or not exports.video_path(work).is_file():
+    if stamps.get("mix") or stamps.get("align") or not (
+            exports.video_path(work).is_file() or (work / "qc_report.json").is_file()):
         return
     path = work / "pending_render.json"
     pending = read_optional_json(path, {})
@@ -160,14 +172,15 @@ def edit_state(work: Path, mismatch: bool | None) -> dict:
             "video_version": str(dubbed), "mismatch": mismatch}
 
 
-def render_state(work: Path, *, mismatch: bool | None = None, cfg: dict | None = None) -> dict:
+def render_state(work: Path, *, mismatch: bool | None = None, cfg: dict | None = None,
+                 recompute_qc: bool = False) -> dict:
     """Trạng thái chỉ đọc. Có thể mở bản cũ ngay cả khi cần dựng lại."""
     from dub import cli, source_review
 
     state = edit_state(work, mismatch)
     stamps = read_optional_json(work / "stages.json", {})
     video = state["video_file"]
-    state.update(next_stage=None, reason="", unverified=bool(video and not stamps.get("mix")))
+    state.update(next_stage=None, reason="", export_blocked=False, unverified=bool(video and not stamps.get("mix")))
     if (work / exports.JOURNAL).exists():
         state.update(video_file=None, has_dubbed=False, needs_export=True, next_stage="mix",
                      reason="Bản xuất chưa hoàn tất. Chạy lại để phục hồi.")
@@ -191,6 +204,8 @@ def render_state(work: Path, *, mismatch: bool | None = None, cfg: dict | None =
                 continue
             stamp = cli._stamp(stage, work.parent)
             stored = stamps.get(stage.name)
+            if stage.name == "align" and recompute_qc:
+                stage.outputs = [p for p in stage.outputs if p.name != "qc_report.json"]
             if stage.name == "download":
                 from dub import download
                 meta = read_optional_json(work / "meta.json", {})
@@ -216,7 +231,7 @@ def render_state(work: Path, *, mismatch: bool | None = None, cfg: dict | None =
             if stage.name == "segment" and (work / "sentences.json").exists() and source_review.protected_source(
                     work, read_json(work / "sentences.json")):
                 continue
-            if not video and not stored and stage.name in ("tts", "align", "mix"):
+            if not video and not stored and stage.name not in legacy and stage.name in ("tts", "align", "mix"):
                 state["next_stage"] = stage.name
                 break
             state.update(next_stage=stage.name, reason=reason, has_dubbed=False, needs_export=bool(video))
@@ -224,6 +239,11 @@ def render_state(work: Path, *, mismatch: bool | None = None, cfg: dict | None =
                 state["stale"] = True
                 state["dirty_ids"] = sorted(set(state["dirty_ids"]) | affected)
             break
+    if not state["stale"] and (work / "timeline.json").is_file():
+        total = read_optional_json(work / "meta.json", {}).get("duration")
+        if total and (reason := export_problem(read_json(work / "timeline.json"), float(total))):
+            state.update(export_blocked=True, reason=reason, has_dubbed=False, needs_export=bool(video),
+                         next_stage=None)
     if state["stale"] and not state["reason"]:
         state.update(next_stage="tts", reason="Lời đọc đã thay đổi.")
     elif state["needs_export"] and not state["reason"]:
@@ -231,3 +251,13 @@ def render_state(work: Path, *, mismatch: bool | None = None, cfg: dict | None =
     elif state["unverified"] and not state["reason"]:
         state["reason"] = "Bản xuất cũ thiếu thông tin đối chiếu. Cần kiểm tra trước khi dùng lại."
     return state
+
+
+def require_current_qc(work: Path, cfg: dict, *, recompute: bool = False) -> None:
+    """Các lệnh đọc hoặc sửa QC dùng cùng điều kiện với Studio, kể cả khi chưa thể trộn."""
+    if (not any((work / name).exists() for name in ("timeline.json", "sentences.json", "stages.json"))
+            and not read_optional_json(work / "pending_render.json", {}).get("legacy_config")):
+        return  # Báo cáo đời đầu chỉ cho sửa các ID chưa xử lý, không có timeline để đo lại.
+    state = render_state(work, cfg=cfg, recompute_qc=recompute)
+    if state["stale"] or state["next_stage"] in ("tts", "align"):
+        raise ValueError(f"QC đã cũ. {state['reason']} Hãy tạo giọng và căn giờ lại.")
