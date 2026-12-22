@@ -207,7 +207,9 @@ Nếu một câu chỉ có `16:10`, VietDub ưu tiên giờ. Khi nói về màn 
 
 **Đối chiếu dịch** nhận ra “July 24, 2026”, `2026-07-24` và `24/7/2026` là cùng một ngày. Nếu cả hai số đầu đều có thể là tháng, VietDub hiểu dấu gạch chéo theo thứ tự ngày/tháng/năm. Hãy kiểm tra lại khi nguồn dùng cách ghi tháng trước ngày.
 
-Hãy phân biệt chữ `b` chỉ bit với `B` chỉ byte. Trong **Biên tập → Đối chiếu dịch**, cảnh báo đổi đơn vị, đảo hai vế tỷ lệ hay thêm phủ định chỉ là gợi ý. Ví dụ, hãy kiểm tra lại nếu “You can log in” được dịch thành “Bạn không đăng nhập được”. Đối chiếu với lời gốc trước khi sửa, nhất là khi đã chủ động quy đổi đơn vị.
+Hãy phân biệt chữ `b` chỉ bit với `B` chỉ byte. Trong **Biên tập → Đối chiếu dịch**, VietDub gợi ý kiểm tra đơn vị, thứ tự hai vế tỷ lệ và số gắn với từng đối tượng. Nếu A mất 5 ms và B mất 10 ms, bạn có thể nói về B trước miễn là vẫn giữ đúng số của từng bên. Khi chủ động quy đổi đơn vị, hãy đối chiếu với lời gốc trước khi sửa.
+
+Với câu có nhiều vế, hãy xem hành động nào được phép và điều kiện nào phải thỏa. Chẳng hạn “You can log in without a password” có nghĩa là “Không cần mật khẩu vẫn đăng nhập được”. Cách dịch “Bạn không đăng nhập được nếu không có mật khẩu” đảo nghĩa. Các gợi ý có thể bỏ sót hoặc báo nhầm. VietDub giữ nguyên lời đã nhập và không tự dừng xuất vì những gợi ý này.
 
 VietDub có sẵn cách đọc cho `SQLite`, `Redis`, `Postgres`, `GraphQL`, `LangGraph` và `IoT`. Mở **Nghe thử** để xem chữ và IPA dùng cho câu. Chỉnh IPA theo video nếu cần. Muốn áp dụng cách đọc mới cho bản xuất cũ, chọn **Dựng lại video** sau khi nghe thử. Việc mở dự án không tự thay MP4.
 

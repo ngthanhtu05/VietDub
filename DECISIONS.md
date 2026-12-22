@@ -175,3 +175,11 @@ Khóa trước thay đổi không cho biết bộ tạo thực sự đã dùng. 
 Với “one hour and thirty minutes”, chỉ tìm chữ số trong nguồn khiến `01:30` bị đọc thành phút và giây. Chuẩn hóa cặp đơn vị tiếng Anh trước khi lập lời đọc và đối chiếu. Dùng đơn vị nguồn cho một mốc thời lượng rõ nghĩa và giữ giá trị phía Việt để phát hiện dịch sai.
 
 Nhận diện ngày đủ ba thành phần trước khi tách phân số để `7/2026` trong `24/7/2026` không bị chia. So sánh theo đúng vị trí năm, tháng và ngày. Với nguồn viết bằng dấu gạch chéo, chỉ đảo cách ghi tháng trước ngày khi số thứ hai lớn hơn 12. Phủ định được rà thêm theo cụm từ và ngữ cảnh nguồn. Các gợi ý có thể nhầm khi câu có nhiều vế, vẫn cần xét bằng mắt và không tham gia điều kiện dừng QC.
+
+## D023 · Đối chiếu phủ định theo hành động và số liệu theo đối tượng
+
+**2026-12-23 · Đợt 6.1 · `b91481e` · bổ sung D008, D013 và D022 · [kiểm thử hồi quy](tests/test_translation_quality.py)**
+
+Một câu có thể vừa cho phép đăng nhập vừa cấm chỉnh sửa. Chỉ tìm từ phủ định trên toàn câu sẽ bỏ sót khi hai quyền bị đảo. Tương tự, đổi thời gian của A và B cho nhau vẫn giữ nguyên các số và đơn vị. [Bộ rà nghĩa](dub/fidelity.py) đối chiếu từng hành động nhận diện được và xét riêng vế điều kiện. Với số liệu, chỉ gợi ý đổi chỗ khi ghép được ít nhất hai nhãn chung rõ ràng và các nhãn thay đổi vẫn có cùng bộ giá trị kèm đơn vị. Đổi thứ tự trình bày vẫn hợp lệ.
+
+Khi có nhiều mốc thời lượng viết tắt dễ nhầm, đề nghị người dịch ghi rõ đơn vị. Không tự diễn giải theo thứ tự vế vì bản dịch có thể đổi thứ tự. Các quy tắc dựa trên mẫu từ nên vẫn có thể bỏ sót hoặc báo nhầm. Giữ `fidelity_issues` độc lập với `manual_review`, tập ID mặc định ở lượt ③ và điều kiện dừng trước khi trộn. Không thay dữ liệu nhập, đầu vào TTS hay dấu vân tay dựng chỉ vì thay đổi gợi ý.
