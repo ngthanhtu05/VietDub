@@ -2,8 +2,8 @@
 import numpy as np
 import pytest
 
-from dub import cli, tts
-from dub.utils import read_json
+from dub import cli, preview, tts
+from dub.utils import read_json, write_json
 
 
 @pytest.fixture
@@ -28,6 +28,79 @@ def synth(work, seed=None, batch=8, qc=False):
 
 
 JOBS = [{"id": 9, "text": "Câu đầu."}, {"id": 2, "text": "Câu sau."}]
+
+
+@pytest.mark.parametrize("seed", [None, 42])
+def test_engine_switch_rebuilds_and_reuses_only_matching_wavs(tmp_path, calls, seed):
+    cfg = synth(tmp_path, seed).cfg
+    rows = [dict(id=j["id"], vi=j["text"]) for j in JOBS]
+    keys = set()
+    for backend, precision in [("pytorch", "fp32"), ("onnx", "fp32"), ("onnx", "int8")]:
+        cfg["vieneu"].update(backend=backend, precision=precision)
+        engine = tts.Synth(cfg, cli.ROOT, tmp_path)
+        if keys:
+            assert cli.tts_changes(tmp_path, {"tts": cfg}, rows, check_keys=True) == {2, 9}
+        index = engine.ensure(JOBS)
+        assert [text for texts, _ in calls for text in texts] == ["Câu đầu.", "Câu sau."]
+        assert not keys.intersection(e["key"] for e in index.values())
+        keys.update(e["key"] for e in index.values())
+        calls.clear()
+        assert engine.ensure(JOBS[::-1]) == index
+        assert not cli.tts_changes(tmp_path, {"tts": cfg}, rows, check_keys=True)
+        assert not calls
+
+
+def test_legacy_ipa_migration_and_preview_do_not_cross_backends(tmp_path, calls, monkeypatch):
+    cfg = synth(tmp_path, 42).cfg
+    cfg["vieneu"]["backend"] = "pytorch"
+    old = tts.Synth(cfg, cli.ROOT, tmp_path)
+    job = JOBS[0]
+    index = old.ensure([job])
+    calls.clear()
+    cfg["vieneu"]["backend"] = "onnx"
+    new = tts.Synth(cfg, cli.ROOT, tmp_path)
+    row = dict(id=9, start=0., end=2., vi=job["text"], en="First.")
+    generated = []
+
+    def generate(cfg, dictionary, jobs):
+        generated.extend(jobs)
+        return {9: np.zeros(tts.SR)}
+
+    viewer = preview.VoicePreview()
+    monkeypatch.setattr(viewer, "_generate", generate)
+    viewer._voice(tmp_path, {"tts": cfg}, new, [row], [row], {})
+    assert [j["id"] for j in generated] == [9]
+    index["9"].pop("qc_key")
+    index["9"]["key"] = old._key(job["text"], 1., legacy_signature=old.engine.signature())
+    write_json(tmp_path / "tts/index.json", index)
+    new.ensure([job])
+    assert calls == [([job["text"]], 42)]
+
+
+def test_auto_runtime_changes_stage_and_wav_key_without_loading_model(tmp_path, monkeypatch):
+    cfg = {"tts": {"vieneu": {"backend": "auto", "device": "auto", "precision": "fp32"}}}
+    monkeypatch.setattr(tts, "cuda_available", lambda: True)
+    gpu = cli._tts_fingerprint(cfg)
+    first = tts.Synth(cfg["tts"], cli.ROOT, tmp_path)
+    monkeypatch.setattr(tts, "cuda_available", lambda: False)
+    cpu = cli._tts_fingerprint(cfg)
+    second = tts.Synth(cfg["tts"], cli.ROOT, tmp_path)
+    assert gpu != cpu
+    assert first._key("Thử.", 1.) != second._key("Thử.", 1.)
+    assert first.engine.tts is second.engine.tts is None
+
+
+def test_unidentified_backend_requires_one_rebuild(tmp_path, calls):
+    engine = synth(tmp_path)
+    index = engine.ensure(JOBS)
+    calls.clear()
+    job = JOBS[0]
+    previous = engine.engine.signature(job["text"]).removesuffix("|" + engine.engine.runtime)
+    index["9"]["key"] = engine._key(job["text"], 1., legacy_signature=previous)
+    write_json(tmp_path / "tts/index.json", index)
+    engine.ensure(JOBS)
+    engine.ensure(JOBS)
+    assert calls == [([job["text"]], None)]
 
 
 def test_seed_change_rebuilds_only_when_needed(tmp_path, calls):

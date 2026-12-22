@@ -210,6 +210,23 @@ def test_rhythm_switch_and_advisory_scan_do_not_force_unrelated_audio(project):
     assert "voice_review" in read_json(w / "qc_report.json")
 
 
+def test_backend_change_invalidates_export_and_rebuilds_once(project):
+    w, cfg, run, calls, client = project
+    for backend, precision in [("pytorch", "fp32"), ("onnx", "fp32"), ("onnx", "int8")]:
+        settings = cli.load_config(cfg, None)
+        settings["tts"]["vieneu"].update(backend=backend, precision=precision, seed=42)
+        write_json(cfg, settings)
+        before = snapshot(w)
+        flags = info(client)["flags"]
+        assert flags["next_stage"] == "tts" and flags["dirty_ids"] == [1, 2]
+        assert flags["stale"] and not flags["has_dubbed"] and flags["needs_export"]
+        assert snapshot(w) == before
+        assert run() == 0 and calls == ["0001.wav", "0002.wav"]
+        assert info(client)["flags"]["has_dubbed"]
+        calls.clear()
+        assert run() == 0 and not calls
+
+
 def test_old_numeric_audio_only_invalidates_affected_sentence(project):
     w, _, run, calls, client = project
     client.post("/api/project/demo/sentences", json={"updates": {"1": "Chờ 60s."}}).raise_for_status()

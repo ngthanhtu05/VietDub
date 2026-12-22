@@ -187,6 +187,39 @@ _DURATION_CUE = re.compile(
     r"(?:\s+(?:là|khoảng|của video))?\s*[:=]?\s*$", re.I)
 _CLOCK_SUFFIX = re.compile(r"\s*(?:sáng|trưa|chiều|tối(?!\s+(?:ưu|đa|thiểu)\b)|đêm|[ap]m|phút)\b", re.I)
 
+_EN_SMALL = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+             "fifteen sixteen seventeen eighteen nineteen").split()
+_EN_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_EN_VALUES = {word: i for i, word in enumerate(_EN_SMALL)}
+_EN_VALUES.update({word: i * 10 for i, word in enumerate(_EN_TENS, 2)})
+_EN_VALUES.update({"a": 1, "an": 1})
+_COUNT = (r"(?:\d{1,6}|(?:(?:" + "|".join(_EN_TENS) + r")(?:[-\s]+(?:" + "|".join(_EN_SMALL[1:10])
+          + r"))?|" + "|".join(_EN_SMALL) + r"|an?)\b)")
+_EN_DURATION = re.compile(
+    rf"(?<![\w.])({_COUNT})\s*(hours?|hrs?|h|minutes?|mins?|m)\s*,?\s*(?:and\s+)?"
+    rf"({_COUNT})\s*(minutes?|mins?|m|seconds?|secs?|s)\b", re.I)
+
+
+def english_durations(text: str) -> tuple[str, list[tuple[int, int, str]]]:
+    """Quy cụm giờ–phút và phút–giây về số để đọc và đối chiếu cùng một cách."""
+    durations = []
+    text = re.sub(r"\b(?:an? hour and a half|one (?:hour and a half|and a half hours))\b",
+                  "1 hour 30 minutes", text, flags=re.I)
+
+    def count(token: str) -> int:
+        return int(token) if token.isdecimal() else sum(_EN_VALUES[w] for w in re.split(r"[-\s]+", token.lower()))
+
+    def replace(m: re.Match) -> str:
+        pair = (m[2][0] + m[4][0]).lower()
+        if pair not in ("hm", "ms"):
+            return m[0]
+        left, right = ("hour", "minute") if pair == "hm" else ("minute", "second")
+        a, b = count(m[1]), count(m[3])
+        durations.append((a, b, pair))
+        return f"{a} {left}{'s' if a != 1 else ''} {b} {right}{'s' if b != 1 else ''}"
+
+    return _EN_DURATION.sub(replace, text), durations
+
 
 def _localize_duration(vi: str, en: str) -> str:
     """Chỉ thêm đơn vị khi xác định được một mốc. Giữ nguyên giá trị phía Việt để rà số."""
@@ -198,11 +231,19 @@ def _localize_duration(vi: str, en: str) -> str:
             or _CLOCK_SUFFIX.match(vi[m.end():])):
         return vi
     a, b = int(m[1]), int(m[2])
-    # Chỉ chọn đơn vị từ cụm số tương ứng, tránh lấy thời lượng khác trong cùng câu.
-    if re.search(rf"\b0*{a}\s*(?:minutes?|mins?|m)\s*(?:and\s+)?0*{b}\s*(?:seconds?|secs?|s)\b", en, re.I):
+    # Không thay con số phía Việt bằng số nguồn, kể cả khi bản dịch sai.
+    _, durations = english_durations(en)
+    if len(durations) > 1:
+        return vi
+    units = None
+    if durations:
+        first, second, units = durations[0]
+        # Bản ghi số và phần giải thích bằng chữ có thể cùng chỉ một mốc.
+        if any((int(p[1]), int(p[2])) != (first, second) for p in _PAIR.finditer(en)):
+            return vi
+    if units == "ms":
         value = f"{a} phút {b} giây"
-    elif (re.search(rf"\b0*{a}\s*(?:hours?|hrs?|h)\s*(?:and\s+)?0*{b}\s*(?:minutes?|mins?|m)\b", en, re.I)
-          or re.search(r"\bhh?:mm\b(?!:ss)", en, re.I)):
+    elif units == "hm" or re.search(r"\bhh?:mm\b(?!:ss)", en, re.I):
         value = f"{a} giờ {b} phút"
     else:
         return vi

@@ -5,7 +5,8 @@ import re
 from collections import Counter
 from decimal import Decimal
 
-from dub.textnorm import DATA_PREFIXES, UNIT_ALIASES, UNIT_NAMES, UNIT_PATTERN, localize_numbers, number_parts, read_int
+from dub.textnorm import (DATA_PREFIXES, UNIT_ALIASES, UNIT_NAMES, UNIT_PATTERN, english_durations,
+                          localize_numbers, number_parts, read_int)
 
 _SCALES = {"thousand": 1000, "nghìn": 1000, "ngàn": 1000, "million": 10**6, "triệu": 10**6,
            "billion": 10**9, "tỷ": 10**9, "tỉ": 10**9, "trillion": 10**12}
@@ -50,9 +51,30 @@ def _canonical_unit(unit: str | None) -> str | None:
 _SMALL = {s: i for i, s in enumerate((
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
     "fifteen sixteen seventeen eighteen nineteen twenty").split())}
-_SMALL.update({read_int(i): i for i in range(21)})
+_SMALL.update({read_int(i): i for i in range(100)})
+_MONTHS = {name: i for i, name in enumerate(
+    "january february march april may june july august september october november december".split(), 1)}
+_MONTH = "|".join(_MONTHS)
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+_MONTH_NUM = r"(?:0?[1-9]|1[0-2])"
+_EN_DATE = re.compile(
+    rf"\b(?:({_MONTH})\s+({_DAY})(?:st|nd|rd|th)?|({_DAY})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})),?\s+(\d{{4}})\b", re.I)
+
+
+def _dates(text: str, vietnamese: bool) -> str:
+    """Quy ngày có đủ ba thành phần về cùng thứ tự trước khi xét phân số và khoảng."""
+    text = re.sub(rf"\b(\d{{4}})-({_MONTH_NUM})-({_DAY})\b", r"\3/\2/\1", text)
+    if vietnamese:
+        return re.sub(rf"\b({_DAY})\s+tháng\s+({_MONTH_NUM})\s+năm\s+(\d{{4}})\b",
+                      r"\1/\2/\3", text, flags=re.I)
+    # Chỉ đảo tháng/ngày dạng Mỹ nếu số thứ hai chắc chắn không phải tháng.
+    text = re.sub(rf"\b({_MONTH_NUM})/(1[3-9]|2\d|3[01])/(\d{{4}})\b", r"\2/\1/\3", text)
+    return _EN_DATE.sub(lambda m: f"{m[2] or m[3]}/{_MONTHS[(m[1] or m[4]).lower()]}/{m[5]}", text)
+
+
 _NUMBER = re.compile(
-    r"(?<![\w.])(?P<currency>\$)?(?P<num>-?\d+\s*/\s*[1-9]\d*(?![\d/])|-?\d+(?:[.,]\d+)*|" +
+    rf"(?<![\w/])(?P<date>{_DAY}/{_MONTH_NUM}/\d{{4}})(?![\w/])|"
+    r"(?<![\w.])(?P<currency>\$)?(?P<num>(?<!/)-?\d+\s*/\s*[1-9]\d*(?![\d/])|-?\d+(?:[.,]\d+)*|" +
     "(?:" + "|".join(sorted(_SMALL, key=len, reverse=True)) + r")\b)"
     r"(?:\s+(?P<scale>" + "|".join(_SCALES) + r")\b)?"
     r"(?:\s*(?P<unit>" + _PER_SECOND + "|(?-i:" + UNIT_PATTERN + ")|" + _UNIT_WORDS + "|" +
@@ -73,6 +95,12 @@ def _value(token: str, vietnamese: bool) -> Decimal:
 
 def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
     result = []
+    text = _dates(text, vietnamese)
+    if not vietnamese:
+        text, _ = english_durations(text)
+    else:
+        text = re.sub(r"(?<![\w:])(\d{1,6}):([0-5]\d):([0-5]\d)(?![\w:])",
+                      r"\1 giờ \2 phút \3 giây", text)
     # Cùng một cách nói về dịch vụ liên tục, tránh coi 24/7 là phép chia.
     text = re.sub(r"\b24\s*(?:hours? (?:a|per) day|giờ (?:mỗi|một) ngày),?\s+"
                   r"7\s*(?:days? (?:a|per) week|ngày (?:mỗi|một) tuần)\b", "24/7", text, flags=re.I)
@@ -80,6 +108,10 @@ def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
     text = text.replace("−", "-")
     text = re.sub(r"(?<=\d)(%?)\s*[-–—]\s*(?=-?\d)", r"\1 " + ("đến " if vietnamese else "to "), text)
     for match in _NUMBER.finditer(text):
+        if match["date"]:
+            day, month, year = map(int, match["date"].split("/"))
+            result.append((Decimal(year * 10000 + month * 100 + day), "date", match[0], match.start(), match.end()))
+            continue
         num, scale, unit = match.group("num", "scale", "unit")
         num = num.lower()
         if unit == "s" and re.search(r"(?:the|early|mid|late|in)\s*$", text[:match.start()], re.I) and re.fullmatch(r"(?:19|20)?\d0", num):
@@ -125,7 +157,7 @@ _TECH = re.compile(
     r")(?!\w)", re.I,
 )
 _MODAL = (
-    ("negation", r"\b(?:not(?! only| just)|never|cannot|without|no(?![,.!]| matter| (?:less|more) than)|nothing|neither)\b|n['’]t\b",
+    ("negation", r"\b(?:not(?! only| just)|never|cannot|without|no(?![,.!]| matter| (?:less|more) than)|nothing|neither|none|nobody|nowhere)\b|n['’]t\b",
      r"\b(?:không|chẳng|chưa|đừng|chả|khỏi|cấm|tránh|thiếu|ngoại trừ|đâu|miễn|thay vì|chặn)\b", "có thể mất phủ định"),
     ("condition", r"\b(?:if(?! you (?:look|think|remember))|unless|provided that|as long as)\b", r"\b(?:nếu|khi|miễn|trừ|hễ|lỡ|liệu|giả sử|hình dung|tưởng tượng|trường hợp|thì|chỉ cần|dù|xem|muốn|không biết)\b",
      "kiểm tra điều kiện"),
@@ -202,19 +234,28 @@ def _compare_relations(en: str, vi: str, source: list, actual: list) -> list[dic
     return result
 
 
+_NEGATIVE_PREFIX = (
+    r"\b(?:không|chưa|chẳng|đừng|chả)\s+(?:(?:hề|bao giờ|từng|thực sự)\s+)?"
+    r"(?:(?:thể(?: nào)?|cần(?: phải)?|nên|được(?: phép)?|phải(?: là)?|còn|cho phép)\s+)?")
 _NEGATED_ACTION = re.compile(
-    r"\b(?:không|chưa|chẳng|đừng)\s+(?:(?:thể|cần|nên|được|phải|còn|cho phép)\s+)?"
+    _NEGATIVE_PREFIX +
     r"(?:bật|tắt|chạy|dùng|sử dụng|hỗ trợ|hoạt động|trực tuyến|cài đặt|kết nối|lưu|xóa|"
     r"thành công|tồn tại|cho phép|kích hoạt|truy cập|tăng|giảm|cần|phải|nên|thể)\b", re.I)
 _NEGATIVE_CONTEXT = re.compile(
-    r"\b(?:not|never|cannot|without|no|none|nothing|neither|unless|except|avoid\w*|fail\w*|"
-    r"disabled?|offline|is down|unavailable|unable|unsupported|impossible|disallow\w*|prevent\w*|"
+    r"\b(?:not|never|cannot|without|no|none|nobody|nowhere|nothing|neither|unless|except|avoid\w*|fail\w*|"
+    r"disabled?|offline|is down|inactive|unavailable|unable|unsupported|impossible|disallow\w*|prevent\w*|"
     r"optional|unnecessary|needless|free|lack\w*|stop\w*|forbid\w*|refus\w*)\b|n['’]t\b", re.I)
 
 # Chỉ xét khi có từ tương ứng ở nguồn. “Unsafe” hoặc “as a guest” có thể dịch bằng phủ định.
 _POLARITY_PAIRS = (
     (r"\b(?:(?:log(?:s|ged|ging)?|sign(?:s|ed|ing)?)\s+in(?:to)?|login)\b", r"đăng nhập"),
-    (r"\bsafe\b", r"an toàn"),
+    (r"\b(?:safe|secure)\b", r"an toàn|bảo mật"),
+    (r"\bavailable\b", r"khả dụng|có sẵn|sẵn có|sẵn sàng"),
+    (r"\b(?:allow(?:ed|s)?|permitted|may|can)\b", r"được phép"),
+    (r"\b(?:required|mandatory|necessary|must)\b", r"bắt buộc|cần thiết"),
+    (r"\b(?:valid|correct)\b", r"hợp lệ|đúng|chính xác"),
+    (r"\b(?:possible|feasible)\b", r"khả thi|thể"),
+    (r"\b(?:sign up|register)\b", r"đăng ký"),
 )
 
 
@@ -229,7 +270,7 @@ def _check_polarity(en: str, vi: str) -> list[dict]:
     for source, target in _POLARITY_PAIRS:
         if not re.search(source, en, re.I):
             continue
-        m = re.search(r"\b(?:không|chưa|chẳng|đừng)\s+(?:(?:thể|được|nên|còn)\s+)?" + target + r"\b", vi, re.I)
+        m = re.search(_NEGATIVE_PREFIX + r"(?:" + target + r")\b", vi, re.I)
         if m:
             return [dict(kind="negation", reason=f"có thể thêm phủ định “{m[0]}”")]
     if m := _NEGATED_ACTION.search(vi):
@@ -241,6 +282,9 @@ def check(en: str, vi: str) -> list[dict]:
     issues = []
     modal_text = re.sub(r"\b(?:in|since|last|this|by|from|until|of) May\b", "", en, flags=re.I)
     modal_text = re.sub(r"\bwhatever (?:that|it) (?:may|might) be\b", "", modal_text, flags=re.I)
+    # Giá trị None được giữ nguyên trong hướng dẫn lập trình.
+    if re.search(r"\bNone\b", vi):
+        modal_text = re.sub(r"\bNone\b", "", modal_text)
     for kind, source, target, note in _MODAL:
         m = re.search(source, modal_text, re.I)
         if m and not re.search(target, vi, re.I):

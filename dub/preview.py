@@ -363,7 +363,8 @@ class VoicePreview:
             cfg = {**cfg, "tts": {**cfg["tts"], "natural_reading": body["natural_reading"]}}
         synth = tts.Synth(cfg["tts"], root, work, ipa=ipa)
         edges = [(r.get("source_head_ms"), r.get("voice_active_ms"), r.get("voice_tail_ms")) for r in rows]
-        voice_revision = sync.digest([cfg["tts"], cfg.get("prosody"), cfg["align"], synth.engine.phoneme_dict, short, edges])
+        voice_revision = sync.digest([cfg["tts"], synth.engine.runtime, cfg.get("prosody"), cfg["align"],
+                                      synth.engine.phoneme_dict, short, edges])
         if body.get("voice_revision") and body["voice_revision"] != voice_revision:
             raise ValueError("Giọng hoặc cách đọc đã thay đổi. Đóng rồi mở lại bảng nghe thử.")
         if kind == "text":

@@ -60,6 +60,16 @@ def test_spoken_context(text, expected):
     ("It is safe.", "Điều này không an toàn.", "negation"),
     ("Sign in now.", "Đừng đăng nhập ngay.", "negation"),
     ("Log into the app.", "Đừng đăng nhập vào ứng dụng.", "negation"),
+    ("You can log in.", "Bạn không hề đăng nhập được.", "negation"),
+    ("Sign in now.", "Đừng bao giờ đăng nhập.", "negation"),
+    ("This works.", "Cách này chẳng hề hoạt động.", "negation"),
+    ("This option is available.", "Tùy chọn này không khả dụng.", "negation"),
+    ("The file is available.", "Tệp không có sẵn.", "negation"),
+    ("You are allowed to edit it.", "Bạn không được phép chỉnh sửa.", "negation"),
+    ("The service is enabled.", "Dịch vụ chưa bao giờ được bật.", "negation"),
+    ("This is required.", "Điều này không bắt buộc.", "negation"),
+    ("None of the files were saved.", "Các tệp đã được lưu.", "negation"),
+    ("Nobody can access it.", "Ai cũng truy cập được.", "negation"),
     ("A 50% drop.", "Tăng 50%.", "direction"),
     ("A 10 percent increase.", "Giảm 10%.", "direction"),
     ("Temperatures rose from 10°C to 20°C.", "Nhiệt độ giảm từ 10°C xuống 20°C.", "direction"),
@@ -95,6 +105,14 @@ def test_dangerous_changes_are_visible(en, vi, kind):
     ("It isn't safe.", "Điều này không an toàn."),
     ("Stay signed out.", "Đừng đăng nhập."),
     ("Use it as a guest.", "Dùng mà không đăng nhập."),
+    ("This option is unavailable.", "Tùy chọn này không khả dụng."),
+    ("Is this available?", "Tùy chọn này có sẵn không?"),
+    ("You are not allowed to edit.", "Bạn không được phép chỉnh sửa."),
+    ("This has never worked.", "Cách này chưa bao giờ hoạt động."),
+    ("Nobody has logged in.", "Chưa có ai đăng nhập."),
+    ("The function returns None.", "Hàm trả về None."),
+    ("It is optional.", "Điều này không bắt buộc."),
+    ("The account is inactive.", "Tài khoản không hoạt động."),
     ("Prices dropped from $20 to $10.", "Giá giảm từ 20 xuống 10 đô la."),
     ("Use 1 Gbps.", "Dùng 1 Gb/s."),
     ("A 50% drop.", "Giảm 50%."),
@@ -124,6 +142,13 @@ def test_correct_translations_do_not_trigger_warnings(en, vi):
     ("Duration: 1 minute 30 seconds.", "một phút ba mươi giây"),
     ("Duration: 01:30 (hh:mm).", "một giờ ba mươi phút"),
     ("Duration: 1 hour 30 minutes.", "một giờ ba mươi phút"),
+    ("One hour and thirty minutes.", "một giờ ba mươi phút"),
+    ("Duration: 01:30 (one hour and thirty minutes).", "một giờ ba mươi phút"),
+    ("An hour, thirty minutes.", "một giờ ba mươi phút"),
+    ("One hour and 30 minutes.", "một giờ ba mươi phút"),
+    ("An hour and a half.", "một giờ ba mươi phút"),
+    ("One and a half hours.", "một giờ ba mươi phút"),
+    ("One minute and thirty seconds.", "một phút ba mươi giây"),
 ])
 def test_duration_respects_source_units(en, expected):
     row = dict(id=1, en=en, vi="Thời lượng 01:30.")
@@ -136,6 +161,54 @@ def test_duration_mismatch_preserves_translated_values():
     row = dict(id=1, en="Duration: 1 minute 30 seconds.", vi="Thời lượng 01:35.")
     assert normalize_bilingual(tts.speech_input(row, {})) == "Thời lượng một phút ba mươi lăm giây."
     assert any(item["kind"] == "number" for item in fidelity.check(row["en"], row["vi"]))
+    assert not fidelity.check("One hour thirty minutes.", "Một giờ ba mươi phút.")
+    assert not fidelity.check("One hour thirty minutes and 5 seconds.", "Thời lượng 01:30:05.")
+    assert not fidelity.check("1 min as shown.", "1 phút như trên.")
+
+
+@pytest.mark.parametrize("en,vi,spoken,wrong", [
+    ("An hour and thirty minutes.", "Video dài 01:35.", "Video dài một giờ ba mươi lăm phút.", True),
+    ("Two hours and forty-five minutes.", "Thời lượng 02:45.", "Thời lượng hai giờ bốn mươi lăm phút.", False),
+    ("One minute thirty-five seconds.", "Thời lượng 01:30.", "Thời lượng một phút ba mươi giây.", True),
+])
+def test_word_duration_keeps_vi_values_and_checks_both_units(en, vi, spoken, wrong):
+    assert normalize_bilingual(tts.speech_input(dict(id=1, en=en, vi=vi), {})) == spoken
+    assert [i["kind"] for i in fidelity.check(en, vi)] == (["number"] if wrong else [])
+
+
+@pytest.mark.parametrize("vi", ["Hẹn lúc 01:30.", "Tỷ lệ 01:30.", "Thời lượng 01:30 và 02:30."])
+def test_duration_does_not_override_other_contexts(vi):
+    row = dict(id=1, en="One hour and thirty minutes.", vi=vi)
+    assert tts.speech_input(row, {}) == vi
+
+
+def test_source_with_another_duration_does_not_change_units_of_clip():
+    row = dict(id=1, en="The film lasts two hours and ten minutes, the clip lasts 01:30.",
+               vi="Phim dài 2 giờ 10 phút, clip dài 01:30.")
+    assert normalize_bilingual(tts.speech_input(row, {})).endswith("clip dài một phút ba mươi giây.")
+    assert not fidelity.check(row["en"], row["vi"])
+
+
+@pytest.mark.parametrize("en,vi", [
+    ("July 24, 2026.", "Ngày 24/7/2026."),
+    ("24 July 2026.", "24/07/2026."),
+    ("24/7/2026.", "Ngày 24 tháng 7 năm 2026."),
+    ("2026-07-24.", "Ngày 24/7/2026."),
+    ("24/7/2026, use 1/2 kg.", "Ngày 24/7/2026, dùng 0,5 kg."),
+])
+def test_date_is_not_a_fraction(en, vi):
+    assert not fidelity.check(en, vi)
+    assert all(raw != "7/2026" for _, _, raw in fidelity.quantities(vi, True))
+
+
+@pytest.mark.parametrize("en,vi", [
+    ("July 24, 2026.", "Ngày 24/8/2026."),
+    ("24/7/2026.", "Ngày 24/7/2025."),
+    ("05/06/2026.", "Ngày 06/05/2026."),
+    ("24/7/2026.", "Hỗ trợ 24/7."),
+])
+def test_date_changes_are_visible(en, vi):
+    assert any(i["kind"] == "number" for i in fidelity.check(en, vi))
 
 
 def test_voice_context_preserves_subtitle_text_and_timing(tmp_path):
@@ -146,7 +219,7 @@ def test_voice_context_preserves_subtitle_text_and_timing(tmp_path):
         ("The display shows 10:05 AM.", "Màn hình hiển thị 10:05 sáng."),
         ("See you on 24/7/2026.", "Hẹn gặp vào 24/7/2026."),
         ("Connect to 192.168.1.1:8080.", "Kết nối với 192.168.1.1:8080."),
-        ("Duration: 1 hour 30 minutes.", "Thời lượng 01:30."),
+        ("One hour and thirty minutes.", "Thời lượng 01:30."),
     ]
     rows = {i: dict(id=i, start=i*7., end=i*7.+6., en=en, vi=vi) for i, (en, vi) in enumerate(pairs, 1)}
     timeline = [dict(id=i, file=f"tts/{i:04d}.wav", start=r["start"], duration=6., orig_end=r["end"])
@@ -207,9 +280,10 @@ def test_normalization_change_only_invalidates_affected_audio(tmp_path):
     from dub.utils import wav_stamp, write_wav
 
     rows = [dict(id=1, vi="Tỷ lệ 16:10."), dict(id=2, vi="Lúc 16:10."),
-            dict(id=3, vi="Thời lượng 01:30."), dict(id=4, vi="Thời lượng 01:30.", en="1 hour 30 minutes.")]
+            dict(id=3, vi="Thời lượng 01:30."), dict(id=4, vi="Thời lượng 01:30.", en="1 hour 30 minutes."),
+            dict(id=5, vi="Thời lượng 01:30.", en="One hour and thirty minutes.")]
     old_text = ["Tỷ lệ mười sáu giờ mười.", "Lúc mười sáu giờ mười.",
-                "Thời lượng một giờ ba mươi.", "Thời lượng một giờ ba mươi phút."]
+                "Thời lượng một giờ ba mươi.", "Thời lượng một giờ ba mươi phút.", "Thời lượng một phút ba mươi giây."]
     cfg = {"tts": {"qc": {"whisper": False}}}
     index = {}
     for row, previous in zip(rows, old_text, strict=True):
@@ -218,4 +292,4 @@ def test_normalization_change_only_invalidates_affected_audio(tmp_path):
         index[str(row["id"])] = dict(text=previous,
                                      duration=1., wav_stamp=wav_stamp(path))
     write_json(tmp_path / "tts/index.json", index)
-    assert cli.tts_changes(tmp_path, cfg, rows) == {1, 3}
+    assert cli.tts_changes(tmp_path, cfg, rows) == {1, 3, 5}

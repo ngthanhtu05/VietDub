@@ -230,13 +230,15 @@ def _require_manual_translation(work: Path) -> None:
 
 
 def _tts_fingerprint(cfg: dict) -> dict:
+    from dub.tts import SEED_VERSION, voice_runtime
+
     pr = cfg.get("prosody") or {}
     keys = ("enabled", "adaptive_temperature", "temp_delta_excited", "temp_delta_calm")
     if "contextual" in pr:
         keys += ("contextual",)
-    result = {"tts": cfg["tts"], "prosody_temp": {k: pr.get(k) for k in keys}}
+    result = {"tts": cfg["tts"], "prosody_temp": {k: pr.get(k) for k in keys},
+              "voice_runtime": voice_runtime(cfg["tts"])}
     if cfg["tts"].get("vieneu", {}).get("seed") is not None:
-        from dub.tts import SEED_VERSION
         result["seed_version"] = SEED_VERSION
     if cfg["tts"].get("natural_reading"):
         from dub.rhythm import VERSION

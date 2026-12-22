@@ -22,8 +22,8 @@ from dub.textnorm import (NUMBER_WITH_UNIT, count_syllables_bilingual, expand_nu
                           normalize_bilingual, sanitize_ipa)
 from dub.timing import measured_rate
 from dub.vad import with_pauses
-from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, read_optional_json, trim_silence,
-                       valid_wav, wav_stamp, write_json, write_wav)
+from dub.utils import (cuda_available, fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json,
+                       read_optional_json, trim_silence, valid_wav, wav_stamp, write_json, write_wav)
 
 SR = 48000
 SEED_VERSION = 1
@@ -172,6 +172,21 @@ def affected_ipa_ids(work: Path, root: Path, cfg: dict, overrides: dict) -> list
     return changed
 
 
+def voice_runtime(cfg: dict) -> str:
+    """Nhận diện bộ tạo trước khi nạp mô hình, kể cả khi chuyển máy với cấu hình auto."""
+    v = cfg.get("vieneu", {})
+    backend = str(v.get("backend", "auto"))
+    device = str(v.get("device", "auto"))
+    precision = str(v.get("precision", "fp32"))
+    if backend == "onnx":
+        device = "cpu"
+    elif device == "auto":
+        device = "cuda" if cuda_available() else "cpu"
+    if backend == "auto":
+        backend = "onnx" if device == "cpu" else "pytorch"
+    return f"{backend}:{device}:{precision}"
+
+
 class VieNeuEngine:
     """VieNeu-TTS v3 Turbo (Apache 2.0, 48 kHz, đọc song ngữ Việt–Anh tự nhiên)."""
 
@@ -187,6 +202,7 @@ class VieNeuEngine:
         self.device = str(v.get("device", "auto"))
         self.backend = str(v.get("backend", "auto"))
         self.precision = str(v.get("precision", "fp32"))
+        self.runtime = voice_runtime(cfg)
         self.batch_size = max(1, int(v.get("batch_size", 8)))
         self.temperature = float(v.get("temperature", 0.68))
         self.repetition_penalty = float(v.get("repetition_penalty", 1.2))
@@ -340,7 +356,7 @@ class VieNeuEngine:
             "|".join(f"{k}={v}" for k, v in sorted(ipa.items())).encode("utf-8")
         ).hexdigest()[:10] if ipa else "-"
         return "|".join(map(str, ["vieneu", self.mode, voice_tag, self.temperature, self.repetition_penalty,
-                                  True, ipa_hash, f"sr={SR}"]))  # Giữ khóa cache song ngữ cũ.
+                                  True, ipa_hash, f"sr={SR}", self.runtime]))
 
 
 def list_vieneu_voices_meta() -> list[dict]:
