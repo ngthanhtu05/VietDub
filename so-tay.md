@@ -174,6 +174,20 @@ Giữ chữ số trong `vi`. Lời đọc và phần đối chiếu số liệu 
 
 VietDub đọc `-5%` là “âm năm phần trăm”, `5–10%` là “năm đến mười phần trăm”, `1/2` là “một phần hai” và `60s` là “sáu mươi giây”. Với thập niên, hãy ghi rõ “thập niên 60”. Nghe lại các số dễ nhầm với ngày tháng, mã hoặc phiên bản. Lời trên phụ đề giữ nguyên cách viết.
 
+| Cụm từ trong lời Việt | Cách đọc dự kiến |
+| --- | --- |
+| tỷ lệ khung hình 16:10 | tỷ lệ khung hình mười sáu trên mười |
+| lúc 16:10 | lúc mười sáu giờ mười |
+| lúc 10:05 | lúc mười giờ lẻ năm phút |
+| hoạt động 24/7 | hoạt động hai mươi tư trên bảy |
+| ngày 24/7 | ngày hai mươi tư tháng bảy |
+| 100 Mbps hoặc 100 Mb/s | một trăm mê ga bít trên giây |
+| 10 MB/s hoặc 10 MBps | mười mê ga bai trên giây |
+
+Nếu một câu chỉ có `16:10`, VietDub ưu tiên giờ. Khi nói về màn hình, nên giữ từ “tỷ lệ” ngay trước số. Hãy phân biệt chữ `b` chỉ bit với `B` chỉ byte. Trong **Biên tập → Đối chiếu dịch**, cảnh báo đổi đơn vị, đảo hai vế tỷ lệ hay thêm phủ định chỉ là gợi ý. Đối chiếu với lời gốc trước khi sửa, nhất là khi đã chủ động quy đổi đơn vị.
+
+VietDub có sẵn cách đọc cho `SQLite`, `Redis`, `Postgres`, `GraphQL`, `LangGraph` và `IoT`. Mở **Nghe thử** để xem chữ và IPA dùng cho câu. Chỉnh IPA theo video nếu cần. Muốn áp dụng cách đọc mới cho bản xuất cũ, chọn **Dựng lại video** sau khi nghe thử. Việc mở dự án không tự thay MP4.
+
 ## Phụ đề
 
 Vào **Biên tập → Xem phụ đề** rồi chọn **Tiếng Việt**, **Song ngữ** hoặc **Tiếng Anh**. Chọn **Chỉ khung cần kiểm tra** để lọc các dòng quá dài, khung ngắn, mốc chồng nhau hoặc vượt cuối video. Bấm mã câu để trở về đúng ô sửa lời. Khung xem trước dùng cùng quy tắc chia câu và xuống dòng với ba tệp SRT khi xuất.

@@ -52,6 +52,7 @@ Khi nguồn đổi, `_carry_imported` chuyển mốc lời và ngữ điệu tro
 ## Lời đọc, nghe thử và QC
 
 - `tts.effective_text` dùng `shortened.json` khi mã băm còn khớp `vi`. `reading_plan` đối chiếu số với `en`. [textnorm.py](dub/textnorm.py) và [bilingual.py](dub/bilingual.py) xử lý lời đọc và IPA. Từ điển chung ở [phonemes_en.csv](dub/assets/phonemes_en.csv), ghi đè riêng ở `phonemes.json`.
+- `textnorm.UNIT_NAMES`, `UNIT_ALIASES` và `UNIT_PATTERN` dùng chung cho cách đọc và rà đơn vị. `fidelity._measurements` giữ hoa thường khi tách ký hiệu để phân biệt bit với byte. `tts.audit_terms` bỏ qua số kèm đơn vị đã được đọc bằng tiếng Việt. `expand_numbers` dựa vào ngữ cảnh trong câu Việt để phân biệt giờ, tỷ lệ, ngày và phân số.
 - `tts.natural_reading` mặc định tắt. [rhythm.py](dub/rhythm.py) gợi ngắt theo thời gian có tiếng và nối ngữ điệu khi phù hợp. [emphasis.py](dub/emphasis.py) ưu tiên cụm nhấn tay 1–8 từ. Khi căn, nếu Whisper không xác định được mốc đủ tin cậy thì giữ giọng cũ. Không ghi dấu ngắt tự động vào lời dịch.
 - [preview.py](dub/preview.py) dùng bản nháp để nghe một câu hoặc cùng câu kề, tách bản thử khỏi WAV chính. Bản thử chưa căn, chưa qua QC và chưa trộn nền. `render_mix_preview` trong Web dành cho thử bộ trộn.
 - [voice_review.py](dub/voice_review.py) gợi ý nghe lại WAV đã căn. [fidelity.py](dub/fidelity.py) gợi ý rà nghĩa, số và thuật ngữ. Các gợi ý này độc lập với điều kiện dừng QC. Không suy chất lượng bản dịch từ tỷ lệ QC.
@@ -84,5 +85,5 @@ Chọn tệp trong [tests/](tests/) và chạy theo [AGENTS.md](AGENTS.md).
 | Bảo toàn dữ liệu, đồng bộ, cache, xuất | `test_project_safety.py`, `test_pipeline_integrity.py`, `test_export_state.py` |
 | Nguồn, dịch, phản hồi, khôi phục | `test_segment.py`, `test_manual_reviews.py`, `test_manual_pipeline.py`, `test_translate.py`, `test_translation_parts.py` |
 | Thời lượng, căn, QC | `test_manual_length.py`, `test_timing_review.py`, `test_align.py` |
-| Lời đọc, nhấn, nhịp, nghe thử, lịch sử | `test_textnorm.py`, `test_expression.py`, `test_rhythm.py`, `test_editor_tools.py` |
+| Rà nghĩa, lời đọc, nhấn, nhịp, nghe thử, lịch sử | `test_translation_quality.py`, `test_textnorm.py`, `test_expression.py`, `test_rhythm.py`, `test_editor_tools.py` |
 | Chất lượng giọng, trộn, phụ đề | `test_dubbing_quality.py`, `test_stage6_7.py`, `test_subtitles_split.py` |

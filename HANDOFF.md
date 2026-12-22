@@ -1,21 +1,21 @@
 # VietDub · Bàn giao phiên làm việc
 
-**2026-12-22 · `main` · HEAD đối chiếu `f307391` · Hoàn thành đợt 1**
+**2026-12-22 · `main` · Mốc trước đợt 2 `823e141` · Đã hoàn thành đợt 2**
 
-## Kết quả
+## Trạng thái
 
-Đã sửa ba lỗi nhập dịch ở mục 1 của [báo cáo trước khi sửa](docs/ra-soat-chat-luong-2026-12-22.md). Commit đợt 1 gồm cả báo cáo làm căn cứ và mô-đun [translation_transaction.py](dub/translation_transaction.py).
+Đợt 1 đã commit riêng tại `823e141`, gồm ba bản sửa nhập dịch, [báo cáo rà soát](docs/ra-soat-chat-luong-2026-12-22.md) và kiểm thử hồi quy. Commit đợt 2 gồm các cải tiến dịch, phát âm và [kiểm thử đối chứng](tests/test_translation_quality.py).
 
-- [translate.py](dub/translate.py) giữ mốc nhập của lời và ngữ điệu theo câu khớp, kể cả khi đổi ID, dịch bổ sung hoặc nhập lại `reply.txt` tổng hợp.
-- CLI và Studio kiểm tra `source_id` từng khối. Với JSON của dự án cũ chưa dùng mã, [xem và xác nhận bằng CLI](so-tay.md#nhập-json-cũ) qua `--legacy`.
-- Lượt ② và ③ có bản sao phục hồi khi ghi lỗi. Lần ghi kế tiếp qua CLI hoặc Web xử lý nhật ký còn dở dưới khóa dự án. Xem [PROJECT.md](PROJECT.md) và D012 trong [DECISIONS.md](DECISIONS.md).
+- [Mẫu dịch](prompts/manual_translate.txt) nhắc giữ đơn vị, tỷ lệ, phủ định và ngoại lệ. [fidelity.py](dub/fidelity.py) gợi ý rà sai nghĩa, tên kỹ thuật và chiều tăng giảm, giữ nguyên điều kiện dừng QC.
+- [textnorm.py](dub/textnorm.py) phân biệt tỷ lệ, giờ, ngày, phân số và `24/7`. Đơn vị dữ liệu phân biệt bit và byte. [tts.py](dub/tts.py) loại số kèm đơn vị khỏi danh sách thuật ngữ cần IPA. [Từ điển chung](dub/assets/phonemes_en.csv) cập nhật cách đọc sáu tên kỹ thuật.
+- Xem [PROJECT.md](PROJECT.md), D013 trong [DECISIONS.md](DECISIONS.md) và [sổ tay](so-tay.md#số-và-đơn-vị). Cách hiểu ký hiệu còn phụ thuộc ngữ cảnh, nhất là khi chỉ có số như `16:10`.
 
-## Kiểm tra
+## Đã kiểm tra
 
-- Trước khi sửa, 10 ca mới thất bại và 2 ca đối chứng đạt. Sau khi sửa, `.venv\Scripts\python.exe -m pytest -q` đạt **524/524**. Đã chạy lại riêng 3 ca giữ sửa tay sau khi bổ sung tình huống nguyên văn lặp có mốc khác nhau, cả 3 đạt.
-- Đã thử CLI, API Studio, giả lập lỗi ghi nhiều tệp và dừng đột ngột tiến trình nhập trong thư mục tạm. Khôi phục khớp cả nội dung và thời điểm sửa. Không dựng lại hoặc sửa video thật, không thử trực tiếp giao diện trình duyệt.
-- Xem [test_translation_parts.py](tests/test_translation_parts.py) và [test_manual_reviews.py](tests/test_manual_reviews.py). Đã cập nhật dữ liệu mẫu của các kiểm thử cũ cho quy tắc mã nguồn và xác nhận JSON cũ.
+- `.venv\Scripts\python.exe -m pytest -q` đạt **595/595**. Thử thêm prompt ②, phần chữ đưa vào TTS, IPA riêng và khóa WAV theo câu.
+- Đã nghe bốn cặp mẫu trước và sau trên VieNeu v3 Turbo, giọng Hải Đăng, cùng seed 42, và một câu bổ sung có GraphQL, Postgres, IoT. Ba SRT mẫu đủ chữ, đúng thứ tự, không chồng mốc.
+- Rà lại bản dịch Docker 71 câu ở chế độ chỉ đọc. Còn hai cảnh báo ở ID 4 và 35, giảm từ bốn. Cùng 10 ID cần đối chiếu lại WAV như trước đợt 2. Chưa dựng lại video thật, chưa thử giao diện qua trình duyệt hoặc gửi prompt cho dịch vụ ngoài.
 
 ## Điểm tiếp tục
 
-Tiếp tục đợt 2 về phát âm và rà nghĩa theo yêu cầu. Lỗi Windows gián đoạn khi đổi tên thư mục sao lưu nguồn ở `source_review.py` thuộc thao tác chia lại câu, chưa xử lý trong đợt này. Đối chiếu trạng thái Git theo [AGENTS.md](AGENTS.md).
+Không còn việc được giao. Đề xuất chưa thực hiện của đợt 3 gồm nhịp giữa các câu, mức âm nghe thử và seed TTS. Không tự dựng lại dự án cũ. Đọc [AGENTS.md](AGENTS.md) và đối chiếu Git khi bắt đầu nhiệm vụ tiếp theo.

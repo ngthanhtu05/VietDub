@@ -20,6 +20,9 @@ def phones(text, dictionary):
     ("CPU", "sˈiː pˈiː jˈuː"), ("GPU", "dʒˈiː pˈiː jˈuː"), ("Node.js", "nˈoʊd dʒˈeɪ ˈɛs"),
     ("GitHub", "ɡˈɪthʌb"), ("ChatGPT", "tʃˈæt dʒˈiː pˈiː tˈiː"),
     ("FastAPI", "fˈæst ˈeɪ pˈiː ˈaɪ"), ("LangChain", "lˈæŋ tʃˈeɪn"),
+    ("SQLite", "ˈɛs kjˈuː ˈɛl lˈaɪt"), ("Redis", "ɹˈɛdɪs"),
+    ("GraphQL", "ɡɹˈæf kjˈuː ˈɛl"), ("LangGraph", "lˈæŋ ɡɹˈæf"),
+    ("IoT", "ˈaɪ ˈoʊ tˈiː"), ("Postgres", "pˈoʊstɡɹɛs"),
 ])
 def test_real_normalizer_keeps_complete_terms(tmp_path, term, ipa):
     d = tts.VieNeuEngine({}, cli.ROOT, tmp_path).phoneme_dict

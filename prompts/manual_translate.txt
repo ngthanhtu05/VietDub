@@ -19,6 +19,8 @@ Kênh · {channel}
 - Dùng lời nói tự nhiên. Với phần mềm hay công cụ, KHÔNG mở đầu câu bằng "Nó" nếu dễ mơ hồ. Nêu tên hoặc lược chủ ngữ khi đã rõ. Lược từ đệm vô nghĩa, đừng dịch máy móc mọi "So" thành "Vậy". KHÔNG thêm từ nhấn mạnh mà bản gốc không có.
 - Giữ cả con số, đơn vị, đối tượng so sánh, tần suất và các từ như "khoảng", "gần", "có thể". Đừng biến một khối lượng tương đương thành số vật thể. Viết số bằng chữ số, giữ nguyên mã kể cả số 0 ở đầu, phiên bản, tên sản phẩm, tệp và lệnh.
 - Trong vi, giữ dạng hiển thị, không chèn phiên âm, nhãn diễn xuất hay Markdown. Chỉ thêm IPA khi có căn cứ về cách đọc. Với mã chữ và số, kiểm tra phần chữ cần đánh vần. Đừng suy ra cách đọc của cả mã từ một con số.
+- Giữ đúng chữ hoa và chữ thường trong đơn vị. Mbps là megabit mỗi giây, MB/s là megabyte mỗi giây. Không tự đổi đơn vị hoặc đảo hai vế tỷ lệ. Giữ ngữ cảnh để phân biệt “tỷ lệ 16:10” với “lúc 16:10”, “hoạt động 24/7” với “ngày 24/7”.
+- Đối chiếu cả hai chiều phủ định và ngoại lệ. Với “unless”, kiểm tra lại điều kiện nào khiến hành động xảy ra. Phân biệt giảm đi với giảm còn, kể cả khi lời gốc dùng danh từ như “a 50% drop”.
 
 ## 4. NHỊP VÀ KIỂM TRA CUỐI
 

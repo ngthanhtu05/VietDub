@@ -7,11 +7,10 @@ import re
 DIGITS = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
 GROUP_UNITS = ["", "nghìn", "triệu", "tỷ", "nghìn tỷ", "triệu tỷ"]
 
-# Đơn vị đứng sau số. Thứ tự: dài trước, ngắn sau.
+# Đơn vị đứng sau số. UNIT_PATTERN sẽ xếp ký hiệu dài trước.
 UNITS = [
     ("km/h", "ki lô mét trên giờ"), ("m/s", "mét trên giây"), ("mAh", "mi li am pe giờ"),
     ("GHz", "gi ga héc"), ("MHz", "mê ga héc"), ("kHz", "ki lô héc"), ("Hz", "héc"),
-    ("TB", "tê ra bai"), ("GB", "gi ga bai"), ("MB", "mê ga bai"), ("KB", "ki lô bai"), ("kB", "ki lô bai"),
     ("fps", "khung hình trên giây"), ("°C", "độ xê"), ("°F", "độ ép"), ("°", "độ"),
     ("km²", "ki lô mét vuông"), ("m²", "mét vuông"), ("m2", "mét vuông"), ("m³", "mét khối"),
     ("km", "ki lô mét"), ("kg", "ki lô gam"), ("mg", "mi li gam"), ("ml", "mi li lít"), ("cm", "xen ti mét"),
@@ -19,6 +18,22 @@ UNITS = [
     ("g", "gam"), ("m", "mét"), ("l", "lít"), ("W", "oát"), ("V", "vôn"), ("h", "giờ"), ("s", "giây"),
     ("K", "ca"), ("x", "lần"),
 ]
+
+# Chữ b/B quyết định bit hay byte. Dùng chung ký hiệu chuẩn khi đọc và khi rà nghĩa.
+DATA_PREFIXES = (("K", "kilo", "ki lô"), ("M", "mega", "mê ga"), ("G", "giga", "gi ga"), ("T", "tera", "tê ra"))
+UNIT_ALIASES = {"FPS": "fps", "L": "l", "mL": "ml", "m2": "m²"}
+for _prefix, _, _spoken in DATA_PREFIXES:
+    for _symbol, _name in (("b", "bít"), ("B", "bai")):
+        _base = _prefix + _symbol
+        UNITS.extend([(_base, f"{_spoken} {_name}"), (_base + "/s", f"{_spoken} {_name} trên giây")])
+        UNIT_ALIASES[_base + "ps"] = _base + "/s"
+        if _prefix == "K":
+            UNIT_ALIASES["k" + _symbol] = _base
+            UNIT_ALIASES["k" + _symbol + "ps"] = _base + "/s"
+            UNIT_ALIASES["k" + _symbol + "/s"] = _base + "/s"
+    UNIT_ALIASES[_prefix.lower() + "bps"] = _prefix + "b/s"
+UNIT_NAMES = dict(UNITS)
+UNIT_NAMES.update({alias: UNIT_NAMES[symbol] for alias, symbol in UNIT_ALIASES.items()})
 CURRENCY_BEFORE = {"$": "đô la", "€": "ơ rô", "£": "bảng Anh", "¥": "yên"}
 CURRENCY_AFTER = {"USD": "đô la", "usd": "đô la", "VND": "đồng", "vnđ": "đồng", "VNĐ": "đồng", "đ": "đồng",
                   "EUR": "ơ rô"}
@@ -26,7 +41,8 @@ SCALES = {"k": "nghìn", "K": "nghìn", "nghìn": "nghìn", "ngàn": "nghìn", "
           "million": "triệu", "billion": "tỷ", "M": "triệu", "B": "tỷ"}
 
 NUM = r"\d+(?:[.,]\d+)*"
-UNIT_PATTERN = "|".join(sorted((re.escape(unit) for unit, _ in UNITS), key=len, reverse=True))
+UNIT_PATTERN = "|".join(sorted(map(re.escape, UNIT_NAMES), key=len, reverse=True))
+NUMBER_WITH_UNIT = re.compile(r"(?<!\w)(?<!\d[.,])(" + NUM + r")\s?(" + UNIT_PATTERN + r")(?!\w)")
 
 
 # ---------------------------------------------------------------- đọc số
@@ -160,6 +176,26 @@ def split_camel_case(text: str) -> str:
     return re.sub(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z]*\b", _split, text)
 
 
+_RATIO_CUE = re.compile(
+    r"\b(?:t[ỉỷ] (?:lệ|số)|khung hình|khung ảnh|màn hình)"
+    r"(?:\s+[\w-]+){0,4}\s*[:=]?\s*$", re.I)
+
+
+def _read_colon(match: re.Match) -> str:
+    left, right = match.groups()
+    prefix = match.string[:match.start()]
+    if (len(right) != 2 or int(right) >= 60 or int(left) > 23
+            or (_RATIO_CUE.search(prefix) and not re.search(r"\b(?:lúc|vào|đến|từ)\s*$", prefix, re.I))):
+        return f"{read_number(left)} trên {read_number(right)}"
+    hour = read_int(int(left)) + " giờ"
+    if right == "00":
+        return hour
+    if right.startswith("0"):
+        suffix = "" if re.match(r"\s*phút\b", match.string[match.end():], re.I) else " phút"
+        return hour + " lẻ " + read_int(int(right)) + suffix
+    return hour + " " + read_int(int(right))
+
+
 def expand_numbers(text: str) -> str:
     def number(token: str) -> str:
         return read_number(token, vietnamese=True)
@@ -178,10 +214,13 @@ def expand_numbers(text: str) -> str:
     text = re.sub(r"\b(thập niên|thập kỷ|những năm|đầu những năm|cuối những năm)\s+(\d{1,3}0)s\b",
                   lambda m: m[1] + " " + read_int(int(m[2])), text, flags=re.I)
     text = re.sub(r"\b((?:19|20)\d0)s\b", lambda m: read_int(int(m[1])), text)
-    # giờ:phút
-    text = re.sub(r"\b(\d{1,2}):(\d{2})\b",
-                  lambda m: f"{read_int(int(m.group(1)))} giờ" + ("" if m.group(2) == "00"
-                                                                  else f" {read_int(int(m.group(2)))}"), text)
+    # Tỷ lệ và giờ có chung dấu hai chấm. Không tách một phần của mốc giờ có giây.
+    text = re.sub(r"(?<![\w:])([01]?\d|2[0-3]):([0-5]\d):([0-5]\d)(?![\w:])",
+                  lambda m: f"{read_int(int(m[1]))} giờ {read_int(int(m[2]))} phút {read_int(int(m[3]))} giây", text)
+    text = re.sub(r"(?<![\w:])(\d{1,6})\s*:\s*(\d{1,6})(?![\w:])", _read_colon, text)
+    text = re.sub(r"\b(ngày)\s+(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?:/(\d{4}))?(?![\w/])",
+                  lambda m: f"{m[1]} {read_int(int(m[2]))} tháng {read_int(int(m[3]))}"
+                  + (f" năm {read_int(int(m[4]))}" if m[4] else ""), text, flags=re.I)
     # Xử lý khoảng và dấu âm trước khi thay số kèm đơn vị thành chữ.
     text = text.replace("−", "-")
     text = re.sub(r"(?<=\d)(\s*(?:%|" + UNIT_PATTERN + r"))?\s*[-–—]\s*(?=-?\d)", r"\1 đến ", text)
@@ -190,8 +229,10 @@ def expand_numbers(text: str) -> str:
     text = re.sub(r"(?<!\w)-\s*(?=[$€£¥]?\d)", "âm ", text)
     # Giữ ngày tháng và đường dẫn, chỉ đọc phân số độc lập.
     def fraction(m: re.Match) -> str:
+        if m[0] == "24/7" and not re.search(r"\b(?:phân số|phép chia)\s*$", m.string[:m.start()], re.I):
+            return "hai mươi tư trên bảy"
         denominator = "tư" if m[2] == "4" else number(m[2])
-        unit = " " + dict(UNITS)[m[3]] if m[3] else ""
+        unit = " " + UNIT_NAMES[m[3]] if m[3] else ""
         return f"{number(m[1])} phần {denominator}{unit}"
 
     text = re.sub(r"(?<![\w/])(\d+)\s*/\s*([1-9]\d*)(?:\s?(" + UNIT_PATTERN + r"))?(?![\w/])",
@@ -209,9 +250,7 @@ def expand_numbers(text: str) -> str:
     # phần trăm
     text = re.sub(r"(" + NUM + r")\s?%", lambda m: f"{number(m.group(1))} phần trăm", text)
     # đơn vị
-    for unit, name in UNITS:
-        text = re.sub(r"(?<![A-Za-z])(" + NUM + r")\s?" + re.escape(unit) + r"(?![\w])",
-                      lambda m, name=name: f"{number(m.group(1))} {name}", text)
+    text = NUMBER_WITH_UNIT.sub(lambda m: f"{number(m[1])} {UNIT_NAMES[m[2]]}", text)
     # x2 -> nhân hai
     text = re.sub(r"(?<![\w])x(\d+)\b", lambda m: f"nhân {read_number(m.group(1))}", text)
     # còn lại: mọi con số (chèn khoảng trắng nếu số dính sát chữ như Web3, MP4, 5G, 3D, GPT 4o, H2O)

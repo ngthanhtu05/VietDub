@@ -53,6 +53,10 @@ yml,wˈaɪ ˈɛm ˈɛl
 json,dʒˈeɪsən
 csv,sˈiː ˈɛs vˈiː
 sql,ˈɛs kjˈuː ˈɛl
+sqlite,ˈɛs kjˈuː ˈɛl lˈaɪt
+redis,ɹˈɛdɪs
+postgres,pˈoʊstɡɹɛs
+IoT,ˈaɪ ˈoʊ tˈiː
 cli,sˈiː ˈɛl ˈaɪ
 ci,sˈiː ˈaɪ
 cd,sˈiː dˈiː
@@ -76,7 +80,7 @@ anthropic,ænθɹˈɑːpɪk
 claude,klˈɔːd
 gemini,dʒˈɛmɪnaɪ
 pytorch,pˈaɪ tˈɔːɹtʃ
-graphql,ɡɹˈæf kjˈuː ˈɛl
+GraphQL,ɡɹˈæf kjˈuː ˈɛl
 kubernetes,kˌuːbɚnˈɛtiːz
 nginx,ˌɛndʒɪnˈɛks
 kubectl,kˈuːb kˈʌtəl
@@ -94,7 +98,7 @@ deno,dˈiːnoʊ
 ruff,ɹˈʌf
 fastapi,fˈæst ˈeɪ pˈiː ˈaɪ
 langchain,lˈæŋ tʃˈeɪn
-langgraph,lˈæŋ ɡɹˈæf
+LangGraph,lˈæŋ ɡɹˈæf
 rag,ɹˈæɡ
 lora,lˈɔːɹə
 gguf,dʒˈiː dʒˈiː jˈuː ˈɛf

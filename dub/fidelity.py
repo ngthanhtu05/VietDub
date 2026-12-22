@@ -5,17 +5,48 @@ import re
 from collections import Counter
 from decimal import Decimal
 
-from dub.textnorm import localize_numbers, number_parts, read_int
+from dub.textnorm import DATA_PREFIXES, UNIT_ALIASES, UNIT_NAMES, UNIT_PATTERN, localize_numbers, number_parts, read_int
 
 _SCALES = {"thousand": 1000, "nghìn": 1000, "ngàn": 1000, "million": 10**6, "triệu": 10**6,
            "billion": 10**9, "tỷ": 10**9, "tỉ": 10**9, "trillion": 10**12}
 _UNITS = {
+    "km/h": r"kilomet(?:er|re)s? per hour|kilômét trên giờ|kph",
+    "m/s": r"met(?:er|re)s? per second|mét trên giây",
+    "km": r"kilomet(?:er|re)s?|kilômét", "m": r"met(?:er|re)s?|mét",
+    "cm": r"centimet(?:er|re)s?", "mm": r"millimet(?:er|re)s?",
+    "kg": r"kilograms?|kilos?|kilôgam", "g": "grams?|gam", "mg": "milligrams?",
+    "l": "lit(?:er|re)s?|lít", "ml": "millilit(?:er|re)s?",
+    "°C": r"degrees? celsius", "°F": r"degrees? fahrenheit",
+    "fps": r"frames? per second|khung hình (?:trên|mỗi) giây",
     "%": "%|percent|per cent|phần trăm", "ms": "milliseconds?|ms|mili-giây|mili giây",
     "s": "seconds?|secs?|s|giây", "min": "minutes?|mins?|phút", "h": "hours?|hrs?|giờ|tiếng",
-    "KB": "kilobytes?|kb", "MB": "megabytes?|mb", "GB": "gigabytes?|gb", "TB": "terabytes?|tb",
     "GHz": "gigahertz|ghz", "MHz": "megahertz|mhz", "Hz": "hertz|hz",
-    "USD": "usd|dollars?|đô la|đô|\\$", "×": "times|x|×|lần",
+    "USD": "usd|dollars?|đô la|đô|\\$", "x": "times|x|×|lần",
 }
+for _prefix, _word, _ in DATA_PREFIXES:
+    for _symbol, _kind in (("b", "bit"), ("B", "byte")):
+        _key = _prefix + _symbol
+        _UNITS[_key + "/s"] = _word + _kind + r"s? per second"
+        _UNITS[_key] = _word + _kind + "s?"
+
+# Dùng cách đọc Việt của TTS cho cả các đơn vị đã được viết bằng chữ.
+_SPOKEN_UNITS = {name: UNIT_ALIASES.get(key, key) for key, name in UNIT_NAMES.items()}
+_SPOKEN_UNITS.update({"độ c": "°C", "độ f": "°F"})
+_UNIT_WORDS = "|".join(sorted(map(re.escape, _SPOKEN_UNITS), key=len, reverse=True))
+_PER_SECOND = r"(?-i:[kKMGT][bB])\s+(?:per second|mỗi giây|trên giây)"
+
+
+def _canonical_unit(unit: str | None) -> str | None:
+    if not unit:
+        return None
+    if re.fullmatch(_PER_SECOND, unit, re.I):
+        unit = unit[:2] + "/s"
+    if unit in UNIT_NAMES:
+        return UNIT_ALIASES.get(unit, unit)
+    folded = unit.lower()
+    if folded in _SPOKEN_UNITS:
+        return _SPOKEN_UNITS[folded]
+    return next((k for k, p in _UNITS.items() if re.fullmatch(p, folded)), None)
 _SMALL = {s: i for i, s in enumerate((
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
     "fifteen sixteen seventeen eighteen nineteen twenty").split())}
@@ -24,7 +55,8 @@ _NUMBER = re.compile(
     r"(?<![\w.])(?P<currency>\$)?(?P<num>-?\d+\s*/\s*[1-9]\d*(?![\d/])|-?\d+(?:[.,]\d+)*|" +
     "(?:" + "|".join(sorted(_SMALL, key=len, reverse=True)) + r")\b)"
     r"(?:\s+(?P<scale>" + "|".join(_SCALES) + r")\b)?"
-    r"(?:\s*(?P<unit>" + "|".join(_UNITS.values()) + r")(?!\w))?(?!\w)", re.I,
+    r"(?:\s*(?P<unit>" + _PER_SECOND + "|(?-i:" + UNIT_PATTERN + ")|" + _UNIT_WORDS + "|" +
+    "|".join(_UNITS.values()) + r")(?!\w))?(?!\w)", re.I,
 )
 
 
@@ -41,11 +73,15 @@ def _value(token: str, vietnamese: bool) -> Decimal:
 
 def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
     result = []
-    text = re.sub(r"\ba (?=thousand|million|billion|trillion)", "one ", text.lower())
+    # Cùng một cách nói về dịch vụ liên tục, tránh coi 24/7 là phép chia.
+    text = re.sub(r"\b24\s*(?:hours? (?:a|per) day|giờ (?:mỗi|một) ngày),?\s+"
+                  r"7\s*(?:days? (?:a|per) week|ngày (?:mỗi|một) tuần)\b", "24/7", text, flags=re.I)
+    text = re.sub(r"\ba (?=thousand|million|billion|trillion)", "one ", text, flags=re.I)
     text = text.replace("−", "-")
     text = re.sub(r"(?<=\d)(%?)\s*[-–—]\s*(?=-?\d)", r"\1 " + ("đến " if vietnamese else "to "), text)
     for match in _NUMBER.finditer(text):
         num, scale, unit = match.group("num", "scale", "unit")
+        num = num.lower()
         if unit == "s" and re.search(r"(?:the|early|mid|late|in)\s*$", text[:match.start()], re.I) and re.fullmatch(r"(?:19|20)?\d0", num):
             unit = None
         # Không coi "one of", "một", "năm" trong văn xuôi là số liệu độc lập.
@@ -54,10 +90,22 @@ def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
         if num.count(".") + num.count(",") > 1 and not re.fullmatch(r"-?[1-9]\d{0,2}(?:[.,]\d{3})+", num):
             if not re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\.\d{3})+,\d+", num):
                 continue  # phiên bản, địa chỉ IP
-        value = _value(num, vietnamese) * _SCALES.get(scale, 1)
-        canonical = next((k for k, p in _UNITS.items() if re.fullmatch(p, unit or "")), None)
-        result.append((value, "USD" if match["currency"] else canonical, match[0], match.start(), match.end()))
-    return text, result
+        if num == "24/7" and not unit and not re.search(r"\b(?:fraction|phân số|phép chia|ngày)\s*$",
+                                                        text[:match.start()], re.I):
+            result.append((Decimal(24), "24/7", match[0], match.start(), match.end()))
+            continue
+        value = _value(num, vietnamese) * _SCALES.get((scale or "").lower(), 1)
+        canonical = _canonical_unit(unit)
+        unit = "USD" if match["currency"] else canonical
+        # Trong “từ 20 xuống 10 đô la”, đơn vị cuối thuộc cả hai đầu khoảng.
+        if result and unit and result[-1][1] is None:
+            n, _, raw, a, b = result[-1]
+            connector = text[b:match.start()].strip().lower()
+            if (connector in ("đến", "tới", "lên", "xuống", "xuống còn", "to")
+                    and re.search(r"\b(?:from|từ)\s*$", text[:a], re.I)):
+                result[-1] = (n, unit, raw, a, b)
+        result.append((value, unit, match[0], match.start(), match.end()))
+    return text.lower(), result
 
 
 def quantities(text: str, vietnamese: bool) -> list[tuple]:
@@ -72,13 +120,14 @@ _TECH = re.compile(
     r"(?:gpt|claude(?:\s+(?:opus|sonnet|haiku))?|gemini|llama|python|node(?:\.js)?|react|cuda|whisper|qwen)"
     r"[- ]?v?\d+(?:\.\d+)*[a-z]?(?:[- ](?:mini|nano|pro|flash|opus|sonnet|haiku))?|"
     r"v\d+(?:\.\d+)+|(?:\d+\.){2,}\d+|"
+    r"sqlite|postgresql|postgres|mysql|mongodb|redis|rabbitmq|graphql|langgraph|iot|"
     r"chatgpt|openai|anthropic|claude|gemini|github|gitlab|pytorch|tensorflow|kubernetes|docker|node\.js|next\.js|typescript|javascript|python|fastapi|langchain|ollama|vue\.js|react\.js"
     r")(?!\w)", re.I,
 )
 _MODAL = (
     ("negation", r"\b(?:not(?! only| just)|never|cannot|without|no(?![,.!]| matter| (?:less|more) than)|nothing|neither)\b|n['’]t\b",
      r"\b(?:không|chẳng|chưa|đừng|chả|khỏi|cấm|tránh|thiếu|ngoại trừ|đâu|miễn|thay vì|chặn)\b", "có thể mất phủ định"),
-    ("condition", r"\b(?:if(?! you (?:look|think|remember))|unless|provided that|as long as)\b", r"\b(?:nếu|khi|miễn|trừ|hễ|lỡ|liệu|giả sử|trường hợp|thì|chỉ cần|dù|xem|muốn|không biết)\b",
+    ("condition", r"\b(?:if(?! you (?:look|think|remember))|unless|provided that|as long as)\b", r"\b(?:nếu|khi|miễn|trừ|hễ|lỡ|liệu|giả sử|hình dung|tưởng tượng|trường hợp|thì|chỉ cần|dù|xem|muốn|không biết)\b",
      "kiểm tra điều kiện"),
     ("certainty", r"\b(?:may(?!\s+\d)|might|could|possibly|perhaps|probably)\b",
      r"\b(?:có thể|có lẽ|có khi|biết đâu|khả năng|có vẻ|dễ|hẳn|chưa chắc|nhiều khả năng)\b",
@@ -119,7 +168,8 @@ def _relations(text: str, numbers: list, vi: bool) -> tuple[dict, set]:
             pos, neg = (vi_pos, vi_neg) if vi else (en_pos, en_neg)
             tail = ""
             if kind == "direction":
-                tail = (r"(?:\s+(?:xuống còn|xuống|còn|lên|thêm|đi))?" if vi else r"(?:\s+(?:by|to))?")
+                tail = (r"(?:\s+(?:xuống còn|xuống|còn|lên|thêm|đi|từ))?" if vi
+                        else r"(?:\s+(?:by|to|from))?")
             m = re.search(r"\b(?:(?P<pos>" + pos + ")|" + neg + ")" + tail +
                           (r"(?:\s+(?:khoảng|gần))?$" if vi else r"(?:\s+(?:about|roughly))?$"), prefix)
             if not m or re.search(r"\b(?:not|never|không|chưa|chẳng)\s*$", prefix[:m.start()]):
@@ -131,6 +181,11 @@ def _relations(text: str, numbers: list, vi: bool) -> tuple[dict, set]:
                     hints[key, "change"] = (True, raw)
                 elif re.search(r"\b(?:by|thêm|đi)\b", phrase):
                     hints[key, "change"] = (False, raw)
+        # Danh từ đứng sau số, chẳng hạn “a 50% drop”. Không vượt sang cụm số kế.
+        if not vi and (key, "direction") not in hints and unit == "%":
+            noun = re.match(r"[\s-]+(increase|rise|gain|growth|drop|fall|decline|decrease|reduction)\b", text[end:])
+            if noun and not re.search(r"\b(?:no|not|never)(?: a)?$", prefix):
+                hints[key, "direction"] = (noun[1] in {"increase", "rise", "gain", "growth"}, raw)
     return hints, ranges
 
 
@@ -147,13 +202,44 @@ def _compare_relations(en: str, vi: str, source: list, actual: list) -> list[dic
     return result
 
 
+_NEGATED_ACTION = re.compile(
+    r"\b(?:không|chưa|chẳng|đừng)\s+(?:(?:thể|cần|nên|được|phải|còn|cho phép)\s+)?"
+    r"(?:bật|tắt|chạy|dùng|sử dụng|hỗ trợ|hoạt động|trực tuyến|cài đặt|kết nối|lưu|xóa|"
+    r"thành công|tồn tại|cho phép|kích hoạt|truy cập|tăng|giảm|cần|phải|nên|thể)\b", re.I)
+_NEGATIVE_CONTEXT = re.compile(
+    r"\b(?:not|never|cannot|without|no|none|nothing|neither|unless|except|avoid\w*|fail\w*|"
+    r"disabled?|offline|is down|unavailable|unable|unsupported|impossible|disallow\w*|prevent\w*|"
+    r"optional|unnecessary|needless|free|lack\w*|stop\w*|forbid\w*|refus\w*)\b|n['’]t\b", re.I)
+
+
+def _check_polarity(en: str, vi: str) -> list[dict]:
+    """Chỉ gợi ý khi có hành động cụ thể, tránh câu hỏi đuôi “có ... không?”."""
+    if re.search(r"\bunless\b", en, re.I):
+        clause = re.search(r"\bnếu\b([^,;.!?]*)", vi, re.I)
+        if clause and not re.search(r"\b(?:không|chẳng|chưa|trừ khi)\b", clause[1], re.I):
+            return [dict(kind="condition", reason="kiểm tra điều kiện ngoại lệ “unless” dịch thành “nếu”")]
+    if not _NEGATIVE_CONTEXT.search(en) and (m := _NEGATED_ACTION.search(vi)):
+        return [dict(kind="negation", reason=f"có thể thêm phủ định “{m[0]}”")]
+    return []
+
+
 def check(en: str, vi: str) -> list[dict]:
     issues = []
     modal_text = re.sub(r"\b(?:in|since|last|this|by|from|until|of) May\b", "", en, flags=re.I)
+    modal_text = re.sub(r"\bwhatever (?:that|it) (?:may|might) be\b", "", modal_text, flags=re.I)
     for kind, source, target, note in _MODAL:
         m = re.search(source, modal_text, re.I)
         if m and not re.search(target, vi, re.I):
             issues.append(dict(kind=kind, reason=f"{note} ({m[0]})"))
+    issues.extend(_check_polarity(en, vi))
+    # So sánh riêng thứ tự hai vế, vì so sánh các số rời không phát hiện đảo tỷ lệ.
+    pair = r"(?<![\w:])(\d+)\s*:\s*(\d+)(?![\w:])"
+    if re.search(r"\bratio\b", en, re.I) or re.search(r"\bt[ỉỷ] lệ\b", vi, re.I):
+        pairs = Counter(re.findall(pair, en))
+        actual_pairs = Counter(re.findall(pair, vi))
+        for a, b in pairs - actual_pairs:
+            if (b, a) in actual_pairs:
+                issues.append(dict(kind="ratio", reason=f"kiểm tra tỷ lệ {a}:{b} bị đảo thành {b}:{a}"))
     literals = re.findall(r"\x60([^\x60\n]+)\x60", en)
     for literal in literals:
         if literal not in vi:
@@ -162,6 +248,8 @@ def check(en: str, vi: str) -> list[dict]:
         if any(token in literal for literal in literals):
             continue
         pattern = re.escape(token).replace(r"\ ", r"\s+")
+        if token.lower() in ("postgres", "postgresql"):
+            pattern = r"postgres(?:ql)?"
         flags = 0 if token.startswith("--") else re.I
         if not re.search(r"(?<![\w-])" + pattern + r"(?!\w|[.-]\w)", vi, flags):
             issues.append(dict(kind="technical", reason=f"kiểm tra tên hoặc phiên bản “{token}”"))

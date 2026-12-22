@@ -18,7 +18,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from dub import bilingual
-from dub.textnorm import count_syllables_bilingual, expand_numbers, localize_numbers, normalize_bilingual, sanitize_ipa
+from dub.textnorm import (NUMBER_WITH_UNIT, count_syllables_bilingual, expand_numbers, localize_numbers,
+                          normalize_bilingual, sanitize_ipa)
 from dub.timing import measured_rate
 from dub.vad import with_pauses
 from dub.utils import (fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json, read_optional_json, trim_silence,
@@ -944,7 +945,8 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
     for r in rows:
         sid = r["id"]
         vi = effective_text(r, shortened)
-        masked = vi
+        # Các đơn vị sau số được đọc bằng tiếng Việt, không phải thuật ngữ cần IPA.
+        masked = NUMBER_WITH_UNIT.sub(" ", vi)
         for ph in multi_phrases:
             pat = re.compile(r"(?<!\w)" + re.escape(ph) + r"(?!\w)", re.IGNORECASE)
             for m in pat.finditer(masked):

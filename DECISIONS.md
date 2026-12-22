@@ -99,3 +99,11 @@ Cơ chế này dựa vào AI đọc và thực thi hướng dẫn trong kho mã,
 Mốc để đối chiếu bản sửa tay là lời và ngữ điệu do phản hồi cung cấp. Khi nguồn thay đổi, chuyển mốc theo câu khớp nguyên văn và thời gian nếu cần. Nếu dùng giá trị đang biên tập làm mốc, lần nhập lại cả bài có thể ghi đè bản sửa. Bắt buộc kiểm tra mã nguồn trên từng khối JSON. Dữ liệu cũ chưa có mã cần được đối chiếu và xác nhận rõ ràng qua CLI.
 
 Một lần nhập có thể thay lời, IPA, SRT nháp, lịch sử, phiên chờ và thông tin dựng. Thay từng tệp nguyên tử vẫn có thể để cả bộ lệch phiên bản. [Cơ chế phục hồi](dub/translation_transaction.py) sao lưu các tệp liên quan dưới khóa dự án trước khi ghi và xóa nhật ký sau khi thành công. Đổi lại cần chỗ trống tạm cho dữ liệu biên tập. WAV và MP4 không nằm trong bản sao này.
+
+## D013 · Dùng chung cách nhận diện đơn vị cho giọng đọc và đối chiếu dịch
+
+**2026-12-22 · bổ sung D008 · [kiểm thử đối chứng](tests/test_translation_quality.py)**
+
+Hạ chữ thường trước khi tách đơn vị khiến bộ rà nghĩa đánh đồng `Mb` với `MB`. Tách ký hiệu đúng hoa thường và quy về cùng đơn vị trước khi so sánh. Chỉ chuyển số, tỷ lệ và đơn vị thành chữ ở đầu vào giọng đọc để giữ nguyên tên, ký hiệu và chữ số trên phụ đề.
+
+Các dấu hiệu ngôn ngữ như “unless” hoặc “a 50% drop” vẫn cần người biên tập đối chiếu. Giữ các gợi ý độc lập với điều kiện dừng QC. Khi thay quy tắc, thử cả câu sai lẫn cách dịch tương đương và kiểm tra khóa WAV của những câu không bị ảnh hưởng.
