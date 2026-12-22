@@ -15,7 +15,7 @@
 
 Trong **Phòng thu**, thanh tiến độ đi từ **1 Nhập video → 2 Nhận diện → 3 Dịch lời → 4 Tạo giọng → 5 Biên tập → 6 Xuất MP4**. Bước được tô đậm dựa trên kết quả đã lưu. Xem nhật ký để theo dõi tác vụ đang chạy.
 
-Khi tác vụ vừa xong thuộc video khác, **Mở kết quả** trong thanh nhật ký đưa bạn đến đúng dự án. Studio giữ nguyên trang đang biên tập và hỏi trước khi bỏ bản nháp để chuyển dự án. Nếu gặp **Đã dừng** hoặc **Có lỗi**, xem khâu cuối trong nhật ký và bấm **Mở dự án**. **Chờ biên tập** nghĩa là quy trình đã dừng trước khi trộn. Chỉ trạng thái **Đã xuất MP4** xác nhận tác vụ dựng đã có tệp video.
+Khi tác vụ vừa xong thuộc video khác, **Mở kết quả** trong thanh nhật ký đưa bạn đến đúng dự án. Studio hỏi trước khi chuyển nếu bạn còn thay đổi chưa lưu. Nếu gặp **Đã dừng** hoặc **Có lỗi**, xem khâu cuối trong nhật ký và bấm **Mở dự án**. **Chờ biên tập** nghĩa là quy trình đã dừng trước khi trộn. Chỉ trạng thái **Đã xuất MP4** xác nhận tác vụ dựng đã có tệp video.
 
 - Bấm **5 Biên tập** để bỏ tìm kiếm cũ và mở các câu **Cần nghe lại**. Nếu không còn cảnh báo âm thanh, bạn sẽ thấy **Tất cả**. Lối tắt này vẫn dùng được sau khi xuất MP4.
 - Mở tab **Biên tập** để tiếp tục với bộ lọc và nội dung đang sửa. Tìm bằng từ khóa hoặc nhập `#91` để lấy đúng câu 91. Chọn **Tất cả** nếu câu đó nằm ngoài bộ lọc đang dùng.
@@ -23,9 +23,22 @@ Khi tác vụ vừa xong thuộc video khác, **Mở kết quả** trong thanh n
 - **Lọc thêm → Rà lời gốc** liệt kê các câu cần nghe lại nguồn hoặc kiểm tra mốc. **Trong prompt ③** cho biết câu nào được đề nghị viết lại, kể cả những ID bạn thêm khi tạo prompt. Một câu có thể thuộc nhiều nhóm. Chỉ xem bộ lọc sẽ giữ nguyên mã yêu cầu. Báo cáo cũ thiếu số đo có thể chưa phân nhóm được.
 - Với câu dư lặng, xem số mili giây đo được sau khi trừ nhịp nghỉ dự kiến, phần được trừ thêm theo VAD, phần còn lại và giới hạn của câu. Dấu gạch ngang chỉ số đo còn thiếu. Cảnh báo nghĩa gồm chiều tăng giảm, mức tối thiểu hoặc tối đa và thứ tự hai đầu khoảng. Hãy đối chiếu từng câu với nguồn. Những cảnh báo này không làm quy trình dừng trước khi trộn.
 - Sau khi nhập bản dịch, có thể sửa ngay lời Việt và ngữ điệu. Bấm **Nghe** khi đã có âm thanh. Chọn **Lưu sửa đổi** hoặc nhấn Ctrl+S trong tab này để lưu. **Dựng lại video** lưu rồi đọc lại, căn giờ và xuất MP4.
-- Đổi tab giữ bản nháp, tìm kiếm và bộ lọc. Khi hai cửa sổ cùng sửa, Studio đối chiếu riêng lời Việt, ngữ điệu và từng khóa IPA. Nếu hai giá trị khác nhau cho cùng một mục, chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu**, sau đó bấm lưu lần nữa. Nếu câu bị đổi nguồn hoặc đổi mốc, hãy sao chép bản nháp trước khi tải lại. Bản nháp chưa lưu không tồn tại sau khi đóng trang.
-- Khi chọn video khác, bạn vẫn có thể gõ trong lúc chờ tải. Nếu còn nháp khi video mới sẵn sàng, chọn **Hủy** để ở lại và lưu tiếp. Xác nhận chuyển video sẽ bỏ các thay đổi chưa lưu.
+- Đổi tab giữ bản nháp, tìm kiếm và bộ lọc. Khi hai cửa sổ cùng sửa, Studio đối chiếu riêng lời Việt, ngữ điệu, cụm nhấn và từng mục IPA. Nếu hai giá trị khác nhau cho cùng một mục, chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu**, sau đó kiểm tra và lưu lại.
+- Khi chọn video khác, bạn vẫn có thể gõ trong lúc chờ tải. Nếu còn nháp khi video mới sẵn sàng, chọn **Hủy** để ở lại. Nếu chuyển, có thể mở lại nháp đã lưu trên máy bằng cách chọn đúng video.
 - Khi đã có QC, dùng **Sửa bằng AI** nếu muốn nhờ ChatGPT hoặc Claude. Nhập thêm ID vào **Sai nội dung**, **Thiếu tự nhiên** hoặc **Sai phát âm** nếu cần. Bấm **Tạo và sao chép prompt**, gửi prompt rồi dán JSON và chọn **Áp dụng và kiểm tra lại**. Số câu cần viết lại có thể ít hơn số cảnh báo. Mở bảng không tạo yêu cầu mới. Khi đang chờ phản hồi, tránh tạo lại prompt vì mã yêu cầu có thể thay đổi.
+
+### Bản nháp trên máy
+
+Studio tự lưu lời Việt, ngữ điệu, cụm nhấn và bảng IPA riêng của video ngay khi bạn sửa. Thanh dưới ba tab cho biết tình trạng lưu nháp. Lời gốc đang sửa, ô trả lời của các lượt ①–③ và JSON của phiên dịch từng phần chưa gửi không nằm trong nháp này. Hãy lưu hoặc sao chép các phần đó trước khi đổi video hay đóng trang.
+
+1. Sau khi tải lại hoặc mở lại trình duyệt, truy cập đúng địa chỉ Studio bằng cùng hồ sơ trình duyệt. Studio ưu tiên mở video có nháp mới nhất. Thư viện đánh dấu **Nháp** cạnh các video còn nháp.
+2. Chọn **Xem nháp**. Mỗi cửa sổ có bản riêng. Chọn theo thời điểm, kiểm tra nội dung rồi bấm **Khôi phục**. **Đóng** giữ nháp để xem sau. **Bỏ bản nháp** yêu cầu xác nhận và chỉ bỏ bản đang chọn.
+3. Khôi phục đưa nội dung vào ô sửa, chưa ghi lời đã duyệt hay dựng lại video. Nếu nguồn hoặc mốc đã đổi, hoặc lời nháp không còn cụm nhấn vừa được duyệt, hãy sao chép phần cần giữ trong ô xem nháp. IPA đang gõ dở có thể khôi phục khi bảng đã lưu chưa đổi. Nếu bảng đã đổi, hãy sao chép JSON dở để đối chiếu.
+4. Chọn giá trị cần giữ nếu có xung đột. Bấm **Lưu sửa đổi** cho lời, ngữ điệu và cụm nhấn. Bấm **Lưu & Kiểm tra IPA** riêng cho IPA. Lưu một phần vẫn giữ nháp phần còn lại và chữ gõ thêm trong lúc chờ lưu.
+
+Trước khi lưu thay đổi lời gốc, hãy lưu hoặc bỏ phần chỉnh sửa lời Việt và IPA. Nếu muốn xóa hết bảng IPA riêng, nhập `{}` rồi bấm **Lưu & Kiểm tra IPA**. Để trống ô IPA sẽ giữ nháp đang gõ dở và chặn lưu bảng vào dự án.
+
+Nháp nằm trong dữ liệu trang web của trình duyệt. Người dùng chung hồ sơ có thể xem nháp. Hãy bỏ nháp không cần giữ, nhất là trước khi xóa hoặc di chuyển dự án. Xóa dữ liệu trang web, đóng phiên riêng tư hoặc đổi máy có thể khiến bạn mất quyền truy cập nháp. Nếu trình duyệt chặn lưu hoặc hết chỗ, giữ trang mở và lưu vào dự án hoặc sao chép nội dung trước khi thoát. Khi bản xem thiếu phần vừa gõ do lỗi lưu nháp, Studio tạm khóa **Bỏ bản nháp** để tránh mất phần đó.
 
 ### Nghe và so sánh lời vừa sửa
 
@@ -170,7 +183,7 @@ Sau khi sửa nguồn, VietDub giữ riêng giá trị đã nhận ban đầu ch
 
 Khi nhập lượt ② hoặc áp dụng lượt ③, nếu ghi tệp thất bại, VietDub phục hồi dữ liệu trước lần ghi. Nếu chương trình bị dừng giữa chừng và còn `pending_translation_import.json`, giữ nguyên tệp này cùng thư mục `.translation-…`. Chạy lại lệnh nhập tương ứng bằng mã dự án. VietDub phục hồi trước khi xử lý phản hồi. Nếu cần giữ riêng một JSON mới, đặt ở tệp khác và truyền đường dẫn vào lệnh nhập. Khi CLI báo đã nhận một phần và liệt kê ID còn thiếu, phần hợp lệ đã được lưu.
 
-VietDub lưu bản sao trong `backups/translations/` trước khi thay phiên hoặc đổi nguồn đang dịch dở. Các thay đổi còn đang gõ chỉ tồn tại trên trang. Trong **Dịch & IPA**, Ctrl+S ưu tiên phần đã nhận đang sửa, tiếp đến là bảng IPA, lời gốc và ô trả lời chính. Lệnh tắt không khởi chạy dựng video.
+VietDub lưu bản sao trong `backups/translations/` trước khi thay phiên hoặc đổi nguồn đang dịch dở. Các thay đổi trong ô JSON của phiên đang nhập chỉ tồn tại trên trang cho đến khi bấm **Lưu phần đã nhận**. Trong **Dịch & IPA**, Ctrl+S ưu tiên phần đã nhận đang sửa, tiếp đến là bảng IPA, lời gốc và ô trả lời chính. Lệnh tắt không khởi chạy dựng video.
 
 Qua CLI, cờ `--part-size` nhận giới hạn từ 1 đến 500 câu. Mỗi lần xuất tạo một thư mục riêng trong `manual/parts/`. Cờ `--clip` chỉ sao chép phần đầu. Thay nội dung `manual/reply.txt` bằng từng phản hồi rồi chạy lệnh nhập tương ứng.
 

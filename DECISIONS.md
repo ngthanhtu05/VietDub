@@ -54,7 +54,7 @@ Windows có thể khóa tệp đang phát. [exports.py](dub/exports.py) chuẩn 
 
 ## D007 · Lưu riêng phản hồi từng phần và đối chiếu phiên bản
 
-**2026-12-19 · `5ec16fa` · bổ sung `56b36de`, `f307391` và D012**
+**2026-12-19 · `5ec16fa` · bổ sung `56b36de`, `f307391` và D012 · D024 cập nhật phạm vi nháp khi đóng trang**
 
 Bản dịch dài có thể đến sai thứ tự, lặp hoặc bị gián đoạn. [translation_parts.py](dub/translation_parts.py) lưu phần đã nhận theo nguồn và tập ID, giữ bản dịch chính đến khi đủ câu. Khi nhập lại hoặc có hai cửa sổ cùng sửa, đối chiếu phiên bản để giữ các sửa đổi độc lập và báo xung đột.
 
@@ -154,7 +154,7 @@ Dùng mốc trên 20 ký tự/giây để lọc trong Studio. Khung ngắn chứ
 
 ## D020 · Kiểm tra nháp khi video mới sẵn sàng và phục hồi trọn lần lưu
 
-**2026-12-22 · `6ee51e5` · bổ sung D007, D009 và D012 · [kiểm thử trình duyệt](tests/test_studio_browser.py) và [kiểm thử lỗi ghi](tests/test_editor_tools.py)**
+**2026-12-22 · `6ee51e5` · bổ sung D007, D009 và D012 · D024 thay thế phần chỉ giữ nháp biên tập trên trang · [kiểm thử trình duyệt](tests/test_studio_browser.py) và [kiểm thử lỗi ghi](tests/test_editor_tools.py)**
 
 Trong lúc tải video khác, người dùng vẫn có thể gõ ở video hiện tại. Studio chỉ hỏi một lần sau khi nhận đúng phản hồi mới nhất và trước khi thay dữ liệu trên trang. Hủy chuyển giữ nguyên trình biên tập. Phản hồi đến muộn của yêu cầu đã bị thay thế không được hỏi bỏ nháp.
 
@@ -183,3 +183,15 @@ Nhận diện ngày đủ ba thành phần trước khi tách phân số để `
 Một câu có thể vừa cho phép đăng nhập vừa cấm chỉnh sửa. Chỉ tìm từ phủ định trên toàn câu sẽ bỏ sót khi hai quyền bị đảo. Tương tự, đổi thời gian của A và B cho nhau vẫn giữ nguyên các số và đơn vị. [Bộ rà nghĩa](dub/fidelity.py) đối chiếu từng hành động nhận diện được và xét riêng vế điều kiện. Với số liệu, chỉ gợi ý đổi chỗ khi ghép được ít nhất hai nhãn chung rõ ràng và các nhãn thay đổi vẫn có cùng bộ giá trị kèm đơn vị. Đổi thứ tự trình bày vẫn hợp lệ.
 
 Khi có nhiều mốc thời lượng viết tắt dễ nhầm, đề nghị người dịch ghi rõ đơn vị. Không tự diễn giải theo thứ tự vế vì bản dịch có thể đổi thứ tự. Các quy tắc dựa trên mẫu từ nên vẫn có thể bỏ sót hoặc báo nhầm. Giữ `fidelity_issues` độc lập với `manual_review`, tập ID mặc định ở lượt ③ và điều kiện dừng trước khi trộn. Không thay dữ liệu nhập, đầu vào TTS hay dấu vân tay dựng chỉ vì thay đổi gợi ý.
+
+## D024 · Giữ nháp biên tập trong trình duyệt và khôi phục theo lựa chọn
+
+**2026-12-23 · `1896660` · Mở rộng đợt 5 · bổ sung D007, thay thế phần lưu nháp trên trang của D020 · [kiểm thử Chrome](tests/test_studio_browser.py) và [kiểm thử API](tests/test_editor_tools.py)**
+
+Mở lại trang từng làm mất nháp dù đổi tab vẫn giữ được. [Studio](dub/web_ui.html) lưu ngay vào `localStorage` để có thể mở lại sau khi đóng trình duyệt. Mỗi lần mở trình biên tập dùng khóa riêng để hai cửa sổ không ghi đè nháp của nhau. Mã thư mục tách các dự án trùng tên video. Đổi địa chỉ Studio, hồ sơ trình duyệt hoặc di chuyển thư mục có thể khiến nháp cũ không còn hiển thị.
+
+Khôi phục cần người dùng chọn. Studio đối chiếu nguồn, lời, ngữ điệu, cụm nhấn và IPA với dữ liệu mới tải, giữ nháp cho sao chép nếu không ghép an toàn. [API](dub/web.py) kiểm tra lại thư mục và nguồn dưới khóa khi nhận các mã này để chặn thay đổi xảy ra sau khi xem nháp. Chỉ thao tác lưu vào dự án mới thay dữ liệu đã duyệt. Giữ nguyên giao dịch lưu và lịch sử của D020.
+
+Ô IPA trống có thể là bước trung gian khi thay cả bảng. Chỉ nhận đối tượng JSON hợp lệ để lưu vào dự án, dùng `{}` để xóa hết. Không tự gửi lại IPA nếu người dùng đã gõ thêm trong lúc chờ đối chiếu. Khi kho trình duyệt hết chỗ, bản xem có thể thiếu phần mới gõ nên phải chặn thao tác bỏ nháp đang sửa từ bản xem cũ.
+
+Kho trình duyệt có giới hạn, có thể bị chặn hoặc bị xóa. Khi ghi lỗi, báo rõ để người dùng sao chép hoặc lưu trực tiếp. Nháp chứa nội dung biên tập có thể đọc được trong cùng hồ sơ trình duyệt. Giới hạn phạm vi ở lời Việt, ngữ điệu, cụm nhấn và IPA. Giữ phần nhập phản hồi, duyệt lời gốc và phiên dịch từng phần theo quy trình cũ.

@@ -59,7 +59,11 @@ Trong **Biên tập → Xem phụ đề**, chọn **Tiếng Việt**, **Song ng�
 
 **Hoàn tác** dưới câu bỏ thay đổi chưa lưu của câu đó. **Lưu sửa đổi** giữ bản sửa để dựng sau. Vào **Lịch sử chỉnh sửa** để so sánh và khôi phục lời, ngữ điệu và IPA đã lưu. **Dựng lại video** lưu rồi chạy lại phần đọc, căn giờ và xuất video. Xem [hướng dẫn biên tập](so-tay.md#biên-tập-trong-studio).
 
-Khi chuyển video, Studio đợi video mới tải xong rồi mới hỏi có bỏ nháp hay không. Chọn **Hủy** để giữ cả phần vừa gõ trong lúc chờ. Nếu lưu lời hoặc IPA gặp lỗi, Studio phục hồi bộ tệp trước lần lưu để bạn có thể thử lại.
+Studio tự giữ **lời Việt, ngữ điệu, cụm nhấn và bảng IPA** đang sửa trong trình duyệt. Nếu tải lại hoặc đóng nhầm trang, mở lại Studio trong cùng hồ sơ trình duyệt và cùng địa chỉ. Chọn video có dấu **Nháp**, bấm **Xem nháp → Khôi phục**. Kiểm tra rồi chọn **Lưu sửa đổi** cho lời và **Lưu & Kiểm tra IPA** cho phát âm. Khôi phục chỉ điền các ô sửa. Xem [cách quản lý nháp trên máy](so-tay.md#bản-nháp-trên-máy).
+
+Khi chuyển video, chọn **Hủy** nếu muốn ở lại và lưu tiếp. Hãy sao chép trước lời gốc đang sửa và các phản hồi JSON chưa gửi vì chúng nằm ngoài phần tự lưu. Lưu hoặc bỏ nháp IPA trước khi thay lời gốc. Nếu muốn xóa toàn bộ IPA riêng của video, nhập `{}` rồi bấm **Lưu & Kiểm tra IPA**. Ô trống được coi là JSON đang gõ dở.
+
+Nếu trình duyệt báo không thể cập nhật nháp, hãy lưu hoặc sao chép trước khi đóng trang. Nếu lưu lời hoặc IPA vào dự án gặp lỗi, Studio phục hồi bộ tệp trước lần lưu để bạn có thể thử lại.
 
 Nếu hai cửa sổ cùng sửa một câu hoặc mục IPA, Studio sẽ hiển thị hai giá trị khi có xung đột. Chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu** rồi lưu lại. Trong **Biên tập → Lọc thêm**, có thể xem riêng các câu cần **Rà lời gốc** và các câu **Trong prompt ③**.
 

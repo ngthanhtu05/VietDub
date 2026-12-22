@@ -1,18 +1,18 @@
 # VietDub · Bàn giao phiên làm việc
 
-**23/12/2026 · `main` · Mốc trước đợt 6.1 đã đối chiếu với GitHub là `6c34ce1`. Mã và kiểm thử ở `b91481e`, tài liệu đi cùng bản bàn giao này.**
+**23/12/2026 · `main` · Mốc trước khi rà soát đã đối chiếu với GitHub là `f3f002b`. Mã và kiểm thử ở `1896660`, tài liệu đi cùng bản bàn giao này.**
 
 ## Điểm tiếp tục
 
-Đã hoàn tất rà soát đợt 6.1. **Không còn việc triển khai được giao.** Xem [bộ đối chiếu nghĩa](dub/fidelity.py), [kiểm thử dịch](tests/test_translation_quality.py), [PROJECT.md](PROJECT.md), D023 trong [DECISIONS.md](DECISIONS.md) và [sổ tay](so-tay.md). Khi tiếp tục, đối chiếu `HEAD` với `git ls-remote origin refs/heads/main`.
+Đã hoàn tất rà soát phần mở rộng đợt 5. **Không còn việc triển khai được giao.** [Studio](dub/web_ui.html) giữ nháp riêng từng video và cửa sổ. [API](dub/web.py) đối chiếu nguồn và thư mục khi lưu. Khi tiếp tục, kiểm tra `HEAD` với `git ls-remote origin refs/heads/main`.
 
-- Đã thêm 65 ca, gồm 14 ca bổ sung khi rà soát. Kiểm tra cả điều kiện trong cách nói “chỉ … khi …”, tách phủ định của vế kết quả và giữ các vế ghép để rà từng hành động. Nhận diện đổi số giữa các nhãn và gợi ý viết rõ đơn vị thời lượng. Vẫn có thể báo nhầm hoặc bỏ sót ở câu phức tạp. Giữ nguyên dịch thủ công, lời đọc, khóa WAV, prompt ③ mặc định và điều kiện dừng QC.
-- Báo cáo cục bộ `docs/ra-soat-chat-luong-dot-5-7.md` có từ trước, nằm ngoài commit đợt 6.1. Khôi phục nháp khi mở lại trang và chia phụ đề có xét cả hai tiếng vẫn là đề xuất. Lần rà trước thấy mất nháp lời Việt khi mở lại trang trên Chrome ở 390 và 1366 px.
+- Khi có xung đột phải chọn giá trị. Nguồn, mốc hoặc cụm nhấn không còn tương thích thì giữ nội dung để sao chép. Nháp phụ thuộc vào địa chỉ và hồ sơ trình duyệt. Sửa nguồn, các ô phản hồi và JSON của phiên nhập dở nằm ngoài phần tự lưu. Xem [README](README.md), [sổ tay](so-tay.md#bản-nháp-trên-máy), [PROJECT.md](PROJECT.md) và D024 trong [DECISIONS.md](DECISIONS.md).
+- Khi rà soát đã chặn xóa IPA do ô trống, tự gửi phần gõ thêm lúc xử lý xung đột, mất cụm nhấn vừa duyệt và bỏ nháp từ bản xem cũ lúc hết chỗ. Muốn xóa hết IPA riêng, dùng `{}`. Báo cáo cục bộ `docs/ra-soat-chat-luong-dot-5-7.md` có từ trước, chưa được Git theo dõi. Thử chỗ ngắt và tốc độ đọc song ngữ trên mẫu SO vẫn là đề xuất.
 
 ## Kiểm tra đã hoàn tất
 
-- Dùng `.venv\Scripts\python.exe`, `PYTHONUTF8=1` và `PYTHONPATH` trỏ tới `build/test-browser-deps`. `-m dub --help`, `-m dub check`, `git diff --check` và `git diff --cached --check` thành công. Nhóm dịch đạt 207/207. `-m pytest -q --tb=short` đạt **786/786** trong 160,61 giây, gồm [kiểm thử Chrome](tests/test_studio_browser.py).
-- Thử riêng 320 tổ hợp điều kiện, 288 hoán vị số liệu và 168 câu ghép, kết quả đúng như dự kiến. Trên bản sao KT và HT, 75 câu giữ nguyên danh sách cảnh báo. Mẫu NH 1 hết hai gợi ý nhầm. Dự án tạm dùng WAV giả lập với `--review-qc` có hai cảnh báo nghĩa, prompt ③ trống, `exports.current` xác nhận bộ xuất, chạy lại không tạo WAV. Chưa nghe lại hay dựng dự án thật.
+- Dùng `.venv\Scripts\python.exe`, `PYTHONUTF8=1` và `PYTHONPATH` trỏ tới `build/test-browser-deps`. `-m dub --help`, `-m dub check`, `git diff --check` và `git diff --cached --check` thành công. `-m pytest -q --tb=short` đạt **808/808** trong 210,55 giây. Đợt này thêm 19 ca [Chrome](tests/test_studio_browser.py) và 3 ca [API](tests/test_editor_tools.py), gồm 7 ca khi rà soát.
+- Đóng hẳn Chrome rồi mở lại cùng hồ sơ tạm ở 390 và 1366 px, khôi phục đúng. Kiểm tra sáu trạng thái Studio ở cả hai cỡ, mô phỏng ba trạng thái bằng báo cáo QC đã lưu vì khóa WAV cũ. Thử riêng cả lỗi đọc kho trình duyệt, gõ thêm khi lưu IPA và có bản duyệt mới giữa lúc xem và khôi phục. Chưa thử trình duyệt khác hoặc dựng dự án thật.
 
 ## Bối cảnh cần giữ
 
