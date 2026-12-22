@@ -41,6 +41,8 @@ Với video dài, trong **Dịch & IPA** đổi **Gửi cả bài** thành tối
 
 Mở **Dịch & IPA → Phần đã nhận và bản sao** để xem và sửa JSON đang chờ, hủy phiên hoặc khôi phục bản sao. Nếu bạn đã sửa IPA bằng tay, một phản hồi lặp lại cách đọc cũ sẽ giữ nguyên bản sửa. Nếu có xung đột, bỏ mục đó khỏi JSON hoặc sửa bảng IPA trước khi nhập.
 
+Mỗi khối JSON ở lượt ② cần đúng `source_id` của prompt hiện tại, kể cả khi dịch bổ sung. Nếu thiếu mã, hãy yêu cầu ChatGPT hoặc Claude trả lại đúng định dạng. Với dự án cũ chưa từng dùng mã, xem [cách kiểm tra và nhập JSON cũ](so-tay.md#nhập-json-cũ). Khi ghi lời hoặc IPA gặp lỗi, VietDub khôi phục bộ dữ liệu trước lần nhập.
+
 Để tự sửa, mở **Biên tập**, chỉnh lời Việt hoặc ngữ điệu rồi bấm **Nghe thử** ngay dưới câu. Bạn có thể xem chữ thực tế gửi cho VieNeu, nghe **Một câu** hoặc **Cùng câu kề**, rồi so sánh **Giọng gốc**, **Bản đã căn** và **Nghe bản thử**. Không cần lưu hay dựng lại MP4 để thử. Bản thử chưa căn giờ, chưa qua QC và chưa trộn nền.
 
 Để **nhấn một cụm từ**, bôi đen 1–8 từ liền nhau trong ô lời Việt, bấm **Nhấn cụm → Nghe thử**. Bật hoặc tắt **Nhấn cụm đang chọn** rồi bấm **Nghe bản thử** để đối chiếu. Chọn **Lưu sửa đổi** để giữ lựa chọn hoặc **Dựng lại video** để áp dụng. Whisper tìm mốc từ trên giọng Việt. Khi không xác định được mốc đáng tin cậy, VietDub giữ giọng cũ và báo **Chưa khớp mốc từ**.

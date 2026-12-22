@@ -131,6 +131,18 @@ $src = "D:\Video\bai-hoc.mp4"
 3. Kiểm tra số câu đã nhận và còn thiếu. Chỉ các phần đã nhập thành công được lưu trong `manual/translation_pending.json`. Bạn có thể mở lại dự án và dán riêng phần kế tiếp. Nếu gửi lại cùng nội dung, mỗi ID vẫn chỉ được tính một lần. Nếu hai phần cho lời, ngữ điệu hoặc IPA khác nhau, phần cũ được giữ. Bỏ mục trùng trong JSON mới hoặc sửa cho khớp rồi nhập lại.
 4. Với phần cuối, chọn **Nhập bản dịch và dựng video** nếu muốn chạy tiếp. Khi đủ câu, VietDub gộp lời, ngữ điệu và IPA, lưu phản hồi đầy đủ vào `manual/reply.txt` và kết thúc phiên nhập. Nếu sửa nguồn giữa chừng, hãy lấy prompt mới. Phần đang chờ của phiên bản khác sẽ không được gộp vào lời mới.
 
+### Nhập JSON cũ
+
+Studio kiểm tra `source_id` trên từng khối, kể cả khi tất cả ID câu đều khớp. Với prompt đã có mã, hãy dùng phản hồi đúng phiên bản. Nếu thiếu mã, gửi lại prompt và yêu cầu trả đủ JSON. Không chép mã của video đang mở vào một phản hồi chưa rõ nguồn.
+
+Nếu dự án cũ chưa có prompt yêu cầu `source_id`, dùng PowerShell để xem từng cặp lời gốc và bản dịch, ngữ điệu và IPA trước khi quyết định nhập. Với `$py` và `$src` đã đặt ở trên, chạy lệnh sau.
+
+```powershell
+& $py -m dub import-translate $src --legacy
+```
+
+Lệnh đọc `manual/reply.txt`. Có thể thêm đường dẫn JSON cũ sau `$src`. Gõ `NHAP` khi đã đối chiếu đúng video, hoặc nhấn Enter để hủy. Cờ này không cho phép bỏ mã của prompt mới, trộn các khối có và không có mã hay dùng mã sai. Các bản dịch đã lưu vẫn mở được mà không cần nhập lại.
+
 ### Sửa hoặc khôi phục phần đã nhận
 
 Mở **Dịch & IPA → Phần đã nhận và bản sao** ở phía trên ô dán JSON. Mục này xuất hiện khi có phần đang chờ hoặc có bản sao.
@@ -139,6 +151,10 @@ Mở **Dịch & IPA → Phần đã nhận và bản sao** ở phía trên ô d�
 - **Hủy phiên nhập** sao lưu phần đang chờ rồi xóa phần này khỏi phiên hiện tại. Bản dịch và IPA đang dùng được giữ nguyên.
 - Để quay lại, chọn bản sao theo thời gian, xem số câu phù hợp rồi bấm **Khôi phục**. Phần phục hồi thay thế phiên đang chờ sau khi sao lưu. Nếu lời gốc đã đổi, chỉ câu trùng ID, nguyên văn và cả hai mốc được lấy lại. Khi chỉ khôi phục được một phần hoặc khác phiên bản nguồn, hãy kiểm tra lại IPA vì bảng cũ sẽ không được nhập kèm.
 - Nếu phần đã nhận xung đột với lời sửa tay, sửa giá trị trong phiên đang nhập rồi dán lại phần cuối. Nếu cửa sổ khác vừa lưu, sao chép bản nháp trước khi bấm **Tải lại**.
+
+Sau khi sửa nguồn, VietDub giữ riêng giá trị đã nhận ban đầu cho những câu ghép lại được. Nếu nhập lại lời hoặc ngữ điệu cũ, bản sửa tay được giữ. Nếu cả hai bên cùng thay đổi một trường theo hai cách khác nhau, VietDub báo xung đột để bạn chọn.
+
+Khi nhập lượt ② hoặc áp dụng lượt ③, nếu ghi tệp thất bại, VietDub phục hồi dữ liệu trước lần ghi. Nếu chương trình bị dừng giữa chừng và còn `pending_translation_import.json`, giữ nguyên tệp này cùng thư mục `.translation-…`. Chạy lại lệnh nhập tương ứng bằng mã dự án. VietDub phục hồi trước khi xử lý phản hồi. Nếu cần giữ riêng một JSON mới, đặt ở tệp khác và truyền đường dẫn vào lệnh nhập. Khi CLI báo đã nhận một phần và liệt kê ID còn thiếu, phần hợp lệ đã được lưu.
 
 VietDub lưu bản sao trong `backups/translations/` trước khi thay phiên hoặc đổi nguồn đang dịch dở. Các thay đổi còn đang gõ chỉ tồn tại trên trang. Trong **Dịch & IPA**, Ctrl+S ưu tiên phần đã nhận đang sửa, tiếp đến là bảng IPA, lời gốc và ô trả lời chính. Lệnh tắt không khởi chạy dựng video.
 

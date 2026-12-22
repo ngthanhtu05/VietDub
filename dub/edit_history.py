@@ -23,9 +23,9 @@ def current(work: Path) -> dict:
             "short": read_optional_json(work / "shortened.json", {})}
 
 
-def checkpoint(work: Path, label: str) -> None:
+def checkpoint(work: Path, label: str, *, key: int | None = None) -> None:
     if (work / "translated.json").is_file():
-        write_json(_folder(work) / f"{time.time_ns()}.json", {"label": label, **current(work)})
+        write_json(_folder(work) / f"{key or time.time_ns()}.json", {"label": label, **current(work)})
 
 
 def versions(work: Path) -> list[str]:

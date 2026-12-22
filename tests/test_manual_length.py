@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from dub import cli
+from dub import cli, sync
 
 from dub.translate import _syllable_plan, export_manual_prompt, import_manual_reply
 
@@ -58,9 +58,10 @@ def test_manual_prompt_puts_target_first_without_requiring_self_count(tmp_path):
     assert "```json" in txt and "nút Copy" in txt  # yêu cầu bọc code block để hiện nút Copy trên ChatGPT/Claude
 
 
-def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
+def test_legacy_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
     _write_project(tmp_path)
-    export_manual_prompt(tmp_path, ROOT, align_cfg={})
+    # Dự án cũ chưa xuất prompt có mã nguồn cho phép dán nối bản sửa.
+    (tmp_path / "manual").mkdir(exist_ok=True)
     reply = tmp_path / "manual" / "reply.txt"
     reply.write_text(json.dumps({"phonemes": {}, "sentences": [
         {"id": 1, "syl": 5, "vi": "Câu này quá ngắn thôi."},
@@ -68,7 +69,7 @@ def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
         {"id": 3, "syl": 10, "vi": "Cảm ơn các bạn đã theo dõi video nhé."},
     ]}, ensure_ascii=False), encoding="utf-8")
 
-    res = import_manual_reply(tmp_path, ROOT, align_cfg={})
+    res = import_manual_reply(tmp_path, ROOT, align_cfg={}, confirm_legacy=lambda *_: True)
     assert res["ok"] is True
     assert res["length_fix"]["short"] == [1] and res["length_fix"]["long"] == [2]
     assert {i["id"]: i["action"] for i in res["length_fix"]["items"]} == {1: "expand", 2: "shorten"}
@@ -83,7 +84,7 @@ def test_import_flags_wrong_length_and_fix_reply_can_be_appended(tmp_path):
                                        "để tiết kiệm thời gian mỗi ngày."},
             {"id": 2, "syl": 8, "vi": "Ghi chú nhanh một chút nhé các bạn."},
         ], ensure_ascii=False))
-    res2 = import_manual_reply(tmp_path, ROOT, align_cfg={})
+    res2 = import_manual_reply(tmp_path, ROOT, align_cfg={}, confirm_legacy=lambda *_: True)
     assert res2["length_fix"]["short"] == [] and res2["length_fix"]["long"] == []
     assert not res2["length_fix"]["items"]
     assert legacy.read_text() == "old record"
@@ -102,7 +103,8 @@ def test_web_import_reply_returns_only_forecast_ids(tmp_path):
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text("work_dir: work\nalign: {}\n", encoding="utf-8")
     client = TestClient(create_app(config_path=cfg_file, root=tmp_path))
-    reply = json.dumps({"phonemes": {}, "sentences": [
+    project = client.get("/api/project/dQw4w9WgXcQ").json()
+    reply = json.dumps({"source_id": project["source_revision"], "phonemes": {}, "sentences": [
         {"id": 1, "syl": 5, "vi": "Câu này quá ngắn thôi."},
         {"id": 2, "syl": 8, "vi": "Ghi chú nhanh một chút nhé các bạn."},
         {"id": 3, "syl": 10, "vi": "Cảm ơn các bạn đã theo dõi video nhé."},
@@ -131,7 +133,7 @@ def test_import_only_flags_clearly_short_sentences(tmp_path):
         {"id": 1, "vi": "Hôm nay mình muốn chia sẻ với các bạn một cách rất hay để tiết kiệm thời gian nhé."},
         {"id": 2, "vi": "Cảm ơn mọi người."},
     ], ensure_ascii=False), encoding="utf-8")
-    res = import_manual_reply(tmp_path, ROOT, align_cfg={})
+    res = import_manual_reply(tmp_path, ROOT, align_cfg={}, confirm_legacy=lambda *_: True)
     assert res["length_fix"]["short"] == [] and not res["length_fix"]["items"]
 
 
@@ -194,7 +196,7 @@ def _two_sentence_work(tmp_path):
 def test_legacy_reply_imports_sentences_without_persisting_term_choices(tmp_path):
     work = _two_sentence_work(tmp_path)
     (work / "manual" / "reply.txt").write_text(json.dumps(REPLY_WITH_TERMS, ensure_ascii=False), encoding="utf-8")
-    res = import_manual_reply(work, ROOT, align_cfg={})
+    res = import_manual_reply(work, ROOT, align_cfg={}, confirm_legacy=lambda *_: True)
     assert res["ok"] is True and res["total"] == 2  # "terms" đứng trước không làm mất "sentences"
     assert not (work / "terms.json").exists()
     assert json.loads((work / "translated.json").read_text(encoding="utf-8"))[0]["vi"] == "Mình đã huấn luyện mô hình học sâu."
@@ -206,7 +208,7 @@ def test_follow_up_prompts_use_sentence_context_and_ignore_legacy_term_files(tmp
     legacy.write_text(json.dumps([{"en":"deep learning","vi":"MAPPING_FROM_PAST"}]), encoding="utf-8")
     partial = {**REPLY_WITH_TERMS, "sentences": REPLY_WITH_TERMS["sentences"][:1]}  # thiếu câu 2
     (work / "manual" / "reply.txt").write_text(json.dumps(partial, ensure_ascii=False), encoding="utf-8")
-    res = import_manual_reply(work, ROOT, align_cfg={})
+    res = import_manual_reply(work, ROOT, align_cfg={}, confirm_legacy=lambda *_: True)
     assert res["ok"] is False and res["missing"] == [2]
     miss = res["missing_file"].read_text(encoding="utf-8")
     assert "MAPPING_FROM_PAST" not in miss and "deep learning → học sâu" not in miss
@@ -215,7 +217,7 @@ def test_follow_up_prompts_use_sentence_context_and_ignore_legacy_term_files(tmp
     # Prompt sửa câu ngắn chỉ dựa vào ngữ cảnh gần.
     full = {**REPLY_WITH_TERMS, "sentences": [{"id": 1, "vi": "Học sâu."}, REPLY_WITH_TERMS["sentences"][1]]}
     (work / "manual" / "reply.txt").write_text(json.dumps(full, ensure_ascii=False), encoding="utf-8")
-    res2 = import_manual_reply(work, ROOT, align_cfg={})
+    res2 = import_manual_reply(work, ROOT, align_cfg={}, confirm_legacy=lambda *_: True)
     fix = json.dumps(res2["length_fix"]["items"], ensure_ascii=False)
     assert "deep learning → học sâu" not in fix and "MAPPING_FROM_PAST" not in fix
     assert "MAPPING_FROM_PAST" in legacy.read_text(encoding="utf-8")
@@ -368,6 +370,7 @@ def test_web_legacy_project_regenerates_by_style_without_shared_terms(tmp_path):
     assert "Loại video: lecture" in regen["prompt_text"]
 
     reply = json.dumps({
+        "source_id": proj["source_revision"],
         "terms": [{"en": "queue", "vi": "hàng đợi"}],
         "phonemes": {},
         "sentences": [
@@ -397,7 +400,9 @@ def test_import_collects_metadata_once_and_ignores_old_counts(tmp_path, monkeypa
     monkeypatch.setattr(translate, "_json_blocks", counted)
     rows = [dict(id=i, vi="Xin chào.", delivery="calm") for i in (1, 2, 3)]
     for old in (False, True):
-        raw = json.dumps({"sentences": [dict(r, syl=999) if old else r for r in rows]})
+        source = json.loads((tmp_path / "sentences.json").read_text(encoding="utf8"))
+        raw = json.dumps({"source_id": sync.digest(source),
+                          "sentences": [dict(r, syl=999) if old else r for r in rows]})
         res = import_manual_reply(tmp_path, ROOT, raw_text=raw)
         assert calls == [raw]
         assert "syl_mismatch" not in res["validation"]

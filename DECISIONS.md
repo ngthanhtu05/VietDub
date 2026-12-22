@@ -91,3 +91,11 @@ Người dùng có thể chọn cụm nhấn riêng ngay cả khi tắt tự đ�
 Tách quy tắc điều phối, kiến thức dự án, lý do kỹ thuật và tiến độ vì chúng thay đổi với tần suất khác nhau. [AGENTS.md](AGENTS.md) hướng dẫn AI đọc đầu phiên và tự cập nhật theo loại thay đổi. [HANDOFF.md](HANDOFF.md) chỉ giữ trạng thái cần để tiếp tục.
 
 Cơ chế này dựa vào AI đọc và thực thi hướng dẫn trong kho mã, có quyền ghi và dùng chung phiên bản các tệp. Không cần dịch vụ nền. Nếu phiên bị ngắt trước lúc ghi, phiên sau đối chiếu lại Git và thư mục làm việc.
+
+## D012 · Giữ mốc phản hồi và phục hồi cả bộ dữ liệu khi nhập
+
+**2026-12-22 · bổ sung D007 · [bằng chứng trước khi sửa](docs/ra-soat-chat-luong-2026-12-22.md)**
+
+Mốc để đối chiếu bản sửa tay là lời và ngữ điệu do phản hồi cung cấp. Khi nguồn thay đổi, chuyển mốc theo câu khớp nguyên văn và thời gian nếu cần. Nếu dùng giá trị đang biên tập làm mốc, lần nhập lại cả bài có thể ghi đè bản sửa. Bắt buộc kiểm tra mã nguồn trên từng khối JSON. Dữ liệu cũ chưa có mã cần được đối chiếu và xác nhận rõ ràng qua CLI.
+
+Một lần nhập có thể thay lời, IPA, SRT nháp, lịch sử, phiên chờ và thông tin dựng. Thay từng tệp nguyên tử vẫn có thể để cả bộ lệch phiên bản. [Cơ chế phục hồi](dub/translation_transaction.py) sao lưu các tệp liên quan dưới khóa dự án trước khi ghi và xóa nhật ký sau khi thành công. Đổi lại cần chỗ trống tạm cho dữ liệu biên tập. WAV và MP4 không nằm trong bản sao này.

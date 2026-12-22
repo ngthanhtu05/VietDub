@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from dub import cli, translate
+from dub import cli, sync, translate
 from dub.utils import read_json, write_json
 
 
@@ -53,7 +53,8 @@ def test_preflight_correction_changes_advice_without_changing_syllable_count(tmp
     samples = [dict(text=text, syllables=10, duration=2.4)] * 40
     ac = dict(syllables_per_second=5, timing=fit_timing(samples, 5), max_spill=0)
     write_json(tmp_path / "sentences.json", [dict(id=1, start=0, end=2, text="Let's look at this.")])
-    write_json(tmp_path / "manual/reply.txt", [{"id": 1, "vi": text}])
+    write_json(tmp_path / "manual/reply.txt", {"source_id": sync.digest(read_json(tmp_path / "sentences.json")),
+                                               "sentences": [{"id": 1, "vi": text}]})
     res = translate.import_manual_reply(tmp_path, cli.ROOT, align_cfg=ac)
     assert res["length_fix"]["long"] == [1]
     row, = res["length_fix"]["items"]
@@ -194,8 +195,8 @@ def test_preflight_simulates_block_before_exporting_rewrite(tmp_path):
     rows = [dict(id=i, start=2*i-2, end=2*i, text="We can test this together.") for i in (1, 2, 3)]
     write_json(tmp_path / "sentences.json", rows)
     write_json(tmp_path / "meta.json", {"duration": 6})
-    write_json(tmp_path / "manual/reply.txt", [dict(id=i, vi=" ".join(["đây"] * n))
-                                               for i, n in enumerate([17, 11, 8], 1)])
+    write_json(tmp_path / "manual/reply.txt", {"source_id": sync.digest(rows), "sentences": [
+        dict(id=i, vi=" ".join(["đây"] * n)) for i, n in enumerate([17, 11, 8], 1)]})
     ac = dict(dynamic_timeline=True, min_gap=0, syllables_per_second=5)
     res = translate.import_manual_reply(tmp_path, cli.ROOT, align_cfg=ac)
     assert res["length_fix"]["long"] == [1]

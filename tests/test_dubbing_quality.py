@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from dub import align, cli, prosody, qc, translate, tts, vad, web
+from dub import align, cli, prosody, qc, sync, translate, tts, vad, web
 from dub.utils import read_json, write_json, write_wav
 
 
@@ -57,15 +57,17 @@ def test_manual_delivery_roundtrip_and_incremental_edit(tmp_path):
                                             dict(id=2, start=3, end=5, text="Exactly.")])
     prompt, reply = translate.export_manual_prompt(tmp_path, cli.ROOT)
     assert "delivery" in prompt.read_text(encoding="utf8")
-    write_json(reply, [dict(id=1, vi="Chỉ thế thôi sao?", delivery="rhetorical"),
-                       dict(id=2, vi="Chính xác.", delivery="unsupported")])
+    write_json(reply, {"source_id": read_json(tmp_path / "manual/source.json")["source"], "sentences": [
+        dict(id=1, vi="Chỉ thế thôi sao?", delivery="rhetorical"),
+        dict(id=2, vi="Chính xác.", delivery="unsupported")]})
     assert translate.import_manual_reply(tmp_path, cli.ROOT)["ok"]
     rows = read_json(tmp_path / "translated.json")
     assert rows[0]["delivery"] == "rhetorical" and "delivery" not in rows[1]
     write_json(tmp_path / "sentences.json", [dict(id=1, start=0, end=3, text="Is that all?"),
                                             dict(id=2, start=3, end=5, text="No.")])
     translate.export_manual_prompt(tmp_path, cli.ROOT)
-    write_json(reply, [dict(id=2, vi="Không.", delivery="calm")])
+    write_json(reply, {"source_id": read_json(tmp_path / "manual/source.json")["source"],
+                       "sentences": [dict(id=2, vi="Không.", delivery="calm")]})
     translate.import_manual_reply(tmp_path, cli.ROOT)
     assert [r["delivery"] for r in read_json(tmp_path / "translated.json")] == ["rhetorical", "calm"]
     assert json.loads(reply.read_text(encoding="utf8"))["sentences"][0]["delivery"] == "rhetorical"
@@ -254,7 +256,8 @@ def test_audit_uses_actual_context_without_counting_vietnamese_ai(tmp_path):
 def test_manual_reimport_preserves_voice_direction_if_reply_has_no_label(tmp_path):
     write_json(tmp_path / "sentences.json", [dict(id=1,start=0,end=4,text="Example.")])
     write_json(tmp_path / "translated.json", [row("Example.", "Ví dụ.", delivery="explain")])
-    write_json(tmp_path / "manual/reply.txt", [dict(id=1, vi="Ví dụ.")])
+    write_json(tmp_path / "manual/reply.txt", {"source_id": sync.digest(read_json(tmp_path / "sentences.json")),
+                                               "sentences": [dict(id=1, vi="Ví dụ.")]})
     translate.import_manual_reply(tmp_path, cli.ROOT)
     assert read_json(tmp_path / "translated.json")[0]["delivery"] == "explain"
 

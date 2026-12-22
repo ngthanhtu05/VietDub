@@ -157,21 +157,24 @@ def test_web_preview_import_and_reject_wrong_turn(project):
 
 def test_append_keeps_local_dialogue_delivery_and_ipa(project):
     w, _ = project
+    def import_legacy(text):
+        return translate.import_manual_reply(w, cli.ROOT, raw_text=text, confirm_legacy=lambda *_: True)
+
     raw = json.dumps({"sentences": [{"id": 1, "vi": "Mở.", "delivery": "calm"},
                                    {"id": 2, "vi": "Lưu."}, {"id": 3, "vi": "Thử."}],
                       "phonemes": {"Vite": "vit"}})
-    translate.import_manual_reply(w, cli.ROOT, raw_text=raw)
+    import_legacy(raw)
     rows = read_json(w / "translated.json")
     rows[0].update(vi="Mở nhé!", delivery="excited")
     translate.save_rows(w, rows)
     write_json(w / "phonemes.json", {"Vite": "vˈiːt"})
-    translate.import_manual_reply(w, cli.ROOT, raw_text=raw + '\n[{"id":2,"vi":"Lưu lại."}]')
+    import_legacy(raw + '\n[{"id":2,"vi":"Lưu lại."}]')
     saved = read_json(w / "translated.json")
     assert saved[0]["vi"] == "Mở nhé!" and saved[0]["delivery"] == "excited"
     assert saved[1]["vi"] == "Lưu lại."
     assert read_json(w / "phonemes.json") == {"Vite": "vˈiːt"}
     with pytest.raises(ValueError, match="Xung đột"):
-        translate.import_manual_reply(w, cli.ROOT, raw_text=raw + '\n[{"id":1,"vi":"Mở ngay."}]')
+        import_legacy(raw + '\n[{"id":1,"vi":"Mở ngay."}]')
     assert read_json(w / "translated.json") == saved
 
 
@@ -229,6 +232,30 @@ def test_reject_out_of_scope_or_outdated_qc_before_saving(project):
     assert send(code, 2).json()["updated_ids"] == [2]
     assert send(code, 1).status_code == 400
     assert sync.render_state(w)["dirty_ids"] == [2]
+
+
+def test_qc_ipa_failure_keeps_dialogue_and_current_request(project, monkeypatch):
+    w, cfg = project
+    real_report(w)
+    url = "/api/project/" + w.name
+    with TestClient(web.create_app(cfg, cli.ROOT)) as client:
+        client.post(url + "/qc-fix-prompt", json={"natural": [2]}).raise_for_status()
+        request = read_json(w / "manual/qc_request.json")
+        raw = json.dumps({"request_id": request["request_id"], "phonemes": {"Carbon": "kˈɑːbən"},
+                          "sentences": [{"id": 2, "vi": "Chào Carbon."}]})
+        before = {p: p.read_bytes() for p in w.rglob("*") if p.is_file()}
+
+        def fail(path, data):
+            if path.name == "phonemes.json":
+                raise OSError("Lỗi ghi IPA")
+            write_json(path, data)
+
+        with monkeypatch.context() as m:
+            m.setattr(translate, "write_json", fail)
+            res = client.post(url + "/apply-partial", json={"reply_text": raw})
+            assert res.status_code == 400 and "Lỗi ghi IPA" in res.json()["detail"]
+        assert before == {p: p.read_bytes() for p in w.rglob("*") if p.is_file()}
+        assert client.post(url + "/apply-partial", json={"reply_text": raw}).json()["updated_ids"] == [2]
 
 
 def test_silence_due_to_timing_is_not_a_request_for_more_words(project):

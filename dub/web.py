@@ -28,7 +28,7 @@ from typing import Any
 import yaml
 from starlette.requests import Request
 
-from dub import exports, fidelity, rhythm, source_review, sync, translation_parts, voice_review
+from dub import exports, fidelity, rhythm, source_review, sync, translation_parts, translation_transaction, voice_review
 
 from dub.utils import (PROJECT_ID_RE, WorkLockError, atomic_output, delete_project, ffmpeg_exe, log, project_disk_usage,
                        read_json, read_optional_json, resolve_project_dir, work_lock)
@@ -200,6 +200,8 @@ def render_mix_preview(work: Path, cfg_mix: dict, mode: str, start: float = 0.0,
 def _check_import(d: Path) -> None:
     from dub.download import PENDING_IMPORT
 
+    if (d / translation_transaction.JOURNAL).exists():
+        raise ValueError("Lần nhập dịch chưa xong. Hãy chạy lại lệnh nhập để phục hồi.")
     if (d / PENDING_IMPORT).exists():
         raise ValueError("Lần nhập chưa xong. Chạy lại lệnh nhập để phục hồi.")
 
@@ -481,6 +483,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 from dub.download import recover_import
                 recover_import(work)
                 exports.recover(work)
+                translation_transaction.recover(work)
                 load_project_config(work)
                 yield work
         except WorkLockError as exc:
@@ -987,13 +990,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             eff_style = (cfg.get("translate") or {}).get("style")
             res = import_manual_reply(
                 work, app_root, reply_path=reply_p, raw_text=str(body.get("reply_text") or ""),
+                studio=True,
                 tts_cfg=cfg.get("tts"),
                 align_cfg=translation_timing(work, cfg),
                 style=eff_style,
             )
             if res.get("duplicate"):
                 return {"ok": True, "duplicate": True, "total": res["total"]}
-            rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if res.get("ok") else None
+            rep = res.get("terms_audit")
             lf = res.get("length_fix") or {}
             length_fix = {key: lf.get(key, []) for key in ("short", "long")}
             return {"ok": bool(res.get("ok")), "total": res.get("total"), "missing": res.get("missing", []),
@@ -1042,14 +1046,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     def api_apply_partial(vid: str, body: dict = Body(...)):
         with _edit_project(vid) as work:
             raw_text = str(body.get("reply_text") or "")
-            reply_p = work / "manual" / "qc_fix_reply.txt"
-            reply_p.parent.mkdir(parents=True, exist_ok=True)
             cfg = apply_project_config(_load_cfg(), work)
             sync.require_current_qc(work, cfg)
-            res = apply_partial_reply(work, app_root, raw_text, tts_cfg=cfg.get("tts"))
-            reply_p.write_text(raw_text, encoding="utf-8")
-            rep = audit_terms(work, app_root, cfg.get("tts") or {}, preview=False) if (work / "translated.json").exists() else None
-            return {**res, "terms_audit": rep}
+            return apply_partial_reply(work, app_root, raw_text, tts_cfg=cfg.get("tts"), studio=True)
 
     @app.post("/api/pick-video")
     def api_pick_video(request: Request):

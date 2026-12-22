@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from dub import asr, cli, download
+from dub import asr, cli, download, sync
 from dub.segment import build_sentences
 from dub.subtitles import cues_to_asr, parse_vtt
 from dub.tts import Synth
@@ -380,8 +380,9 @@ def test_export_and_import_manual_workflow_with_missing_recovery(tmp_path):
     assert reply_p.exists() and reply_p.read_text(encoding="utf-8") == ""
 
     # ChatGPT trả thiếu câu 2 -> báo thiếu + tạo missing.txt, chưa ghi translated.json
-    reply_p.write_text('```json\n[{"id": 1, "vi": "Chào lập trình viên."}, {"id": 3, "vi": "Bắt đầu thôi."}]\n```',
-                       encoding="utf-8")
+    first = {"source_id": sync.digest(sents), "sentences": [
+        {"id": 1, "vi": "Chào lập trình viên."}, {"id": 3, "vi": "Bắt đầu thôi."}]}
+    reply_p.write_text("```json\n" + json.dumps(first) + "\n```", encoding="utf-8")
     res1 = import_manual_reply(tmp_path, cli.ROOT)
     assert res1["ok"] is False
     assert res1["missing"] == [2]
@@ -393,7 +394,8 @@ def test_export_and_import_manual_workflow_with_missing_recovery(tmp_path):
 
     # Dán nối câu 2 xuống cuối reply.txt -> import thành công, giữ đúng start/end/en
     with open(reply_p, "a", encoding="utf-8") as f:
-        f.write('\n[{"id": 2, "vi": "Đây là Docker."}]\n')
+        f.write("\n" + json.dumps({"source_id": sync.digest(sents),
+                                  "sentences": [{"id": 2, "vi": "Đây là Docker."}]}) + "\n")
     res2 = import_manual_reply(tmp_path, cli.ROOT)
     assert res2["ok"] is True and res2["total"] == 3
     rows = read_json(tmp_path / "translated.json")
@@ -442,6 +444,7 @@ def test_legacy_readings_ignored_without_losing_sentences_or_syllable_ranges(tmp
     assert body_lines[1]["min_syllables"] <= 4
 
     reply_payload = {
+        "source_id": sync.digest(sents),
         "readings": {"GrokBot": "gờ róc bót riêng", "useEffect": "diu i phếch"},
         "sentences": [
             {"id": 1, "vi": "Ví dụ dùng GrokBot và useEffect trong codebase."},
@@ -565,6 +568,7 @@ def test_manual_phonemes_ipa_expand_keys_and_audit_terms(tmp_path):
 
     # ChatGPT trả IPA kiểu từ điển Oxford có dấu /.../ và . -> import tự làm sạch & lưu phonemes.json
     payload = {
+        "source_id": sync.digest(sents),
         "phonemes": {
             "YouTube": "/juː.ˈtuːb/",
             "TensorFlow": "/ˈtɛnsər.floʊ/",

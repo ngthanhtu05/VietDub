@@ -38,6 +38,177 @@ def files(w):
 URL = "/api/project/book"
 
 
+@pytest.mark.parametrize("renumber,missing", [(False, True), (True, True), (True, False)])
+def test_reimport_preserves_manual_edits_after_source_change(corpus, renumber, missing):
+    w, cfg, rows = corpus
+    if renumber and missing:
+        # Nguyên văn lặp ở hai mốc khác nhau. Chỉ mốc mới phân biệt được sau khi đổi ID.
+        rows[2]["text"] = rows[0]["text"]
+        write_json(w / "sentences.json", rows)
+        translate.export_manual_prompt(w, cli.ROOT)
+    original = json.loads(raw(rows, [r["id"] for r in rows], delivery="calm"))
+    translate.import_manual_reply(w, cli.ROOT, raw_text=json.dumps(original))
+    with TestClient(web.create_app(cfg)) as client:
+        client.post(URL + "/sentences", json={"updates": {"8": "Lời chỉnh tay."},
+                                              "deliveries": {"8": "excited"}}).raise_for_status()
+        if renumber:
+            rows[0]["id"], rows[2]["id"] = 3, 8
+            original["sentences"][0]["id"], original["sentences"][2]["id"] = 3, 8
+        if missing:
+            rows[1]["text"] = "Changed."
+        write_json(w / "sentences.json", rows)
+        translate.export_manual_prompt(w, cli.ROOT)
+        if missing:
+            res = client.post(URL + "/import-reply", json={"reply_text": raw(rows, [12], delivery="calm")})
+            assert res.json()["ok"]
+            # Tệp tổng hợp cũng chứa bản sửa tay. Nhập lại nó không được đổi mốc đối chiếu.
+            assert translate.import_manual_reply(w, cli.ROOT)["ok"]
+        original["source_id"] = sync.digest(rows)
+        res = client.post(URL + "/import-reply", json={"reply_text": json.dumps(original)})
+        assert res.json()["ok"]
+        saved = read_json(w / "translated.json")
+        assert (saved[0]["vi"], saved[0]["delivery"]) == ("Lời chỉnh tay.", "excited")
+        assert saved[2]["vi"] == "Câu 3."
+        for change in ({"vi": "Khác hẳn."}, {"delivery": "explain"}):
+            other = json.loads(json.dumps(original))
+            other["sentences"][0].update(change)
+            res = client.post(URL + "/import-reply", json={"reply_text": json.dumps(other)})
+            assert res.status_code == 400 and "Xung đột" in res.json()["detail"]
+            assert read_json(w / "translated.json") == saved
+
+
+@pytest.mark.parametrize("failure", ["phonemes.json", "imported.json", "timing_plan.json", "terms_audit.json"])
+def test_failed_translation_import_rolls_back_entire_session(corpus, monkeypatch, failure):
+    from dub import tts
+
+    w, cfg, rows = corpus
+    ids = [r["id"] for r in rows]
+    translate.import_manual_reply(w, cli.ROOT, raw_text=raw(rows, ids, {"Demo": "dˈɛmoʊ"}))
+    write_json(w / "shortened.json", {"8": {"src": tts.text_hash("Câu 8."), "vi": "Tám."}})
+    write_json(w / "tts/index.json", {})
+    write_json(w / "pending_render.json", {"ids": [9]})
+    part = json.loads(raw(rows, [8]))
+    part["sentences"][0]["vi"] = "Lời khác."
+    translate.import_manual_reply(w, cli.ROOT, raw_text=json.dumps(part))
+    final = raw(rows, ids[1:], {"Demo": "dˈiːmoʊ"})
+    with TestClient(web.create_app(cfg)) as client:
+        before = files(w)
+
+        def fail(path, data):
+            if path.name == failure:
+                raise OSError("Giả lập lỗi ghi")
+            write_json(path, data)
+
+        with monkeypatch.context() as m:
+            m.setattr(tts if failure == "terms_audit.json" else translate, "write_json", fail)
+            response = client.post(URL + "/import-reply", json={"reply_text": final})
+            assert response.status_code == 400 and "Giả lập" in response.json()["detail"]
+        assert files(w) == before
+        assert client.post(URL + "/import-reply", json={"reply_text": final}).json()["ok"]
+        assert read_json(w / "translated.json")[0]["vi"] == "Lời khác."
+        assert read_json(w / "phonemes.json") == {"Demo": "dˈiːmoʊ"}
+
+
+@pytest.mark.parametrize("kind", ["full", "part", "array", "mixed", "foreign"])
+def test_prompt_rejects_unbound_or_foreign_reply_before_any_write(corpus, kind):
+    w, cfg, rows = corpus
+    payload = json.loads(raw(rows, [8] if kind == "part" else [r["id"] for r in rows]))
+    payload.pop("source_id")
+    if kind == "foreign":
+        payload["source_id"] = sync.digest([{**r, "text": "Other video."} for r in rows])
+    text = json.dumps(payload["sentences"] if kind == "array" else payload)
+    if kind == "mixed":
+        text += "\n" + raw(rows, [8])
+    before = files(w)
+    with TestClient(web.create_app(cfg)) as client:
+        resp = client.post(URL + "/import-reply", json={"source_revision": sync.digest(rows), "reply_text": text})
+        assert resp.status_code == 400
+        assert "source_id" in resp.json()["detail"] or "phiên bản" in resp.json()["detail"]
+    with pytest.raises(ValueError):
+        translate.import_manual_reply(w, cli.ROOT, raw_text=text)
+    assert files(w) == before
+
+
+def test_legacy_confirmation_is_explicit_and_cannot_override_new_prompt(corpus, monkeypatch, capsys):
+    w, cfg, rows = corpus
+    data = json.loads(raw(rows, [r["id"] for r in rows]))
+    data.pop("source_id")
+    write_json(w / "manual/reply.txt", data)
+    args = ["import-translate", w.name, "--config", str(cfg)]
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("Không được bỏ qua source_id của prompt mới"))
+    assert cli.main([*args, "--legacy"]) == 1
+    # Prompt V2 cũ hơn cờ require_source_id vẫn phải được bảo vệ.
+    write_json(w / "manual/source.json", {"source": sync.digest(rows)})
+    assert cli.main([*args, "--legacy"]) == 1
+    (w / "manual/source.json").unlink()
+    (w / "manual/prompt.txt").unlink()
+    before = files(w)
+    assert cli.main(args) == 1
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert cli.main([*args, "--legacy"]) == 1
+    preview = capsys.readouterr().out
+    assert "Line 8." in preview and "Câu 8." in preview
+    assert files(w) == before
+    monkeypatch.setattr("builtins.input", lambda _: "NHAP")
+    assert cli.main([*args, "--legacy"]) == 0
+    assert read_json(w / "translated.json")[0]["vi"] == "Câu 8."
+
+
+def test_first_import_ipa_failure_removes_new_files(corpus, monkeypatch):
+    w, cfg, rows = corpus
+    payload = raw(rows, [r["id"] for r in rows], {"Demo": "dˈɛmoʊ"})
+    before = files(w)
+
+    def fail(path, data):
+        if path.name == "phonemes.json":
+            raise OSError("Lỗi ghi IPA")
+        write_json(path, data)
+
+    monkeypatch.setattr(translate, "write_json", fail)
+    with TestClient(web.create_app(cfg)) as client:
+        assert client.post(URL + "/import-reply", json={"reply_text": payload}).status_code == 400
+    assert files(w) == before
+
+
+@pytest.mark.parametrize("reopen", ["web", "cli"])
+def test_interrupted_translation_is_recovered_before_next_write(corpus, monkeypatch, reopen):
+    from dub import translation_transaction
+
+    w, cfg, rows = corpus
+    before = files(w)
+    with monkeypatch.context() as m:
+        # Mô phỏng tiến trình dừng trước khi khối xử lý lỗi có thể phục hồi.
+        m.setattr(translation_transaction, "recover", lambda work: None)
+        with pytest.raises(KeyboardInterrupt), translation_transaction.writing(w):
+            write_json(w / "translated.json", [])
+            write_json(w / "manual/reply.txt", {"wrong": True})
+            (w / "timing_plan.json").unlink()
+            raise KeyboardInterrupt
+    with TestClient(web.create_app(cfg)) as client:
+        assert client.get(URL).status_code == 400
+        if reopen == "web":
+            resp = client.post(URL + "/import-reply", json={"reply_text": "[]"})
+            assert resp.status_code == 400 and "source_id" in resp.json()["detail"]
+        else:
+            assert cli.main(["import-translate", w.name, "--config", str(cfg)]) == 1
+        assert client.get(URL).is_success
+    assert before == files(w)
+
+
+def test_failure_preparing_missing_prompt_keeps_previous_part(corpus, monkeypatch):
+    w, _, rows = corpus
+    translate.import_manual_reply(w, cli.ROOT, raw_text=raw(rows, [8]))
+    before = files(w)
+
+    def fail(*args, **kwargs):
+        raise OSError("Lỗi tạo prompt")
+
+    monkeypatch.setattr(translate, "build_manual_prompt", fail)
+    with pytest.raises(OSError, match="Lỗi tạo prompt"):
+        translate.import_manual_reply(w, cli.ROOT, raw_text=raw(rows, [3]))
+    assert before == files(w)
+
+
 def test_prompt_parts_preserve_order_neighbors_and_review_without_writes(corpus):
     w, cfg, rows = corpus
     before = files(w)

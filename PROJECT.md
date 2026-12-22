@@ -37,6 +37,10 @@ Python giữ ID và thời gian. [sync.py](dub/sync.py) kiểm tra ID nguyên du
 
 **Dịch từng phần** dùng [translation_parts.py](dub/translation_parts.py). Studio mặc định gửi cả bài hoặc chia tối đa 20, 40, 80 câu mỗi phần. CLI có `--part-size`. Các phần có thể đến khác thứ tự. `manual/source.json` mô tả nguồn, `translation_pending.json` trong `manual/` giữ phần đã nhận, `missing.txt` liệt kê phần thiếu. Giữ bản dịch và IPA chính đến khi đủ câu. Đối chiếu `manual/imported.json` để bảo vệ sửa tay. Bản sao phiên nhập ở `backups/translations/`.
 
+**Tính nhất quán khi nhập.** [translation_transaction.py](dub/translation_transaction.py) lưu bản sao tạm và `pending_translation_import.json` trong thư mục video cho các lần ghi phản hồi ②, ③ và đồng bộ lời giữ lại. Đừng nhầm nhật ký phục hồi này với `manual/translation_pending.json` chứa phần dịch đang chờ. CLI và API phục hồi dưới `work_lock` trước khi ghi tiếp. Khi thêm đầu ra mới vào quá trình nhập, cập nhật danh sách `_FILES` và kiểm thử lỗi ghi tương ứng.
+
+Khi nguồn đổi, `_carry_imported` chuyển mốc lời và ngữ điệu trong `manual/imported.json` theo kết quả `match_translations`, kể cả khi đổi ID. Mỗi khối phản hồi ② cần `source_id`. `manual/source.json` ghi `require_source_id` cho prompt mới. CLI hỗ trợ [xác nhận JSON cũ](so-tay.md#nhập-json-cũ) qua `--legacy`.
+
 ## Studio và biên tập
 
 - **Phòng thu** dùng `projectStep` và `updateNavigation` theo dữ liệu đã lưu. **5 Biên tập** gọi `openEditor`, xóa tìm kiếm, chọn **Cần nghe lại** nếu có cảnh báo, nếu không chọn **Tất cả**. Vẫn vào được sau **6 Xuất MP4**.

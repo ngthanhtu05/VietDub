@@ -1,19 +1,21 @@
 # VietDub · Bàn giao phiên làm việc
 
-**2026-12-22 · `main` · Mốc trước commit này `ed73569` · Đã hoàn thành**
+**2026-12-22 · `main` · HEAD đối chiếu `f307391` · Hoàn thành đợt 1**
+
+## Kết quả
+
+Đã sửa ba lỗi nhập dịch ở mục 1 của [báo cáo trước khi sửa](docs/ra-soat-chat-luong-2026-12-22.md). Commit đợt 1 gồm cả báo cáo làm căn cứ và mô-đun [translation_transaction.py](dub/translation_transaction.py).
+
+- [translate.py](dub/translate.py) giữ mốc nhập của lời và ngữ điệu theo câu khớp, kể cả khi đổi ID, dịch bổ sung hoặc nhập lại `reply.txt` tổng hợp.
+- CLI và Studio kiểm tra `source_id` từng khối. Với JSON của dự án cũ chưa dùng mã, [xem và xác nhận bằng CLI](so-tay.md#nhập-json-cũ) qua `--legacy`.
+- Lượt ② và ③ có bản sao phục hồi khi ghi lỗi. Lần ghi kế tiếp qua CLI hoặc Web xử lý nhật ký còn dở dưới khóa dự án. Xem [PROJECT.md](PROJECT.md) và D012 trong [DECISIONS.md](DECISIONS.md).
+
+## Kiểm tra
+
+- Trước khi sửa, 10 ca mới thất bại và 2 ca đối chứng đạt. Sau khi sửa, `.venv\Scripts\python.exe -m pytest -q` đạt **524/524**. Đã chạy lại riêng 3 ca giữ sửa tay sau khi bổ sung tình huống nguyên văn lặp có mốc khác nhau, cả 3 đạt.
+- Đã thử CLI, API Studio, giả lập lỗi ghi nhiều tệp và dừng đột ngột tiến trình nhập trong thư mục tạm. Khôi phục khớp cả nội dung và thời điểm sửa. Không dựng lại hoặc sửa video thật, không thử trực tiếp giao diện trình duyệt.
+- Xem [test_translation_parts.py](tests/test_translation_parts.py) và [test_manual_reviews.py](tests/test_manual_reviews.py). Đã cập nhật dữ liệu mẫu của các kiểm thử cũ cho quy tắc mã nguồn và xác nhận JSON cũ.
 
 ## Điểm tiếp tục
 
-Đã đưa toàn bộ 35 tệp còn lại vào cùng commit với bản cập nhật bàn giao này. Không còn việc được giao. Khi bắt đầu nhiệm vụ mới, đọc [AGENTS.md](AGENTS.md) và đối chiếu `git status --short --branch` cùng `git log -1 --oneline`. Chưa push lên remote.
-
-## Những thay đổi đã lưu
-
-- Commit `ed73569` thiết lập bốn tệp quản lý ngữ cảnh. Mã và kiểm thử từng được ghi là “bản làm việc” trong [DECISIONS.md](DECISIONS.md) nay đã được Git theo dõi. Xem [PROJECT.md](PROJECT.md) để tra cứu luồng xử lý.
-- Studio hỗ trợ nghe thử câu và câu kề, xem trước phụ đề, lịch sử chỉnh sửa, khôi phục phần dịch, nhấn cụm, xử lý IPA Việt–Anh và rà giọng. `tts.natural_reading` mặc định tắt để giữ cách đọc hiện có.
-- Đã rà 26 tệp sửa đổi và 9 tệp mới, gồm 6 mô-đun và 3 tệp kiểm thử mới. Quy tắc bỏ qua hiện có đã loại dữ liệu video, môi trường ảo, cache và tệp công cụ cục bộ. Không cần đổi [`.gitignore`](.gitignore).
-
-## Kiểm tra trước commit
-
-- `.venv\Scripts\python.exe -m pytest -q` đạt **506/506** trên Python 3.11.9.
-- `git diff --cached --check` đạt sau khi bỏ một dòng trống thừa cuối [test_editor_tools.py](tests/test_editor_tools.py).
-- Phiên commit này chỉ kiểm tra tự động và rà tệp. Không thử lại Studio trên trình duyệt, nghe giọng hay dựng video thật.
+Tiếp tục đợt 2 về phát âm và rà nghĩa theo yêu cầu. Lỗi Windows gián đoạn khi đổi tên thư mục sao lưu nguồn ở `source_review.py` thuộc thao tác chia lại câu, chưa xử lý trong đợt này. Đối chiếu trạng thái Git theo [AGENTS.md](AGENTS.md).

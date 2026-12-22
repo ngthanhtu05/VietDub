@@ -509,12 +509,13 @@ def _project_work(cfg: dict, source: str) -> Path:
 
 @contextmanager
 def _project_lock(work: Path, source: str):
-    from dub import exports
+    from dub import exports, translation_transaction
     from dub.download import check_source, recover_import
 
     with work_lock(work):
         recover_import(work)
         exports.recover(work)
+        translation_transaction.recover(work)
         check_source(source, work)
         yield
 
@@ -907,6 +908,21 @@ def cmd_export_translate(args) -> int:
     return 0
 
 
+def _confirm_legacy_translation(sentences, got, delivery, phonemes):
+    print("Phản hồi cũ thiếu source_id. Hãy kiểm tra từng cặp lời gốc và lời Việt trước khi nhập.")
+    for row in sentences:
+        sid = row["id"]
+        if sid in got:
+            tone = delivery.get(str(sid))
+            print(f"#{sid}  {row['text']}\n    {got[sid]}" + (f" [{tone}]" if tone else ""))
+    for term, ipa in phonemes.items():
+        print(f"IPA  {term} → {ipa}")
+    try:
+        return input("Gõ NHAP để xác nhận đúng video và bản dịch, hoặc Enter để hủy. ").strip() == "NHAP"
+    except EOFError:
+        return False
+
+
 def cmd_import_translate(args) -> int:
     from dub.translate import import_manual_reply
 
@@ -917,15 +933,17 @@ def cmd_import_translate(args) -> int:
         return 1
     try:
         with _project_lock(work, args.source):
-            apply_project_config(cfg, work, args)
+            apply_project_config(cfg, work, args, persist=False)
             res = import_manual_reply(
                 work, ROOT,
                 reply_path=Path(args.reply) if args.reply else None,
+                confirm_legacy=_confirm_legacy_translation if args.legacy else None,
                 tts_cfg=cfg["tts"],
                 align_cfg=translation_timing(work, cfg),
                 style=cfg["translate"].get("style"),
             )
-    except (WorkLockError, FileNotFoundError, ValueError) as exc:
+            apply_project_config(cfg, work, args)
+    except (WorkLockError, OSError, ValueError) as exc:
         log.error("%s", exc)
         return 1
 
@@ -1089,7 +1107,7 @@ def cmd_fix_qc(args) -> int:
                 apply_project_config(cfg, work, args, persist=False)
                 require_current_qc(work, cfg)
                 res = apply_partial_reply(work, ROOT, reply_p.read_text(encoding="utf-8-sig"), tts_cfg=cfg["tts"])
-        except (WorkLockError, FileNotFoundError, ValueError) as exc:
+        except (WorkLockError, OSError, ValueError) as exc:
             log.error("%s", exc)
             return 1
         log.info("Đã gộp %d/%d câu sửa QC vào translated.json (IDs: %s%s).",
@@ -1252,6 +1270,7 @@ def main(argv: list[str] | None = None) -> int:
         elif argv[0] == "import-translate":
             p.add_argument("source", help="link YouTube, file video, hoặc video_id")
             p.add_argument("reply", nargs="?", help="file chứa JSON từ ChatGPT (mặc định: work/<id>/manual/reply.txt)")
+            p.add_argument("--legacy", action="store_true", help="xem và xác nhận JSON của dự án cũ chưa có source_id")
             p.add_argument("--run", action="store_true", help="chạy TTS và QC, dừng trước khi trộn nếu cần biên tập lượt ③")
         args = parse_options(p, argv[1:])
         return {

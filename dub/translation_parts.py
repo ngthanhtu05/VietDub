@@ -147,8 +147,7 @@ def collect(work: Path, source_id: str, ids: list[int], reply, *, current: bool)
         raise ValueError("Xung đột với phần đã nhận ở " + ", ".join(conflicts) +
                          ". Đã giữ phần cũ. Bỏ mục trùng trong JSON mới hoặc sửa phần đã nhận.")
     missing = remaining(data)
-    if missing:
-        write_json(work / PENDING, data)
+    # Bên gọi lưu phần đang chờ cùng prompt bổ sung trong một lần ghi.
     reply.sentences.update({int(k): v for k, v in data["vi"].items()})
     reply.ids.update(reply.sentences)
     reply.delivery.update(data["delivery"])

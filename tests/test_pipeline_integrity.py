@@ -24,7 +24,8 @@ def test_prompt_and_import_respect_spill_and_smart_pause(tmp_path):
              if line.startswith('{"id":')]
     assert [s["max_syllables"] for s in lines] == [11, 2]
     assert lines[1]["min_syllables"] <= lines[1]["target_syllables"] <= 2
-    write_json(reply, [{"id": 1, "vi": "Nó chạy."}, {"id": 2, "vi": "Hẹn gặp lần sau!"}])
+    write_json(reply, {"source_id": sync.digest(sentences), "sentences": [
+        {"id": 1, "vi": "Nó chạy."}, {"id": 2, "vi": "Hẹn gặp lần sau!"}]})
     res = translate.import_manual_reply(tmp_path, cli.ROOT, align_cfg=ac)
     assert res["length_fix"]["long"] == [2]
     assert res["over_budget"][0]["max_syllables"] == 2
@@ -106,7 +107,8 @@ def test_manual_reconcile_preserves_good_lines_and_only_requests_changed_ones(tm
     assert read_json(tmp_path / "translated.json") == old
     prompt = (tmp_path / "manual" / "missing.txt").read_text(encoding="utf8")
     assert "Added." in prompt and '"en": "B."' not in prompt
-    write_json(tmp_path / "manual" / "reply.txt", [{"id": 2, "vi": "Mới."}])
+    write_json(tmp_path / "manual" / "reply.txt", {"source_id": sync.digest(new),
+                                                   "sentences": [{"id": 2, "vi": "Mới."}]})
     result = translate.import_manual_reply(tmp_path, cli.ROOT)
     assert result["ok"]
     rows = read_json(tmp_path / "translated.json")
@@ -259,7 +261,7 @@ def test_web_can_correct_transcript_and_prepare_incremental_prompt(tmp_path):
     assert data["pending_ids"] == [1]
     assert "Claude." in data["prompt_text"] and "Hi." not in data["prompt_text"]
     assert read_json(w / "sentences.prev.json")[0]["text"] == "Cloud."
-    raw = '[{"id":1,"vi":"Claude."}]'
+    raw = json.dumps({"source_id": data["source_revision"], "sentences": [{"id": 1, "vi": "Claude."}]})
     response = client.post(url + "/import-reply", json={"reply_text": raw})
     assert response.is_success and response.json()["ok"], response.text
     assert (w / "manual/partial_reply.txt").read_text(encoding="utf8") == raw
@@ -275,7 +277,8 @@ def test_ipa_syllables_and_numbers_used_for_length_and_synthesis(tmp_path):
     assert synth._syllables(synth.normalize("2 JWT")) == 6  # hai + J + double-u + T
     assert synth._syllables(synth.normalize("CRUD")) == 1
     write_json(tmp_path / "sentences.json", [dict(id=1, start=0, end=1, text="Two JWT.")])
-    write_json(tmp_path / "manual/reply.txt", [dict(id=1, vi="2 JWT")])
+    write_json(tmp_path / "manual/reply.txt", {"source_id": sync.digest(read_json(tmp_path / "sentences.json")),
+                                               "sentences": [dict(id=1, vi="2 JWT")]})
     res = translate.import_manual_reply(tmp_path, cli.ROOT,
                                         align_cfg={"syllables_per_second": 4.7, "max_spill": 0})
     assert res["length_fix"]["long"] == [1]

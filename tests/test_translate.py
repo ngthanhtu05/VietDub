@@ -21,7 +21,7 @@ def test_render_single_pass_and_manual_reply_preserves_metadata(tmp_path):
     write_json(tmp_path / "sentences.json", sents)
     reply = tmp_path / "reply.txt"
     reply.write_text('Dịch xong.\n```json\n[{"id": 1, "vi": "Xin chào."}]\n```', encoding="utf-8")
-    assert translate.import_manual_reply(tmp_path, cli.ROOT, reply_path=reply)["ok"]
+    assert translate.import_manual_reply(tmp_path, cli.ROOT, reply_path=reply, confirm_legacy=lambda *_: True)["ok"]
     rows = read_json(tmp_path / "translated.json")
     assert rows[0]["pause_type"] == "topic_shift"
     assert rows[0]["pause_after"] == 1.1
