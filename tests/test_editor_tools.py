@@ -237,6 +237,46 @@ def test_subtitle_speed_strict_cutoff_and_wrapped_languages(tmp_path, ms, fast):
     assert frame["fast_languages"] == fast
 
 
+@pytest.mark.parametrize("duration_ms,fast", [(3250, False), (3249, True)])
+def test_bilingual_preview_and_all_three_srt_share_exact_layout(tmp_path, duration_ms, fast):
+    rows = [dict(id=9, start=0., end=duration_ms/1000,
+                 vi="a"*8 + " " + "b"*32, en="x"*33 + " " + "y"*8),
+            dict(id=17, start=4., end=7.6, vi="Mình sẽ nhờ nhóm chạy hill climbing để tìm kết quả mới.",
+                 en="We will ask the team to run hill climbing to get a new result.")]
+    write_json(tmp_path / "translated.json", rows)
+    cfg = {"mix": {"subtitle_max_chars": 35}}
+    before = snapshot(tmp_path)
+    result = preview.subtitles(tmp_path, cfg, {"revision": sync.digest(rows)})
+    assert snapshot(tmp_path) == before
+    frames = [f for f in result["tracks"]["song_ngu"] if f["id"] == 9]
+    assert len(frames) == 2
+    assert any(f["fast_languages"] for f in frames) == fast
+    assert not any(f["issues"] for f in frames)
+    if not fast:
+        assert frames[0]["end"] == frames[1]["start"] == "00:00:01,650"
+    subs = [(r["start"], r["end"], r["vi"], r["en"], r["end"]) for r in rows]
+    mix.write_subtitle_files(tmp_path / "out", subs, {r["id"]: r for r in rows}, cfg["mix"])
+    for track in ("vi", "song_ngu", "en"):
+        expected = "\n".join(f"{i}\n{f['start']} --> {f['end']}\n{f['text']}\n"
+                             for i, f in enumerate(result["tracks"][track], 1))
+        assert (tmp_path / "out" / f"{track}.srt").read_text(encoding="utf8") == expected
+
+
+def test_subtitle_preview_and_writer_keep_one_millisecond_frames_separate(tmp_path):
+    rows = [dict(id=1, start=.0005, end=.0045, vi="a b c d", en="x y z w")]
+    write_json(tmp_path / "translated.json", rows)
+    layout = dict(subtitle_max_chars=1, subtitle_max_lines=1, subtitle_min_duration=0)
+    result = preview.subtitles(tmp_path, {"mix": layout}, {"revision": sync.digest(rows)})
+    mix.write_subtitle_files(tmp_path, [(.0005, .0045, "a b c d", "x y z w", .0045)], {1: rows[0]}, layout)
+    for track, frames in result["tracks"].items():
+        assert len(frames) == 4
+        srt = (tmp_path / f"{track}.srt").read_text(encoding="utf8")
+        for i, f in enumerate(frames):
+            timing = f"00:00:00,00{i} --> 00:00:00,00{i+1}"
+            assert f"{f['start']} --> {f['end']}" == timing
+            assert timing in srt and not f["issues"]
+
+
 def test_fast_english_only_is_independent_of_layout_warnings(tmp_path):
     rows = [dict(id=3, start=1., end=2.5, en="The trip will take thirty minutes.", vi="Mất 30 phút.")]
     write_json(tmp_path / "translated.json", rows)

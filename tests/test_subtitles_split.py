@@ -72,6 +72,115 @@ def test_bilingual_cues_keep_compounds_and_aligned_times():
     assert cues[0][1] == cues[1][0]
 
 
+@pytest.mark.parametrize("text,phrase", [
+    ("Khu này có cửa hàng bán đồ ăn.", "cửa hàng"),
+    ("Phần hỗ trợ khách hàng đang hoạt động.", "khách hàng"),
+    ("Hãy kiểm tra môi trường làm việc mới.", "môi trường"),
+    ("Thử thuật toán hill climbing xem nhé.", "hill climbing"),
+])
+def test_keep_compounds_across_lines_and_frames(text, phrase):
+    lines = wrap_lines(text, max_chars=26).splitlines()
+    frames = split_bilingual_cue(0, 4, text, "Here is a short example.", max_chars=26)
+    for parts in (lines, [v for _, _, v, _ in frames]):
+        assert " ".join(parts) == text
+        assert any(phrase in part for part in parts)
+        assert all(len(part) <= 26 for part in parts)
+
+
+def _rates(cues):
+    return [1000 * max(len(" ".join(t.split())) for t in (v, e)) / (round(b*1000) - round(a*1000))
+            for a, b, v, e in cues]
+
+
+def test_technical_phrase_is_kept_in_both_languages():
+    vi = "Mình sẽ nhờ nhóm chạy hill climbing để tìm kết quả mới."
+    en = "We will ask the team to run hill climbing to get a new result."
+    cues = split_bilingual_cue(0, 3.6, vi, en)
+    for column, text in ((2, vi), (3, en)):
+        assert " ".join(c[column] for c in cues) == text
+        assert any("hill climbing" in c[column] for c in cues)
+    assert max(_rates(cues)) <= 20
+
+
+def test_bilingual_boundary_honors_each_language_at_the_millisecond():
+    # Chỉ có một mốc khả thi để cả hai tiếng đều đọc kịp. Hai dòng dài nằm ở hai khung khác nhau.
+    vi, en = "a"*8 + " " + "b"*32, "x"*33 + " " + "y"*8
+    for first, second in ((vi, en), (en, vi)):
+        cues = split_bilingual_cue(4.123, 7.373, first, second, max_chars=35)
+        assert [(a, b) for a, b, _, _ in cues] == [(4.123, 5.773), (5.773, 7.373)]
+        assert _rates(cues) == [20, 20]
+
+
+def test_repartition_only_when_timing_alone_is_insufficient():
+    vi = "Tiếp theo bạn hãy nhấn nút cài đặt ở phía dưới."
+    en = "Open the settings on the main screen, then click install."
+    roomy = split_bilingual_cue(0, 3.6, vi, en)
+    assert roomy[0][3].endswith("screen,") and max(_rates(roomy)) <= 20
+    # 37 ký tự của vế Anh đầu và 24 của vế Việt sau sẽ cần 3,05 giây.
+    tight = split_bilingual_cue(0, 3, vi, en)
+    assert len(tight) == 2 and max(_rates(tight)) <= 20
+    assert " ".join(v for _, _, v, _ in tight) == vi
+    assert " ".join(e for _, _, _, e in tight) == en
+    assert any("cài đặt" in v for _, _, v, _ in tight)
+
+
+def test_both_breaks_can_move_together_when_neither_can_move_alone():
+    # Cách ngắt riêng cho ra 30/36 và 31/30 ký tự, thiếu 10 ms. Đổi cả hai
+    # ranh giới giữ được “mô phỏng” và cho hai dòng dài nằm ở cùng khung.
+    vi = "a"*26 + " bbb mô phỏng " + "c"*27
+    en = "x"*22 + " " + "y"*8 + " " + "z"*30
+    cues = split_bilingual_cue(0, 3.34, vi, en)
+    assert len(cues) == 2 and max(_rates(cues)) <= 20
+    assert "mô phỏng" in cues[1][2]
+    assert " ".join(v for _, _, v, _ in cues) == vi
+    assert " ".join(e for _, _, _, e in cues) == en
+
+
+def test_impossible_reading_rate_reduces_peak_without_creating_another_fast_frame():
+    vi, en = "a"*14 + " " + "b"*28, "x"*36 + " " + "y"*9
+    cues = split_bilingual_cue(0, 2.8, vi, en, max_chars=36)
+    first, last = _rates(cues)
+    assert 20 < first < 30 and last <= 20
+    assert cues[0][0] == 0 and cues[-1][1] == 2.8 and cues[0][1] == cues[1][0]
+
+
+def test_bilingual_breaks_never_consume_trailing_silence_or_make_a_flash():
+    vi, en = "a"*8 + " " + "b"*32, "x"*33 + " " + "y"*8
+    cues = split_bilingual_cue(0, 7, vi, en, max_chars=35, speech_end=2.4)
+    assert [(a, b) for a, b, _, _ in cues] == [(0, 1.2), (1.2, 7)]
+    assert len(split_bilingual_cue(0, 7, vi, en, max_chars=35, speech_end=2.399)) == 1
+    # Giữ phần cuối đến hết mốc hiển thị khi còn lặng sau giọng.
+    cues = split_bilingual_cue(0, 7, vi, en, max_chars=35, speech_end=2.9)
+    assert 1.65 <= cues[0][1] <= 1.7 and max(_rates(cues)) <= 20
+    assert cues[-1][1] == 7
+
+
+def test_half_millisecond_start_leaves_exact_minimum_for_every_frame():
+    # Làm tròn giây và mili giây riêng rẽ từng làm khung đầu thiếu 1 ms.
+    vi = " ".join(c*n for c, n in zip("abcd", [23, 21, 28, 48]))
+    en = " ".join(c*n for c, n in zip("abcd", [6, 42, 17, 34]))
+    stop = 216.7455
+    cues = split_bilingual_cue(210.7455, stop + 0.2, vi, en, 48, min_dur=1.5, speech_end=stop)
+    assert [round(a*1000) for a, *_ in cues] == [210746, 212246, 213746, 215246]
+    assert (cues[0][0], cues[-1][1]) == (210.7455, stop + 0.2)
+
+
+def test_single_language_and_missing_translation_use_the_same_millisecond_grid():
+    text = " ".join("a"*40 for _ in range(4))
+    mono = split_cue(210.7455, 216.7455, text, 48, 1, 1.5)
+    fallback = split_bilingual_cue(210.7455, 216.7455, text, "", 48, 1, 1.5)
+    assert len(mono) == len(fallback) == 4
+    assert [f[:3] for f in fallback] == mono
+    assert all(round(b*1000) - round(a*1000) == 1500 for a, b, _ in mono)
+
+
+def test_repartition_avoids_leaving_articles_at_the_end_of_a_frame():
+    vi = "Chào các bạn, chúng ta cùng bắt đầu học Docker nhé."
+    en = "Hi, class, and welcome to your very first Docker workshop."
+    cues = split_bilingual_cue(0, 3.08, vi, en)
+    assert not any(e.endswith((" your", " the", " a", " to")) for _, _, _, e in cues[:-1])
+
+
 def test_astronomy_terms_when_three_bilingual_cues_are_too_tight():
     vi = ("Nhờ vệ tinh Swift của NASA, các nhà thiên văn phát hiện một hố đen liên tục nuốt "
           "từng phần của một ngôi sao giống Mặt Trời.")

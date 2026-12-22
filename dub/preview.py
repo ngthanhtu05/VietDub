@@ -15,7 +15,7 @@ import numpy as np
 import soundfile as sf
 
 from dub import bilingual, emphasis, mix, prosody, sync, timeline, tts
-from dub.subtitles import srt_time
+from dub.subtitles import CPS_LIMIT, srt_span_ms, srt_time
 from dub.vad import with_pauses
 from dub.utils import read_json, read_optional_json, read_wav, wav_stamp
 
@@ -70,9 +70,6 @@ def draft(work: Path, body: dict) -> tuple[list, dict, bool]:
     return rows, read_optional_json(work / "shortened.json", {}), bool(changed)
 
 
-CPS_LIMIT = 20  # Gợi ý riêng trong Studio, không tham gia QC hay chia khung.
-
-
 def _cue_speed(parts: dict[str, str], duration_ms: int) -> dict[str, float]:
     """Đếm ký tự hiển thị, tính một dấu cách giữa các từ kể cả khi xuống dòng."""
     if duration_ms <= 0:
@@ -112,7 +109,7 @@ def subtitles(work: Path, cfg: dict, body: dict) -> dict:
             if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
                 raise ValueError(f"Mốc thời gian phụ đề không hợp lệ ở câu {sid}.")
             text = "\n".join(parts.values())
-            a, b = round(start * 1000), round(max(end, start + .001) * 1000)
+            a, b = srt_span_ms(start, end)
             cps = _cue_speed(parts, b - a)
             fast = [lang for lang, speed in cps.items() if speed > CPS_LIMIT]
             issues = []

@@ -349,6 +349,23 @@ def test_save_config_volume_style_voice_and_missing_wav(project, monkeypatch):
     assert run() == 0 and calls == ["0002.wav"]
 
 
+def test_subtitle_upgrade_remixes_without_touching_speech_or_qc(project, monkeypatch):
+    w, _, run, calls, client = project
+    before = info(client)
+    voice = snapshot(w / "tts")
+    fixed = snapshot(w / "tts_fit")
+    timing = {name: (w / name).read_bytes() for name in ("timeline.json", "qc_report.json")}
+    monkeypatch.setattr(subtitles, "LAYOUT_VERSION", subtitles.LAYOUT_VERSION + 1)
+    pending = info(client)
+    assert pending["flags"]["next_stage"] == "mix" and pending["qc"] == before["qc"]
+    assert run("--review-qc") == 0 and not calls
+    assert snapshot(w / "tts") == voice and snapshot(w / "tts_fit") == fixed
+    assert {name: (w / name).read_bytes() for name in timing} == timing
+    assert exports.current(w, exports.outputs(w, False))
+    assert not info(client)["flags"]["needs_export"]
+    assert all((w / "out" / name).is_file() for name in exports.SRT)
+
+
 def test_single_line_and_spoken_variant_only_regenerate_affected(project):
     w, _, run, calls, client = project
     p = info(client)

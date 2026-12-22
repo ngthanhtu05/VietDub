@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import html
+import math
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 _VTT_TIME = re.compile(
     r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})"
@@ -98,6 +100,12 @@ def srt_time(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
+def srt_span_ms(start: float, end: float) -> tuple[int, int]:
+    """Chỉ kéo đến 1 ms khi hai mốc đã làm tròn trùng nhau."""
+    first = max(0, round(start * 1000))
+    return first, max(first + 1, round(end * 1000))
+
+
 def write_srt(path, entries: list[tuple[float, float, str]]) -> None:
     """entries: [(start, end, text)] — text có thể nhiều dòng."""
     path = Path(path)
@@ -107,15 +115,17 @@ def write_srt(path, entries: list[tuple[float, float, str]]) -> None:
         text = (text or "").strip()
         if not text:
             continue
-        # Không kéo một câu ngắn sang câu kế tiếp khi ghi SRT.
-        end = max(end, start + 0.001)
-        blocks.append(f"{len(blocks) + 1}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n")
+        a, b = srt_span_ms(start, end)
+        blocks.append(f"{len(blocks) + 1}\n{srt_time(a/1000)} --> {srt_time(b/1000)}\n{text}\n")
     path.write_text("\n".join(blocks), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- tách câu dài thành nhiều phụ đề ngắn
 
-LAYOUT_VERSION = 4  # Chỉ làm mới khâu mix khi thay quy tắc trình bày SRT.
+LAYOUT_VERSION = 5  # Chỉ làm mới khâu mix khi thay quy tắc trình bày SRT.
+CPS_LIMIT = 20  # Mục tiêu đọc từng tiếng và gợi ý trong Studio, độc lập với QC âm thanh.
+_CUT_PHRASE = 6.0
+_DANGLING_WORD = 2.5
 _SENT_END = (".", "?", "!", "…")
 _CLAUSE_END = (",", ";", ":", "—", "–")
 _CLOSERS = "\"')]”’»"
@@ -142,6 +152,9 @@ _PAIRS = {
     "hệ thống", "hệ điều", "điều hành", "ứng dụng", "công cụ", "mô hình", "ngôn ngữ", "máy tính",
     "trí tuệ", "nhân tạo", "học máy", "học sâu", "tốc độ", "xử lý", "phát triển", "thiết kế",
     "giọng nói", "lồng tiếng", "phụ đề", "phần trăm", "triệu đồng", "tỷ đồng", "tỷ lệ", "số liệu",
+    "cửa hàng", "khách hàng", "hỗ trợ", "trợ lý", "điểm số", "môi trường", "cài đặt", "phiên bản",
+    "câu hỏi", "trả lời", "tình huống", "mô phỏng", "tiêu chí", "kho mã", "thuật toán", "mili giây",
+    "hill climbing", "hill climb", "machine learning", "deep learning", "source code", "customer support",
     "huấn luyện", "trước khi", "sau khi", "phù hợp", "kế hoạch", "kinh tế", "xã hội", "giáo dục",
     "hố đen", "lỗ đen", "ngôi sao", "nhà thiên", "thiên văn", "vệ tinh", "lực hấp", "hấp dẫn",
     "thủy triều", "mặt trời", "trái đất", "hành tinh", "vũ trụ", "black hole", "black holes",
@@ -153,7 +166,8 @@ _UNITS = {
     "%", "°c", "°f", "ms", "s", "hz", "khz", "mhz", "ghz", "kb", "mb", "gb", "tb", "w", "kw",
     "mm", "cm", "m", "km", "km/h", "g", "kg", "ml", "l", "usd", "vnd", "đồng", "đô", "triệu",
     "nghìn", "tỷ", "phần", "giây", "phút", "giờ", "ngày", "tuần", "tháng", "năm", "lần",
-    "percent", "million", "billion", "seconds", "minutes", "hours", "years",
+    "percent", "million", "billion", "seconds", "minutes", "hours", "years", "milliseconds",
+    "mili", "fps", "mbps", "gbps", "mb/s", "gb/s",
 }
 _NUMBER = re.compile(r"[+-]?\d+(?:[.,:/]\d+)*%?")
 
@@ -173,9 +187,9 @@ def _break_cost(tokens: list[str], i: int) -> float:
             or (_NUMBER.fullmatch(prev) and (nxt in _UNITS or _NUMBER.fullmatch(nxt)))
             or (prev in {"phần", "hơn", "khoảng", "gần", "than", "about", "$"} and _NUMBER.fullmatch(nxt))
             or (word[:1].isupper() and following[:1].isupper())):
-        return 6.0
+        return _CUT_PHRASE
     if prev in _NO_BREAK_AFTER or prev in _BREAK_BEFORE:
-        return 2.5
+        return _DANGLING_WORD
     if nxt in _BREAK_BEFORE:
         return 0.45
     return 1.0
@@ -191,7 +205,12 @@ def _line_end(tokens: list[str], start: int, width: int) -> int:
     return j
 
 
-def _partition(tokens: list[str], n: int, width: int, lines: int = 1) -> list[list[str]]:
+def _read_ms(chars: int) -> int:
+    return (chars * 1000 + CPS_LIMIT - 1) // CPS_LIMIT
+
+
+def _partition(tokens: list[str], n: int, width: int, lines: int = 1,
+               shared_ms: list[int] | None = None) -> list[list[str]]:
     """Chia thành n đoạn cân đối. Tính trước chỗ ngắt và sức chứa thật theo từng dòng."""
     total_tokens = len(tokens)
     n = max(1, min(n, total_tokens))
@@ -216,18 +235,26 @@ def _partition(tokens: list[str], n: int, width: int, lines: int = 1) -> list[li
 
     target = seg_len(0, total_tokens) / n
 
-    inf = float("inf")
-    best = [inf] * (total_tokens + 1)
+    # Giữ cụm trước, tránh để từ nối hoặc mạo từ ở cuối. Khi chia lại một tiếng,
+    # giảm số ms cần thêm so với tiếng kia.
+    # Nếu ngang nhau, ưu tiên dấu câu và độ dài cân đối như khi chia lần đầu.
+    best: list[tuple[int, int, int, float] | None] = [None] * (total_tokens + 1)
     back = [[0] * (total_tokens + 1) for _ in range(n + 1)]
-    best[0] = 0.0
+    best[0] = (0, 0, 0, 0.)
     for k in range(1, n + 1):
-        nxt = [inf] * (total_tokens + 1)
+        nxt: list[tuple[int, int, int, float] | None] = [None] * (total_tokens + 1)
         for a in range(k - 1, total_tokens - (n - k)):
-            if best[a] == inf:
+            if best[a] is None:
                 continue
+            broken, dangling, extra, natural = best[a]
+            broken += breaks[a] >= _CUT_PHRASE
+            dangling += breaks[a] == _DANGLING_WORD
             for j in range(a + 1, min(fits[a], total_tokens - (n - k)) + 1):
-                cost = best[a] + breaks[a] + 4.0 * ((seg_len(a, j) - target) / target) ** 2
-                if cost < nxt[j]:
+                size = seg_len(a, j)
+                overflow = max(0, _read_ms(size) - shared_ms[k-1]) if shared_ms else 0
+                cost = (broken, dangling, extra + overflow,
+                        natural + breaks[a] + 4.0 * ((size - target) / target) ** 2)
+                if nxt[j] is None or cost < nxt[j]:
                     nxt[j], back[k][j] = cost, a
         best = nxt
     parts: list[list[str]] = []
@@ -272,17 +299,148 @@ def _fit_width(tokens: list[str], width: int, lines: int) -> int:
     return width
 
 
-def _bounds(start: float, end: float, speech_end: float, weights: list[int], min_dur: float) -> list[float]:
-    """Mốc chuyển giữa các phần, chia theo số ký tự trong lúc đang nói; phần cuối giữ tới end."""
+def _bounds_ms(start: float, end: float, speech_end: float, weights: list[int], min_ms: int) -> list[int]:
+    """Chia theo số ký tự trong lúc nói trên cùng lưới mili giây cho cả ba bản SRT."""
+    first, last = srt_span_ms(start, end)
+    stop = round(speech_end * 1000)
     total = sum(w + 1 for w in weights)
-    out, acc = [start], 0
+    out, acc = [first], 0
     for i, w in enumerate(weights[:-1], 1):
         acc += w + 1
-        ideal = start + (speech_end - start) * acc / total
-        latest = speech_end - (len(weights) - i) * min_dur
-        out.append(round(min(latest, max(out[-1] + min_dur, ideal)), 3))
-    out.append(end)
+        ideal = round(first + (stop - first) * acc / total)
+        latest = stop - (len(weights) - i) * min_ms
+        out.append(min(latest, max(out[-1] + min_ms, ideal)))
+    out.append(last)
     return out
+
+
+def _share_time(chars: list[int], floors: list[int], duration: int) -> list[int]:
+    """Khi thiếu thời gian, hạ tốc độ cao nhất bằng cách chia theo dòng dài hơn của mỗi khung."""
+    # Cố định trước những khung mà chia theo tỷ lệ sẽ không đủ thời gian tối thiểu.
+    if sum(floors) == duration:
+        return floors
+    remaining, count = duration, sum(chars)
+    for i in sorted(range(len(chars)), key=lambda j: floors[j] / chars[j], reverse=True):
+        if floors[i] * count <= remaining * chars[i]:
+            break
+        remaining -= floors[i]
+        count -= chars[i]
+    return [max(low, size * remaining // count) for low, size in zip(floors, chars)]
+
+
+class _Readability(NamedTuple):
+    shortage_ms: int
+    fast_vi: int
+    fast_en: int
+    fast_frames: int
+    peak_cps: float
+
+    def improves(self, previous: _Readability) -> bool:
+        return self != previous and all(new <= old for new, old in zip(self, previous))
+
+
+def _bilingual_bounds(start: float, end: float, speech_end: float, sizes: list[list[int]],
+                      minimum: list[int]) -> tuple[list[float], _Readability]:
+    """Dời ít nhất cần thiết từ mốc lời Việt, dành chỗ đọc cho cả hai tiếng."""
+    marks = _bounds_ms(start, end, speech_end, sizes[0], minimum[0])
+    budget = marks[-1] - marks[0]
+    longest = list(map(max, *sizes))
+    need = [max(low, _read_ms(size)) for low, size in zip(minimum, longest)]
+    shortage = max(0, sum(need) - budget)
+    if shortage:
+        # Dòng nào vốn đọc kịp tại mốc Việt thì vẫn được dành đủ thời gian.
+        floors = minimum.copy()
+        for i, (a, b) in enumerate(zip(marks, marks[1:])):
+            for language in sizes:
+                required = _read_ms(language[i])
+                if required <= b - a:
+                    floors[i] = max(floors[i], required)
+        need = _share_time(longest, floors, budget)
+
+    # Mỗi mốc phải đủ chỗ cho khung ngay trước và cho tất cả các khung còn lại.
+    left = sum(need)
+    for i, length in enumerate(need[:-1], 1):
+        left -= length
+        marks[i] = min(marks[-1] - left, max(marks[i], marks[i-1] + length))
+    durations = [b - a for a, b in zip(marks, marks[1:])]
+    fast = [sum(_read_ms(size) > ms for size, ms in zip(lang, durations)) for lang in [*sizes, longest]]
+    peak = max(1000 * size / ms for size, ms in zip(longest, durations))
+    bounds = [start, *(t / 1000 for t in marks[1:-1]), end]
+    return bounds, _Readability(shortage, *fast, peak)
+
+
+def _cut_options(tokens: list[str], width: int, lines: int) -> list[tuple[int, int, int]]:
+    """Các chỗ ngắt tự nhiên còn vừa hai khung và độ dài mỗi bên."""
+    total = len(" ".join(tokens))
+    options = []
+    left = 0
+    for k in range(1, len(tokens)):
+        left += len(tokens[k - 1]) + (k > 1)
+        if _break_cost(tokens, k - 1) >= _DANGLING_WORD:
+            continue
+        if _greedy_lines(tokens[:k], width) > lines:
+            break
+        if _greedy_lines(tokens[k:], width) <= lines:
+            options.append((k, left, total - left - 1))
+    return options
+
+
+def _paired_cut(parts: list[list[list[str]]], sizes: list[list[int]], minimum: list[int],
+                shortage_ms: int, width: int, lines: int) -> bool:
+    """Đổi cùng một ranh giới ở cả hai tiếng nếu đủ để cả câu đọc kịp."""
+    for i in range(len(minimum) - 1):
+        # Giữ đủ thời gian cho mọi khung còn lại, kể cả khung cuối có lặng.
+        budget = sum(max(minimum[j], _read_ms(max(sizes[0][j], sizes[1][j])))
+                     for j in (i, i + 1)) - shortage_ms
+        if any(_read_ms(lang[i] + lang[i + 1]) > budget for lang in sizes):
+            continue
+        words = [lang[i] + lang[i + 1] for lang in parts]
+        vi, en = (_cut_options(t, width, lines) for t in words)
+        # Ưu tiên phương án chuyển ít từ nhất giữa hai khung.
+        old_vi, old_en = (len(lang[i]) for lang in parts)
+        choices = (
+            (abs(v - old_vi) + abs(e - old_en), v, e)
+            for v, va, vb in vi for e, ea, eb in en
+            if max(minimum[i], _read_ms(max(va, ea))) + max(minimum[i + 1], _read_ms(max(vb, eb))) <= budget
+        )
+        best = min(choices, default=None)
+        if best:
+            for lang, tokens, cut in zip(parts, words, best[1:]):
+                lang[i:i + 2] = [tokens[:cut], tokens[cut:]]
+            return True
+    return False
+
+
+def _bilingual_plan(start: float, end: float, speech_end: float, parts: list[list[list[str]]],
+                    tokens: list[list[str]], width: int, lines: int,
+                    min_ms: int) -> tuple[list[float], list[list[list[str]]]]:
+    n = len(parts[0])
+    minimum = [min_ms] * n
+    # Chỉ khung cuối được hưởng thời gian hiển thị sau khi giọng dứt.
+    minimum[-1] += round(end * 1000) - round(speech_end * 1000)
+    sizes = [[len(" ".join(chunk)) for chunk in lang] for lang in parts]
+    bounds, score = _bilingual_bounds(start, end, speech_end, sizes, minimum)
+
+    # Chỉ thử ngắt lại nếu dời mốc vẫn không đủ. Giữ lời Việt trước, thử chia
+    # tiếng Anh trong thời gian chung, rồi đổi vai. Không tăng số khung.
+    for i in (1, 0):
+        if not score.shortage_ms:
+            break
+        shared = [max(low, _read_ms(size)) for low, size in zip(minimum, sizes[1-i])]
+        candidate = _partition(tokens[i], n, _fit_width(tokens[i], width, n * lines), lines, shared)
+        if candidate == parts[i]:
+            continue
+        trial = sizes.copy()
+        trial[i] = [len(" ".join(chunk)) for chunk in candidate]
+        times, metrics = _bilingual_bounds(start, end, speech_end, trial, minimum)
+        # Không đổi chỗ ngắt nếu phải hy sinh tốc độ của một tiếng để cải thiện tiếng kia.
+        if metrics.improves(score):
+            parts[i], sizes, bounds, score = candidate, trial, times, metrics
+    # Có thể đổi riêng từng tiếng đều không tốt hơn, nhưng đổi cả hai thì vừa.
+    if score.shortage_ms and _paired_cut(parts, sizes, minimum, score.shortage_ms, width, lines):
+        sizes = [[len(" ".join(chunk)) for chunk in lang] for lang in parts]
+        bounds, _ = _bilingual_bounds(start, end, speech_end, sizes, minimum)
+    return bounds, parts
 
 
 def _plan_cues(start: float, end: float, speech_end: float | None, token_lists: list[list[str]],
@@ -294,6 +452,8 @@ def _plan_cues(start: float, end: float, speech_end: float | None, token_lists: 
     # SRT chỉ chính xác tới mili giây, kể cả khi tắt giới hạn thời lượng.
     min_dur = max(0.001, min_dur)
     limit = min(min(map(len, token_lists)), int((s_end - start) / min_dur + 1e-9))
+    min_ms = math.ceil(min_dur * 1000 - 1e-9)
+    limit = min(limit, (round(s_end * 1000) - max(0, round(start * 1000))) // min_ms)
     needed = max((_greedy_lines(t, max_chars) + max_lines - 1) // max_lines for t in token_lists)
     n = max(1, min(needed, limit))
     parts = [_partition(t, n, _fit_width(t, max_chars, n * max_lines), max_lines) for t in token_lists]
@@ -301,15 +461,17 @@ def _plan_cues(start: float, end: float, speech_end: float | None, token_lists: 
     # Khi xếp vừa khít, mọi cách chia n khung đều có thể cắt giữa một cụm.
     # Chỉ thêm một khung nếu còn đủ thời gian nói và thực sự bớt chỗ cắt xấu.
     def broken_phrases(plan):
-        return sum(_break_cost([left[-1], right[0]], 0) >= 6
+        return sum(_break_cost([left[-1], right[0]], 0) >= _CUT_PHRASE
                    for chunks in plan for left, right in zip(chunks, chunks[1:]))
 
     if 1 < n < limit and (broken := broken_phrases(parts)):
         alternative = [_partition(t, n + 1, max_chars, max_lines) for t in token_lists]
         if broken_phrases(alternative) < broken:
             parts = alternative
-    bounds = _bounds(start, end, s_end, [len(" ".join(p)) for p in parts[0]], min_dur)
-    return bounds, parts
+    if len(parts) == 2 and len(parts[0]) > 1:
+        return _bilingual_plan(start, end, s_end, parts, token_lists, max_chars, max_lines, min_ms)
+    marks = _bounds_ms(start, end, s_end, [len(" ".join(p)) for p in parts[0]], min_ms)
+    return [start, *(t / 1000 for t in marks[1:-1]), end], parts
 
 
 def _wrap_part(tokens: list[str], max_chars: int, max_lines: int) -> str:
