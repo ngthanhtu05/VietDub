@@ -1,9 +1,9 @@
 """Đối chứng nghĩa và cách đọc ở lượt ②, trên cả câu đúng và sai."""
 import pytest
 
-from dub import bilingual, cli, fidelity, mix, preview, sync, translate, tts
+from dub import bilingual, cli, fidelity, mix, preview, qc, sync, translate, tts
 from dub.textnorm import normalize_bilingual
-from dub.utils import write_json
+from dub.utils import read_json, write_json
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -135,6 +135,154 @@ def test_dangerous_changes_are_visible(en, vi, kind):
 ])
 def test_correct_translations_do_not_trigger_warnings(en, vi):
     assert not fidelity.check(en, vi)
+
+
+@pytest.mark.parametrize("en,wrong,correct,kind", [
+    ("You can log in.", "Bạn đăng nhập không được.", "Bạn đăng nhập được.", "negation"),
+    ("You can sign in.", "Bạn đăng nhập chẳng được.", "Bạn có thể đăng nhập.", "negation"),
+    ("It is safe.", "Điều này không hề an toàn.", "Điều này an toàn.", "negation"),
+    ("You can save the file.", "Bạn lưu không được.", "Bạn có thể lưu tệp.", "negation"),
+    ("You can log in without a password.", "Bạn không đăng nhập được nếu không có mật khẩu.",
+     "Không cần mật khẩu vẫn đăng nhập được.", "negation"),
+    ("You cannot log in without a password.", "Bạn vẫn đăng nhập được mà không cần mật khẩu.",
+     "Bạn không thể đăng nhập nếu không có mật khẩu.", "negation"),
+    ("You can log in, but you cannot edit.", "Bạn không thể đăng nhập, nhưng có thể chỉnh sửa.",
+     "Bạn không thể chỉnh sửa, nhưng vẫn đăng nhập được.", "negation"),
+    ("You can't edit but you can save.", "Bạn có thể chỉnh sửa nhưng không thể lưu.",
+     "Bạn có thể lưu nhưng không thể chỉnh sửa.", "negation"),
+    ("You can view but not edit.", "Bạn không được xem nhưng có thể sửa.",
+     "Bạn có thể xem nhưng không được sửa.", "negation"),
+    ("If you have a password, log in.", "Nếu không có mật khẩu, hãy đăng nhập.",
+     "Hãy đăng nhập nếu bạn có mật khẩu.", "condition"),
+    ("If you don't have a key, don't continue.", "Nếu có khóa thì đừng tiếp tục.",
+     "Nếu không có khóa thì đừng tiếp tục.", "condition"),
+    ("Unless you have a key, do not continue.", "Nếu có khóa thì không được tiếp tục.",
+     "Nếu không có khóa thì không được tiếp tục.", "condition"),
+    ("If it fails, retry.", "Nếu không có lỗi thì thử lại.", "Nếu không thành công thì thử lại.", "condition"),
+    ("If it works, continue.", "Nếu nó không hoạt động thì tiếp tục.",
+     "Nếu nó hoạt động thì tiếp tục.", "condition"),
+    ("If it fails, don't continue.", "Nếu thành công, đừng tiếp tục.",
+     "Nếu có lỗi, đừng tiếp tục.", "condition"),
+    ("If you don't log in, you can't edit.", "Nếu bạn đăng nhập, bạn không thể sửa.",
+     "Nếu bạn không đăng nhập, bạn không thể sửa.", "condition"),
+    ("If you are not logged in, you cannot edit.", "Nếu đã đăng nhập thì không được sửa.",
+     "Nếu chưa đăng nhập thì không được sửa.", "condition"),
+    ("If the service is enabled, log in.", "Nếu dịch vụ bị tắt thì đăng nhập.",
+     "Nếu dịch vụ đang bật, hãy đăng nhập.", "condition"),
+    ("Unless you can log in, restart.", "Nếu bạn đăng nhập được thì khởi động lại.",
+     "Nếu bạn không đăng nhập được thì khởi động lại.", "condition"),
+    ("You can log in without a password.", "Bạn chỉ đăng nhập được khi có mật khẩu.",
+     "Không có mật khẩu, bạn vẫn đăng nhập được.", "negation"),
+    ("You cannot log in without a password.", "Bạn chỉ đăng nhập được khi không có mật khẩu.",
+     "Bạn chỉ đăng nhập được khi có mật khẩu.", "negation"),
+    ("You cannot edit unless you log in.", "Bạn chỉ được chỉnh sửa khi chưa đăng nhập.",
+     "Bạn chỉ được chỉnh sửa khi đã đăng nhập.", "negation"),
+    ("You cannot edit unless you log in.", "Bạn chỉ được chỉnh sửa khi đã đăng xuất.",
+     "Chỉ khi đăng nhập bạn mới được chỉnh sửa.", "negation"),
+    ("You cannot log in without a password.", "Bạn chỉ đăng nhập được khi quên mật khẩu.",
+     "Chỉ khi có mật khẩu, bạn mới đăng nhập được.", "negation"),
+    ("You can log in and edit.", "Bạn đăng nhập được nhưng chỉnh sửa không được.",
+     "Bạn đăng nhập và chỉnh sửa được.", "negation"),
+    ("If you cannot log in, restart.", "Trừ khi bạn không đăng nhập được, hãy khởi động lại.",
+     "Trừ khi bạn đăng nhập được, hãy khởi động lại.", "condition"),
+    ("If you can log in, restart.", "Trừ khi đăng nhập được, hãy khởi động lại.",
+     "Trừ khi không đăng nhập được, hãy khởi động lại.", "condition"),
+    ("If you don't have a key, don't continue.", "Trừ khi có khóa, hãy tiếp tục.",
+     "Trừ khi có khóa, đừng tiếp tục.", "negation"),
+    ("If you can log in but cannot edit, try again.", "Nếu đăng nhập và chỉnh sửa được, hãy thử lại.",
+     "Nếu đăng nhập được nhưng không chỉnh sửa được, hãy thử lại.", "negation"),
+    ("If you have a password and cannot log in, reset it.", "Nếu có mật khẩu và đăng nhập được, hãy đặt lại.",
+     "Nếu có mật khẩu nhưng không đăng nhập được, hãy đặt lại.", "negation"),
+    ("A takes 5 ms and B takes 10 ms.", "A mất 10 ms và B mất 5 ms.",
+     "B mất 10 ms và A mất 5 ms.", "number"),
+    ("A: 5 ms, B: 10 ms.", "B: 5 ms, A: 10 ms.", "A: 5 ms, B: 10 ms.", "number"),
+    ("A takes 5 ms and B takes 10 ms.", "A mất 10 ms, còn B 5 ms.", "B mất 10 ms, A 5 ms.", "number"),
+    ("A takes only 5 ms and B takes 10 ms.", "A mất 10 ms, B chỉ mất 5 ms.",
+     "B mất 10 ms, A chỉ mất 5 ms.", "number"),
+    ("Server A uses 1.5 GB and server B uses 2 GB.", "Máy chủ A dùng 2 GB, máy chủ B dùng 1,5 GB.",
+     "Máy chủ B dùng 2 GB, máy chủ A dùng 1,5 GB.", "number"),
+    ("Redis takes 5 milliseconds and Docker takes 8 ms.", "Redis mất 8 ms và Docker mất 5 ms.",
+     "Docker mất 8 ms còn Redis mất 5 mili giây.", "number"),
+    ("X: 5 ms, Y: 10 ms, Z: 5 ms.", "X: 10 ms, Y: 5 ms, Z: 5 ms.",
+     "Z: 5 ms, Y: 10 ms, X: 5 ms.", "number"),
+])
+def test_meaning_tracks_the_action_condition_or_label(en, wrong, correct, kind):
+    row = dict(id=12, start=0, end=5, en=en, vi=wrong)
+    issues = translate.validate_translation([row])["fidelity_issues"]
+    assert any(i["id"] == 12 and i["kind"] == kind and i["reason"] for i in issues)
+    assert not fidelity.check(en, correct)
+
+
+@pytest.mark.parametrize("en,vi", [
+    ("Can you log in?", "Bạn đăng nhập được không?"),
+    ("You can't log in.", "Bạn đăng nhập không được."),
+    ("You can log in without a password.", "Bạn đăng nhập không cần mật khẩu."),
+    ("You can log in without a password.", "Bạn không cần mật khẩu để đăng nhập."),
+    ("You can log in without a password.", "Bạn không cần đăng nhập bằng mật khẩu."),
+    ("You can log in without a password.", "Dù không có mật khẩu, bạn vẫn đăng nhập được."),
+    ("You cannot log in without a password.", "Phải có mật khẩu mới đăng nhập được."),
+    ("You cannot log in without a password.", "Bạn cần mật khẩu mới đăng nhập được."),
+    ("You cannot edit unless you log in.", "Bạn chỉ có thể chỉnh sửa khi đã đăng nhập."),
+    ("You cannot edit unless you log in.", "Bạn phải đăng nhập mới chỉnh sửa được."),
+    ("You can use it without logging in.", "Bạn dùng được mà không cần đăng nhập."),
+    ("You can log in, but you cannot edit.", "Bạn đăng nhập được nhưng chỉnh sửa không được."),
+    ("You can log in at home but cannot log in here.", "Ở nhà bạn đăng nhập được, ở đây thì không."),
+    ("If you have no key, don't continue.", "Nếu không có khóa, đừng tiếp tục."),
+    ("If you have a password, you cannot log in.", "Nếu có mật khẩu bạn không thể đăng nhập."),
+    ("If you can't log in, try again.", "Nếu đăng nhập không được, hãy thử lại."),
+    ("Unless it fails, continue.", "Trừ khi có lỗi, hãy tiếp tục."),
+    ("Unless it fails, continue.", "Nếu thành công thì tiếp tục."),
+    ("If you don't have a key, wait.", "Trừ khi có khóa, hãy đợi."),
+    ("If you can log in, save the file.", "Nếu đăng nhập được, hãy lưu tệp."),
+    ("If we look at the chart, sales rose in May.", "Nhìn vào biểu đồ, doanh số tăng trong tháng 5."),
+    ("If we look at the last six months, at May we had an event.",
+     "Nhìn lại 6 tháng qua, hồi tháng 5 chúng tôi có một sự kiện."),
+    ("A takes 5 ms and B takes 5 ms.", "B mất 5 ms và A mất 5 ms."),
+    ("A takes 5 ms then A takes 10 ms.", "Sau lần A mất 5 ms, A mất 10 ms."),
+    ("A and B take 5 ms and 10 ms respectively.", "B mất 10 ms, A mất 5 ms."),
+    ("In May it returned None.", "Tháng 5 nó trả về None."),
+])
+def test_meaning_keeps_equivalent_wording_and_ambiguous_labels(en, vi):
+    assert not fidelity.check(en, vi)
+
+
+def test_mixed_duration_units_need_clarification_without_replacing_values():
+    en = "The film lasts one hour and thirty minutes, the clip lasts one minute and thirty seconds."
+    vi = "Video dài 01:30, clip dài 01:30."
+    issues = fidelity.check(en, vi)
+    assert len(issues) == 1 and issues[0]["kind"] == "unit"
+    assert "ghi rõ" in issues[0]["reason"] and "01:30" in issues[0]["reason"]
+    assert not fidelity.check(en, "Video dài 1 giờ 30 phút, clip dài 1 phút 30 giây.")
+    assert any(i["kind"] == "number" for i in fidelity.check(en, "Video dài 01:30, clip dài 01:35."))
+    assert any(i["kind"] == "number" for i in fidelity.check(en, "Video dài 01:35, clip dài 01:35."))
+    assert tts.speech_input(dict(id=1, en=en, vi=vi), {}) == vi
+
+
+def test_new_meaning_warnings_preserve_manual_import_and_qc_selection(tmp_path):
+    source = [dict(id=1, start=0, end=4, text="You can log in without a password."),
+              dict(id=2, start=4, end=8, text="A takes 5 ms and B takes 10 ms.")]
+    write_json(tmp_path / "sentences.json", source)
+    _, reply = translate.export_manual_prompt(tmp_path, cli.ROOT)
+    lines = ["Bạn không đăng nhập được nếu không có mật khẩu.", "A mất 10 ms, B mất 5 ms."]
+    write_json(reply, {"source_id": read_json(tmp_path / "manual/source.json")["source"],
+                       "sentences": [dict(id=i, vi=vi) for i, vi in enumerate(lines, 1)]})
+    result = translate.import_manual_reply(tmp_path, cli.ROOT)
+    rows = read_json(tmp_path / "translated.json")
+    assert result["ok"] and [r["vi"] for r in rows] == lines
+    assert {i["id"] for i in result["validation"]["fidelity_issues"]} == {1, 2}
+    timeline = [dict(id=r["id"], start=r["start"], duration=4) for r in rows]
+    write_json(tmp_path / "timeline.json", timeline)
+    report = qc.evaluate_timeline(timeline, rows)
+    write_json(tmp_path / "qc_report.json", report)
+    assert report["passed"] == 2 and not report["flagged_ids"]
+    assert not any(s["manual_review"] for s in report["segments"])
+    assert report["fidelity_issues"] == result["validation"]["fidelity_issues"]
+    assert translate.export_qc_fix_prompt(tmp_path, cli.ROOT)["count"] == 0
+    assert translate.export_qc_fix_prompt(tmp_path, cli.ROOT, content_ids=[1])["flagged_ids"] == [1]
+    report = qc.evaluate_timeline(timeline, rows, {"2": {"cer": .8, "duration": 4}})
+    write_json(tmp_path / "qc_report.json", report)
+    assert report["flagged_ids"] == [2]
+    assert translate.export_qc_fix_prompt(tmp_path, cli.ROOT)["flagged_ids"] == [2]
 
 
 @pytest.mark.parametrize("en,expected", [
