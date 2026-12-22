@@ -124,7 +124,7 @@ Trên Windows, giữ mở một tệp trong thư mục sao lưu tạm tái hiệ
 
 ## D016 · Đặt lại seed cho từng câu khi người dùng cấu hình
 
-**2026-12-22 · `0bddcff` · bổ sung D009 · [kiểm thử seed](tests/test_voice_seed.py)**
+**2026-12-22 · `0bddcff` · bổ sung D009 · [kiểm thử seed](tests/test_voice_seed.py) · D021 thay thế phần tương thích khóa cũ**
 
 Seed gắn với câu đầu lô khiến kết quả phụ thuộc thứ tự và câu được đọc lại. Khi đặt `tts.vieneu.seed`, mỗi câu dùng cùng seed khởi đầu qua đường đọc đơn như nghe thử. Trên PyTorch CUDA, chạy nóng cùng câu rồi đặt lại seed vì lần suy diễn đầu có thể khác. Đổi lại, tạo giọng chậm hơn. Không đặt seed vẫn đọc theo lô và giữ khóa WAV cũ.
 
@@ -151,3 +151,27 @@ Giữ nét riêng của câu hỏi, câu có sắc thái riêng và cụm nhấn
 Hai tiếng trong khung song ngữ có độ dài khác nhau và mỗi tiếng có thể xuống nhiều dòng. Giữ riêng hai phần từ khi chia khung. Đếm ký tự sau khi gộp khoảng trắng, kể cả một dấu cách giữa hai từ, rồi chia cho thời gian hiển thị của chính khung theo mốc SRT. So ngưỡng trước khi làm tròn.
 
 Dùng mốc trên 20 ký tự/giây để lọc trong Studio. Khung ngắn chứa vài chữ số có thể đọc kịp, còn khung dài vừa dòng vẫn có thể quá nhanh. Giữ riêng gợi ý tốc độ, độ dài và QC kỹ thuật. Giữ cách chia hiện tại vì 15 tệp SRT đối chứng có nội dung và mốc ổn định, các trường hợp cắt cụm cần thử thêm trước khi đổi cách chia cho mọi video.
+
+## D020 · Kiểm tra nháp khi video mới sẵn sàng và phục hồi trọn lần lưu
+
+**2026-12-22 · `6ee51e5` · bổ sung D007, D009 và D012 · [kiểm thử trình duyệt](tests/test_studio_browser.py) và [kiểm thử lỗi ghi](tests/test_editor_tools.py)**
+
+Trong lúc tải video khác, người dùng vẫn có thể gõ ở video hiện tại. Studio chỉ hỏi một lần sau khi nhận đúng phản hồi mới nhất và trước khi thay dữ liệu trên trang. Hủy chuyển giữ nguyên trình biên tập. Phản hồi đến muộn của yêu cầu đã bị thay thế không được hỏi bỏ nháp.
+
+Lỗi ghi lời, SRT hoặc rà thuật ngữ có thể xảy ra sau khi đã thay lời đọc riêng, IPA hoặc dấu chờ dựng. Lưu trực tiếp và khôi phục lịch sử dùng chung nhật ký của lượt nhập dịch dưới khóa dự án. Chỉ sao lưu và phục hồi nhóm tệp biên tập vì người dùng có thể tự dán phản hồi vào `manual/` trong lúc Studio đang đóng. Bản lịch sử mang mã của giao dịch để khi phục hồi có thể bỏ đúng mục của lần lỗi. Mỗi lần lưu cần thêm dung lượng tạm cho bản sao. Nháp chưa gửi vẫn chỉ nằm trên trang.
+
+## D021 · Phân biệt bộ tạo giọng trong khóa WAV
+
+**2026-12-22 · `abedbbc` · thay thế phần giữ khóa cũ của D016 · [kiểm thử WAV](tests/test_voice_seed.py) và [trạng thái xuất](tests/test_export_state.py)**
+
+Với cùng lời và seed, đổi PyTorch sang ONNX rồi đổi `fp32` sang `int8` từng làm khâu TTS chạy nhưng dùng lại WAV đã tạo bằng cấu hình khác. Dùng `tts.voice_runtime` cho cả dấu vân tay khâu TTS, chữ ký của từng câu và phiên nghe thử. Khi để `auto`, lựa chọn phụ thuộc vào thiết bị có sẵn. Nếu VieNeu đổi cách chọn bộ tạo, cần đối chiếu lại hàm này.
+
+Khóa trước thay đổi không cho biết bộ tạo thực sự đã dùng. Đổi chữ ký cho cả câu có và không có seed, kể cả khi đối chiếu từ điển IPA cũ. Lần dựng đầu có thể phải đọc lại toàn bộ, căn và trộn lại. Giữ nguyên quy tắc chọn seed, ghép lô, thử lại và QC của D016. Mở dự án chỉ đối chiếu dữ liệu.
+
+## D022 · Nhận diện thời lượng viết bằng chữ và so sánh trọn ngày
+
+**2026-12-22 · `abedbbc` · bổ sung D008, D013 và D014 · [kiểm thử đọc và rà nghĩa](tests/test_translation_quality.py)**
+
+Với “one hour and thirty minutes”, chỉ tìm chữ số trong nguồn khiến `01:30` bị đọc thành phút và giây. Chuẩn hóa cặp đơn vị tiếng Anh trước khi lập lời đọc và đối chiếu. Dùng đơn vị nguồn cho một mốc thời lượng rõ nghĩa và giữ giá trị phía Việt để phát hiện dịch sai.
+
+Nhận diện ngày đủ ba thành phần trước khi tách phân số để `7/2026` trong `24/7/2026` không bị chia. So sánh theo đúng vị trí năm, tháng và ngày. Với nguồn viết bằng dấu gạch chéo, chỉ đảo cách ghi tháng trước ngày khi số thứ hai lớn hơn 12. Phủ định được rà thêm theo cụm từ và ngữ cảnh nguồn. Các gợi ý có thể nhầm khi câu có nhiều vế, vẫn cần xét bằng mắt và không tham gia điều kiện dừng QC.

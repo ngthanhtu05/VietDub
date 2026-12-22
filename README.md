@@ -59,11 +59,15 @@ Trong **Biên tập → Xem phụ đề**, chọn **Tiếng Việt**, **Song ng�
 
 **Hoàn tác** dưới câu bỏ thay đổi chưa lưu của câu đó. **Lưu sửa đổi** giữ bản sửa để dựng sau. Vào **Lịch sử chỉnh sửa** để so sánh và khôi phục lời, ngữ điệu và IPA đã lưu. **Dựng lại video** lưu rồi chạy lại phần đọc, căn giờ và xuất video. Xem [hướng dẫn biên tập](so-tay.md#biên-tập-trong-studio).
 
+Khi chuyển video, Studio đợi video mới tải xong rồi mới hỏi có bỏ nháp hay không. Chọn **Hủy** để giữ cả phần vừa gõ trong lúc chờ. Nếu lưu lời hoặc IPA gặp lỗi, Studio phục hồi bộ tệp trước lần lưu để bạn có thể thử lại.
+
 Nếu hai cửa sổ cùng sửa một câu hoặc mục IPA, Studio sẽ hiển thị hai giá trị khi có xung đột. Chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu** rồi lưu lại. Trong **Biên tập → Lọc thêm**, có thể xem riêng các câu cần **Rà lời gốc** và các câu **Trong prompt ③**.
 
 Trong **Bộ trộn âm**, **Lưu** và **Lưu & xuất lại MP4** chỉ áp dụng cho video đang mở. Dùng **Đặt làm mặc định** để đổi thiết lập chung cho video mới và các mục chưa lưu riêng. [Cấu hình thường dùng](config.yaml) được ưu tiên hơn [cấu hình nâng cao](config.advanced.yaml).
 
 **Nghe thử 15s** cho biết đoạn thử dùng số đo âm lượng toàn bài hay chỉ ước lượng theo đoạn. Với bản xuất cũ, lần thử đầu có thể mất thêm thời gian để đo lại. Nếu cần so sánh nhiều lần đọc trên cùng thiết bị, xem [cách đặt seed và kiểm tra khoảng nghỉ](so-tay.md#đặt-seed-và-kiểm-tra-khoảng-nghỉ).
+
+**Khi nâng cấp**, lần dựng đầu có thể cần tạo lại toàn bộ giọng vì các WAV cũ thiếu thông tin về bộ tạo. Mở video để xem không tự chạy lại quy trình.
 
 ## Kết quả
 

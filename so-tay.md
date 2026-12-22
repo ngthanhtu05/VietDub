@@ -24,6 +24,7 @@ Khi tác vụ vừa xong thuộc video khác, **Mở kết quả** trong thanh n
 - Với câu dư lặng, xem số mili giây đo được sau khi trừ nhịp nghỉ dự kiến, phần được trừ thêm theo VAD, phần còn lại và giới hạn của câu. Dấu gạch ngang chỉ số đo còn thiếu. Cảnh báo nghĩa gồm chiều tăng giảm, mức tối thiểu hoặc tối đa và thứ tự hai đầu khoảng. Hãy đối chiếu từng câu với nguồn. Những cảnh báo này không làm quy trình dừng trước khi trộn.
 - Sau khi nhập bản dịch, có thể sửa ngay lời Việt và ngữ điệu. Bấm **Nghe** khi đã có âm thanh. Chọn **Lưu sửa đổi** hoặc nhấn Ctrl+S trong tab này để lưu. **Dựng lại video** lưu rồi đọc lại, căn giờ và xuất MP4.
 - Đổi tab giữ bản nháp, tìm kiếm và bộ lọc. Khi hai cửa sổ cùng sửa, Studio đối chiếu riêng lời Việt, ngữ điệu và từng khóa IPA. Nếu hai giá trị khác nhau cho cùng một mục, chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu**, sau đó bấm lưu lần nữa. Nếu câu bị đổi nguồn hoặc đổi mốc, hãy sao chép bản nháp trước khi tải lại. Bản nháp chưa lưu không tồn tại sau khi đóng trang.
+- Khi chọn video khác, bạn vẫn có thể gõ trong lúc chờ tải. Nếu còn nháp khi video mới sẵn sàng, chọn **Hủy** để ở lại và lưu tiếp. Xác nhận chuyển video sẽ bỏ các thay đổi chưa lưu.
 - Khi đã có QC, dùng **Sửa bằng AI** nếu muốn nhờ ChatGPT hoặc Claude. Nhập thêm ID vào **Sai nội dung**, **Thiếu tự nhiên** hoặc **Sai phát âm** nếu cần. Bấm **Tạo và sao chép prompt**, gửi prompt rồi dán JSON và chọn **Áp dụng và kiểm tra lại**. Số câu cần viết lại có thể ít hơn số cảnh báo. Mở bảng không tạo yêu cầu mới. Khi đang chờ phản hồi, tránh tạo lại prompt vì mã yêu cầu có thể thay đổi.
 
 ### Nghe và so sánh lời vừa sửa
@@ -54,6 +55,8 @@ Whisper đo mốc trên WAV Việt trước khi căn giờ. Bước nhấn tăng
 
 Khi đặt seed, VietDub đọc riêng từng câu với cùng giá trị khởi đầu. Trên GPU PyTorch, VietDub chạy thêm một lượt làm nóng cho mỗi câu nên có thể chậm hơn. Nếu QC cần thử lại, chương trình thay seed và giữ bản có điểm tốt hơn. Kết quả còn phụ thuộc thiết bị, mô hình và phiên bản phần mềm.
 
+Khi đổi bộ tạo giọng giữa PyTorch và ONNX hoặc đổi độ chính xác từ `fp32` sang `int8`, VietDub sẽ tạo lại các WAV liên quan khi dựng. Điều này cũng áp dụng nếu chế độ `auto` chọn bộ tạo khác trên máy mới. Với dự án cũ thiếu thông tin về bộ tạo, lần dựng đầu sau khi nâng cấp có thể cần đọc lại toàn bộ. Bạn vẫn có thể mở bản xuất cũ để xem.
+
 Khi bật mượn thời gian và `align.smart_pause`, VietDub có thể chuyển một phần khoảng nghỉ dài sang chỗ kết câu bên cạnh. Giới hạn dịch thêm tối đa 240 ms và vẫn tuân theo biên mượn đã đặt. Mốc chuyển cảnh được ghim. Hãy nghe cả câu trước và sau ở bản đã căn. Bản nghe thử lời nháp chưa có bước này.
 
 Trong **Phòng thu → Bộ trộn âm**, **Nghe thử 15s** ưu tiên số đo toàn bài khi bật chuẩn hóa hai lượt. Với bản cũ, lần nghe đầu có thể cần đo lại giọng. Nếu chỉ ước lượng theo đoạn, Studio ghi rõ dưới trình phát. Khi chỉ đổi mức nền hoặc âm gốc, có thể giữ WAV và QC còn hợp lệ.
@@ -82,6 +85,7 @@ Các số đo chỉ giúp chọn câu để nghe. Chúng không kết luận ph�
 ### Hoàn tác và khôi phục
 
 - Khi chưa lưu, bấm **Hoàn tác** dưới câu để trả cả lời Việt và ngữ điệu về bản đã lưu. Các câu khác vẫn giữ bản nháp.
+- Nếu lỗi ghi tệp hoặc rà thuật ngữ làm lần lưu lời hay IPA thất bại, Studio hoàn lại bộ tệp trước khi lưu và bỏ mục lịch sử của lần lỗi. Giữ trang mở, xử lý nguyên nhân rồi lưu lại. Nếu ứng dụng bị ngắt giữa chừng, giữ nguyên nhật ký `pending_translation_import.json` và thư mục sao lưu đi kèm để VietDub phục hồi trước lần ghi tiếp theo.
 - Sau khi lưu, mở **Biên tập → Lịch sử chỉnh sửa**. Chọn thời điểm để xem nội dung hiện tại và bản trước của từng câu, ngữ điệu, lời đọc riêng và IPA. Chọn **Hoàn tác lần lưu gần nhất** hoặc **Khôi phục phiên bản**. Lưu hoặc bỏ các bản nháp trước khi khôi phục. Nếu một cửa sổ khác đã sửa dữ liệu, hãy mở lại lịch sử để đối chiếu.
 - Studio lưu bản trước trong `backups/edits/` của từng video khi thay đổi lời hoặc IPA sau khi đã có bản dịch, kể cả khi nhập lại lượt ② hoặc áp dụng lượt ③. Khôi phục cũng tạo một bản sao, nên có thể hoàn tác lần khôi phục. Dự án cũ chỉ có `translated.prev.json` sẽ khôi phục lời và giữ bảng IPA hiện tại.
 - Chỉ có thể khôi phục khi ID, lời gốc và mốc thời gian còn khớp. Lịch sử này không thay nguồn, cấu hình, WAV, QC hay MP4. Chọn **Dựng lại video** sau khi kiểm tra lời. Để khôi phục phiên dịch chưa đủ câu, dùng **Dịch & IPA → Phần đã nhận và bản sao**.
@@ -199,7 +203,9 @@ VietDub đọc `-5%` là “âm năm phần trăm”, `5–10%` là “năm đ�
 | 100 Mbps hoặc 100 Mb/s | một trăm mê ga bít trên giây |
 | 10 MB/s hoặc 10 MBps | mười mê ga bai trên giây |
 
-Nếu một câu chỉ có `16:10`, VietDub ưu tiên giờ. Khi nói về màn hình, nên giữ từ “tỷ lệ” ngay trước số. Sau “thời lượng” hoặc “kéo dài”, `01:30` mặc định là một phút ba mươi giây. Nếu câu chỉ có một mốc như vậy và nguồn ghi `hh:mm` hoặc `1 hour 30 minutes`, VietDub đọc “một giờ ba mươi phút”. Khi có nhiều mốc dễ nhầm, hãy ghi rõ đơn vị trong lời Việt và nghe thử.
+Nếu một câu chỉ có `16:10`, VietDub ưu tiên giờ. Khi nói về màn hình, nên giữ từ “tỷ lệ” ngay trước số. Sau “thời lượng” hoặc “kéo dài”, `01:30` mặc định là một phút ba mươi giây. Nếu câu chỉ có một mốc như vậy và nguồn ghi `hh:mm`, `1 hour 30 minutes` hoặc “one hour and thirty minutes”, VietDub đọc “một giờ ba mươi phút”. Với nguồn “one hour and thirty minutes”, nếu bạn gõ `01:35`, VietDub đọc “một giờ ba mươi lăm phút” và gợi ý kiểm tra số liệu. Khi có nhiều mốc dễ nhầm, hãy ghi rõ đơn vị trong lời Việt và nghe thử.
+
+**Đối chiếu dịch** nhận ra “July 24, 2026”, `2026-07-24` và `24/7/2026` là cùng một ngày. Nếu cả hai số đầu đều có thể là tháng, VietDub hiểu dấu gạch chéo theo thứ tự ngày/tháng/năm. Hãy kiểm tra lại khi nguồn dùng cách ghi tháng trước ngày.
 
 Hãy phân biệt chữ `b` chỉ bit với `B` chỉ byte. Trong **Biên tập → Đối chiếu dịch**, cảnh báo đổi đơn vị, đảo hai vế tỷ lệ hay thêm phủ định chỉ là gợi ý. Ví dụ, hãy kiểm tra lại nếu “You can log in” được dịch thành “Bạn không đăng nhập được”. Đối chiếu với lời gốc trước khi sửa, nhất là khi đã chủ động quy đổi đơn vị.
 
