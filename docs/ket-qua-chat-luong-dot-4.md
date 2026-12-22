@@ -1,6 +1,6 @@
 # VietDub · Phụ đề và đối chứng chất lượng đợt 4
 
-**22/12/2026 · `main` · nền `4a7db61` cùng đợt 2.1 và 3 chưa commit**
+**22/12/2026 · `main` · nền đối chứng `4a7db61` kèm đợt 2.1 và 3 tại thời điểm đo · mã đợt 4 trong `0bddcff`**
 
 Trên năm dự án, 307 trong 1.032 khung song ngữ có ít nhất một tiếng vượt 20 ký tự/giây. Riêng Docker có 93/236 khung như vậy dù cả 71 câu đều đạt QC kỹ thuật. Studio đã cho lọc theo từng tiếng và quay lại câu cần sửa.
 

@@ -1,6 +1,6 @@
 # VietDub · Kết quả đợt 3
 
-**22/12/2026 · `main` · nền `4a7db61` cùng thay đổi đợt 2.1 chưa commit**
+**22/12/2026 · `main` · nền đối chứng `4a7db61` kèm đợt 2.1 tại thời điểm đo · mã đợt 3 trong `0bddcff`**
 
 Trên hai bản sao của video Docker, phần im lặng dư lớn nhất giảm từ **813 xuống 472 ms**. QC kỹ thuật đạt **71/71** sau sửa, trước đó đạt 69/71. Ngưỡng QC và mức âm mặc định giữ nguyên. Đây là kết quả trên một video hướng dẫn dài 445,823 giây.
 

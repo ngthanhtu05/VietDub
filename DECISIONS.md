@@ -110,7 +110,7 @@ Các dấu hiệu ngôn ngữ như “unless” hoặc “a 50% drop” vẫn c�
 
 ## D014 · Phân biệt thời lượng với giờ trong lời đọc
 
-**2026-12-22 · bổ sung D013 · [kiểm thử đối chứng](tests/test_translation_quality.py)**
+**2026-12-22 · `0bddcff` · bổ sung D013 · [kiểm thử đối chứng](tests/test_translation_quality.py)**
 
 Hai nhóm số như `01:30` có thể chỉ giờ trong ngày hoặc độ dài một đoạn video. Giữ cách đọc giờ khi thiếu ngữ cảnh. Với dấu hiệu thời lượng rõ trong câu Việt, mặc định đọc phút và giây. Nếu chỉ có một mốc và nguồn ghi rõ định dạng giờ và phút hoặc cặp số kèm đơn vị tương ứng, ưu tiên cách hiểu từ nguồn.
 
@@ -118,13 +118,13 @@ Dùng chung [localize_numbers](dub/textnorm.py) khi chuẩn bị lời đọc, �
 
 ## D015 · Thử lại có giới hạn khi thư mục sao lưu bị khóa
 
-**2026-12-22 · bổ sung D005 · [kiểm thử bảo toàn](tests/test_project_safety.py)**
+**2026-12-22 · `0bddcff` · bổ sung D005 · [kiểm thử bảo toàn](tests/test_project_safety.py)**
 
 Trên Windows, giữ mở một tệp trong thư mục sao lưu tạm tái hiện được `WinError 5` khi đổi tên thư mục. Trong [backup_edits](dub/source_review.py), chỉ thử lại thao tác đổi tên trên cùng bản sao dưới khóa dự án khi gặp `PermissionError`. Tổng thời gian chờ thêm tối đa 0,75 giây. Nếu vẫn lỗi, giữ thư mục tạm để kiểm tra và dừng trước khi thay lời gốc. Cách này không che lỗi sao chép hoặc cho phép chia câu khi sao lưu chưa hoàn tất.
 
 ## D016 · Đặt lại seed cho từng câu khi người dùng cấu hình
 
-**2026-12-22 · bổ sung D009 · [kiểm thử seed](tests/test_voice_seed.py)**
+**2026-12-22 · `0bddcff` · bổ sung D009 · [kiểm thử seed](tests/test_voice_seed.py)**
 
 Seed gắn với câu đầu lô khiến kết quả phụ thuộc thứ tự và câu được đọc lại. Khi đặt `tts.vieneu.seed`, mỗi câu dùng cùng seed khởi đầu qua đường đọc đơn như nghe thử. Trên PyTorch CUDA, chạy nóng cùng câu rồi đặt lại seed vì lần suy diễn đầu có thể khác. Đổi lại, tạo giọng chậm hơn. Không đặt seed vẫn đọc theo lô và giữ khóa WAV cũ.
 
@@ -132,7 +132,7 @@ Khóa của câu gồm seed cấu hình và phiên bản thuật toán. Chỉ m�
 
 ## D017 · Cân khoảng nghỉ theo thời lượng WAV sau xử lý
 
-**2026-12-22 · bổ sung D003 và D010 · [số đo và giới hạn](docs/ket-qua-chat-luong-dot-3.md)**
+**2026-12-22 · `0bddcff` · bổ sung D003 và D010 · [số đo và giới hạn](docs/ket-qua-chat-luong-dot-3.md)**
 
 Khoảng nghỉ VAD trong lời gốc có thể không trùng điểm ngắt an toàn của giọng Việt. Khi căn động và nghỉ thông minh cùng bật, tránh trừ thời gian nghỉ hai lần. Sau xử lý WAV, chỉ cân những khoảng dài từ 750 ms còn dư ít nhất 300 ms. Mỗi bên nhận tối đa nửa phần dư, trong giới hạn 240 ms và biên mượn của dự án. Giữ mốc ghim, cảnh, nhịp nghỉ gốc, chỗ đã chèn nghỉ và ranh giới người nói. Tính QC sau bước này.
 
@@ -140,13 +140,13 @@ Giữ nét riêng của câu hỏi, câu có sắc thái riêng và cụm nhấn
 
 ## D018 · Dùng chung số đo âm lượng với bản nghe thử
 
-**2026-12-22 · bổ sung D006 và D009 · [kiểm thử bộ xuất](tests/test_export_state.py)**
+**2026-12-22 · `0bddcff` · bổ sung D006 và D009 · [kiểm thử bộ xuất](tests/test_export_state.py)**
 
 Đo riêng đoạn ngắn làm sai mức tương đối giữa những phần đọc to và nhỏ. Khi xuất hai lượt, công bố số đo cùng bộ tệp qua `export.json`. Khi thử lại, đối chiếu chữ ký giọng và thiết lập chuẩn hóa. Bản cũ thiếu số đo có thể mất thêm thời gian trong lần thử đầu. Chỉ giữ phép đo bổ sung trong RAM để tránh sửa bản xuất khi kéo thanh âm lượng. Nếu thiếu số đo toàn bài, Studio báo ước lượng. Giữ nguyên mức trộn và định dạng mặc định.
 
 ## D019 · Đo tốc độ đọc từng ngôn ngữ trong khung phụ đề
 
-**2026-12-22 · bổ sung D004 và D008 · [đối chứng đợt 4](docs/ket-qua-chat-luong-dot-4.md)**
+**2026-12-22 · `0bddcff` · bổ sung D004 và D008 · [đối chứng đợt 4](docs/ket-qua-chat-luong-dot-4.md)**
 
 Hai tiếng trong khung song ngữ có độ dài khác nhau và mỗi tiếng có thể xuống nhiều dòng. Giữ riêng hai phần từ khi chia khung. Đếm ký tự sau khi gộp khoảng trắng, kể cả một dấu cách giữa hai từ, rồi chia cho thời gian hiển thị của chính khung theo mốc SRT. So ngưỡng trước khi làm tròn.
 

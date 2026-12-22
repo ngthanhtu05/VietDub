@@ -1,21 +1,21 @@
 # VietDub · Bàn giao phiên làm việc
 
-**2026-12-22 · `main` · Mốc trước đợt 2 `823e141` · Đã hoàn thành đợt 2**
-
-## Trạng thái
-
-Đợt 1 đã commit riêng tại `823e141`, gồm ba bản sửa nhập dịch, [báo cáo rà soát](docs/ra-soat-chat-luong-2026-12-22.md) và kiểm thử hồi quy. Commit đợt 2 gồm các cải tiến dịch, phát âm và [kiểm thử đối chứng](tests/test_translation_quality.py).
-
-- [Mẫu dịch](prompts/manual_translate.txt) nhắc giữ đơn vị, tỷ lệ, phủ định và ngoại lệ. [fidelity.py](dub/fidelity.py) gợi ý rà sai nghĩa, tên kỹ thuật và chiều tăng giảm, giữ nguyên điều kiện dừng QC.
-- [textnorm.py](dub/textnorm.py) phân biệt tỷ lệ, giờ, ngày, phân số và `24/7`. Đơn vị dữ liệu phân biệt bit và byte. [tts.py](dub/tts.py) loại số kèm đơn vị khỏi danh sách thuật ngữ cần IPA. [Từ điển chung](dub/assets/phonemes_en.csv) cập nhật cách đọc sáu tên kỹ thuật.
-- Xem [PROJECT.md](PROJECT.md), D013 trong [DECISIONS.md](DECISIONS.md) và [sổ tay](so-tay.md#số-và-đơn-vị). Cách hiểu ký hiệu còn phụ thuộc ngữ cảnh, nhất là khi chỉ có số như `16:10`.
-
-## Đã kiểm tra
-
-- `.venv\Scripts\python.exe -m pytest -q` đạt **595/595**. Thử thêm prompt ②, phần chữ đưa vào TTS, IPA riêng và khóa WAV theo câu.
-- Đã nghe bốn cặp mẫu trước và sau trên VieNeu v3 Turbo, giọng Hải Đăng, cùng seed 42, và một câu bổ sung có GraphQL, Postgres, IoT. Ba SRT mẫu đủ chữ, đúng thứ tự, không chồng mốc.
-- Rà lại bản dịch Docker 71 câu ở chế độ chỉ đọc. Còn hai cảnh báo ở ID 4 và 35, giảm từ bốn. Cùng 10 ID cần đối chiếu lại WAV như trước đợt 2. Chưa dựng lại video thật, chưa thử giao diện qua trình duyệt hoặc gửi prompt cho dịch vụ ngoài.
+**22/12/2026 · `main` · Mốc mã đã xác minh trên `origin/main` là `0bddcff`, sau `4a7db61`. Bản bàn giao nằm trong commit tài liệu kế tiếp.**
 
 ## Điểm tiếp tục
 
-Không còn việc được giao. Đề xuất chưa thực hiện của đợt 3 gồm nhịp giữa các câu, mức âm nghe thử và seed TTS. Không tự dựng lại dự án cũ. Đọc [AGENTS.md](AGENTS.md) và đối chiếu Git khi bắt đầu nhiệm vụ tiếp theo.
+Đã commit và push đợt 2.1, 3 và 4, hoàn thành 21/21 mục [kế hoạch chất lượng](docs/ke-hoach-chat-luong-dot-3-4.md). Không còn việc được giao. Đợt 5–7 mới là đề xuất. Nếu được giao sửa tiếp, ưu tiên viết kiểm thử giữ nháp khi đổi video và phục hồi dữ liệu khi lưu lỗi.
+
+- Đợt 2.1 sửa cách đọc số, rà phủ định và thử lại sao lưu khi bị khóa. [Đợt 3](docs/ket-qua-chat-luong-dot-3.md) cải thiện seed, nhịp, ngữ điệu và mức nghe thử. [Đợt 4](docs/ket-qua-chat-luong-dot-4.md) thêm lọc tốc độ phụ đề theo tiếng, giữ nguyên QC và 15 SRT đối chứng. Xem [PROJECT.md](PROJECT.md) và D014–D019 trong [DECISIONS.md](DECISIONS.md).
+- Tại máy, mẫu nghe ở `build/doi-chieu-dot-3/` và tám video trong `build/doi-chieu-dot-4/bo-mau-dot-4.zip` nằm ngoài Git. Không tự dựng lại dự án Docker gốc còn 10 khóa WAV cần đối chiếu và cảnh báo nghĩa ID 4, 35. Máy từng chặn dọn thư mục thử riêng đợt 3 trong `%TEMP%` (2,44 GiB).
+
+## Phát hiện đã tái hiện, chưa sửa
+
+1. [Studio](dub/web_ui.html) kiểm tra nháp trước khi gọi API. Trên Chrome, trì hoãn tải B 800 ms, chuyển từ A sang B rồi gõ thêm ở A. Khi quay lại A, phần vừa gõ đã mất, không có xác nhận. Nháp có trước khi bấm chuyển vẫn được cảnh báo.
+2. Giả lập lỗi ghi qua [API](dub/web.py) và [save_rows](dub/translate.py). Lỗi ghi bản dịch có thể làm mất lời rút gọn đang dùng. Lỗi ghi SRT để lại bản dịch mới và SRT cũ. Lỗi rà thuật ngữ sau lưu IPA vẫn đổi IPA. Cả ba trả 400 và còn bản trong lịch sử.
+3. [Khóa WAV](dub/tts.py) trùng khi giữ seed 42, đổi PyTorch sang ONNX rồi fp32 sang int8. Đã thử với bộ tạo giả, chưa so âm thanh thật giữa hai bộ tạo.
+4. [Lời đọc](dub/textnorm.py) có thể hiểu sai `01:30` khi nguồn viết giờ và phút bằng chữ. [Rà nghĩa](dub/fidelity.py) bỏ sót một số cách phủ định và coi phần tháng/năm của `24/7/2026` là phân số.
+
+## Kiểm tra
+
+Dùng `.venv\Scripts\python.exe`. Cuối đợt 4, `-m pytest -q --tb=short` đạt **660/660**. Sau rà soát, nhóm `test_editor_tools.py`, `test_voice_seed.py`, `test_translation_quality.py` đạt **147/147**. Chưa có kiểm thử hồi quy cho các phát hiện trên. Khi chốt phiên, chạy lại `-m dub --help`, `-m dub check` và `git diff --cached --check` thành công. Đã đối chiếu mốc mã bằng `git ls-remote origin refs/heads/main`. Chỉ cập nhật tài liệu sau mốc này, không chạy lại toàn bộ pytest.
