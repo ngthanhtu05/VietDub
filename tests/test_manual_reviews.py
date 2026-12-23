@@ -226,6 +226,9 @@ def test_reject_out_of_scope_or_outdated_qc_before_saving(project):
     assert send(code, 3).status_code == 400
     assert send(code, 1.5).status_code == 400
     assert send(code, True).status_code == 400
+    for sid in (True, 1.5, "1"):
+        raw = json.dumps({"request_id": code, "items": [{"id": sid, "vi": "Sai cấu trúc."}]})
+        assert client.post(url + "/apply-partial", json={"reply_text": raw}).status_code == 400
     assert send("old", 1).status_code == 400
     assert read_json(w / "translated.json") == before
     assert not (w / "manual/qc_fix_reply.txt").read_text(encoding="utf8")

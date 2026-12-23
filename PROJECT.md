@@ -11,6 +11,7 @@ VietDub lồng tiếng Việt cho video YouTube hoặc tệp cục bộ. Mặc �
 - **Tác vụ** đi qua `POST /api/jobs/run` → `api_jobs_run` → `JobManager` → `sys.executable -u -m dub`. Studio đọc `/api/jobs/current`, đối chiếu mã tác vụ và dự án. CLI báo tiến độ qua `PROGRESS_MARKER` và trạng thái chờ qua `QC_PAUSE_MARKER`. Khi thêm tác vụ, kiểm tra cả HTML, API và tham số CLI.
 - **Cấu hình** theo thứ tự ưu tiên tăng dần từ [config.advanced.yaml](config.advanced.yaml) → [config.yaml](config.yaml) → `work/<id>/project.json` → cờ CLI truyền rõ ràng. `read_config` gộp đệ quy, tìm `advanced_config` cạnh YAML chính và hỗ trợ YAML đơn. `work_dir` tương đối tính từ gốc ứng dụng.
 - **Thiết lập theo video** do `PROJECT_CFG_KEYS` và `apply_project_config` quản lý, gồm chế độ, giọng, phong cách, ba mức âm lượng, mượn thời gian, ngữ điệu gốc và nhịp đọc tự nhiên. `--mode`, `--voice`, `--style` có thể được lưu. Dùng `persist=False` khi chỉ xem. **Lưu** áp dụng cho video hiện tại. **Đặt làm mặc định** sửa YAML chung và giữ chú thích qua `update_yaml_text`.
+- Khi lưu cấu hình qua Studio, `_audio_updates` kiểm tra các công tắc là boolean và giá trị âm lượng chuyển được thành số hữu hạn trước khi giới hạn theo từng kênh. Dữ liệu sai kiểu trả HTTP 400 trước khi lưu vào YAML hoặc `project.json`.
 
 ## Tám khâu xử lý
 
@@ -39,7 +40,7 @@ Python giữ ID và thời gian. [sync.py](dub/sync.py) kiểm tra ID nguyên du
 
 **Tính nhất quán khi nhập và biên tập.** [translation_transaction.py](dub/translation_transaction.py) lưu bản sao tạm và `pending_translation_import.json` trong thư mục video. Nhập phản hồi ②, ③ và đồng bộ lời giữ lại dùng `_FILES`. Sửa lời, sửa IPA và khôi phục lịch sử dùng `edit_only=True` với `_EDIT_FILES`, tránh ghi đè phản hồi trong `manual/`. Nhật ký cũ thiếu cờ này dùng đủ bộ tệp nhập dịch. CLI và API phục hồi dưới `work_lock` trước khi ghi tiếp. Khi thêm đầu ra, cập nhật danh sách tương ứng và kiểm thử lỗi ghi. Tệp `manual/translation_pending.json` riêng giữ các phần dịch đang chờ.
 
-Khi nguồn đổi, `_carry_imported` chuyển mốc lời và ngữ điệu trong `manual/imported.json` theo kết quả `match_translations`, kể cả khi đổi ID. Mỗi khối phản hồi ② cần `source_id`. `manual/source.json` ghi `require_source_id` cho prompt mới. CLI hỗ trợ [xác nhận JSON cũ](so-tay.md#nhập-json-cũ) qua `--legacy`.
+Khi nguồn đổi, `_carry_imported` chuyển mốc lời và ngữ điệu trong `manual/imported.json` theo kết quả `match_translations`, kể cả khi đổi ID. Mỗi khối phản hồi ② cần `source_id`. `manual/source.json` ghi `require_source_id` cho prompt mới. Ở ② và yêu cầu ③ có `strict`, `_validate_manual_block` kiểm tra câu trong `sentences` và cả bảng IPA nếu dùng tên cũ `ipa`. Không ép ID thập phân hoặc boolean sang số nguyên. CLI hỗ trợ [xác nhận JSON cũ](so-tay.md#nhập-json-cũ) qua `--legacy`.
 
 ## Studio và biên tập
 
@@ -69,6 +70,13 @@ Khi nguồn đổi, `_carry_imported` chuyển mốc lời và ngữ điệu tro
 - [mix.py](dub/mix.py) chuyển số đo loudnorm hai lượt cho `exports.publish` để lưu cùng chữ ký giọng trong `export.json` ở trường `loudnorm` tùy chọn. `preview_loudnorm` kiểm tra kích thước, thời điểm sửa và thiết lập trước khi dùng lại. Nếu phải đo, Studio giữ số đo trong RAM và trả `full_track_measured` qua `preview-mix`. Khi tắt hai lượt hoặc thiếu số đo, giao diện báo mức ước lượng.
 - [voice_review.py](dub/voice_review.py) gợi ý nghe lại WAV đã căn. [fidelity.py](dub/fidelity.py) gợi ý rà nghĩa, số và thuật ngữ. Các gợi ý này độc lập với điều kiện dừng QC. Không suy chất lượng bản dịch từ tỷ lệ QC.
 - `import-translate --run` và `fix-qc --apply --run` bật kiểm tra trước khi trộn. `--review-qc` có thể trả 0 khi còn câu cần sửa ở lượt ③. Số câu này có thể khác số `manual_review`. Khi giữ lời và chạy không có cờ này, vẫn phải bảo đảm giọng không vượt thời lượng video.
+
+### Đối chiếu hình và lời trong Studio
+
+- Khi mở dự án, [web.py](dub/web.py) gọi [visual_review.review](dub/visual_review.py) nếu có bản dịch và timeline còn phù hợp. Kết quả gồm `visual_revision` của dự án và `visual_review` trên từng câu xem được. Bộ lọc **Xem lại hình** chỉ lấy `flagged`. Xem [cách thao tác](so-tay.md#đối-chiếu-hình-và-lời).
+- `analyze` ghép timeline theo ID, xếp theo mốc gốc và xét lời Việt hiệu lực. `offset_ms` là mốc bắt đầu WAV trừ mốc nguồn. `drift_ms` dùng để chọn gợi ý, trừ lặng đầu đo được bằng `vad.with_pauses` khi đọc muộn. Chỉ đọc cảnh từ `anchors.json` khớp dấu tệp video và `timeline.scene_config`. Không quét lại cảnh lúc mở.
+- `POST /api/project/{vid}/preview-visual` nhận `id`, `revision`. Dưới `work_lock`, [preview.visual_clip](dub/preview.py) đối chiếu lại `sync.render_state`, `sync.validate_timeline(..., for_review=True)`, đường dẫn và phiên xem. FFmpeg ghép hình gốc và WAV của tối đa ba câu trong thư mục tạm. Phản hồi `video/mp4` có `Cache-Control: no-store`, mốc tuyệt đối `X-VietDub-Start-Ms` và `X-VietDub-End-Ms`. Khi đóng, Studio hủy yêu cầu, bỏ URL tạm và mốc tự đặt.
+- Không thêm khâu dựng, dấu vân tay hay dữ liệu lưu lâu dài. `export_blocked` vẫn chặn xuất khi giọng vượt cuối video. Xem D026 trong [DECISIONS.md](DECISIONS.md).
 
 ## Chạy lại và xác định kết quả hiện hành
 
@@ -106,4 +114,5 @@ Chọn tệp trong [tests/](tests/) và chạy theo [AGENTS.md](AGENTS.md).
 | Nguồn, dịch, phản hồi, khôi phục | `test_segment.py`, `test_manual_reviews.py`, `test_manual_pipeline.py`, `test_translate.py`, `test_translation_parts.py` |
 | Thời lượng, căn, QC | `test_manual_length.py`, `test_timing_review.py`, `test_align.py` |
 | Rà nghĩa, lời đọc, nhấn, nhịp, nghe thử, lịch sử | `test_translation_quality.py`, `test_textnorm.py`, `test_voice_seed.py`, `test_expression.py`, `test_rhythm.py`, `test_editor_tools.py` |
+| Đối chiếu hình với WAV, mốc cảnh và thao tác Studio | `test_visual_review.py`, `test_studio_browser.py` |
 | Chất lượng giọng, trộn, phụ đề | `test_dubbing_quality.py`, `test_stage6_7.py`, `test_subtitles_split.py` |

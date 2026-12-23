@@ -14,10 +14,10 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from dub import bilingual, emphasis, mix, prosody, sync, timeline, tts
+from dub import bilingual, emphasis, mix, prosody, sync, timeline, tts, visual_review
 from dub.subtitles import CPS_LIMIT, srt_span_ms, srt_time
 from dub.vad import with_pauses
-from dub.utils import read_json, read_optional_json, read_wav, wav_stamp
+from dub.utils import ffmpeg_exe, read_json, read_optional_json, read_wav, wav_stamp
 
 
 def apply_edits(rows: list[dict], body: dict) -> int:
@@ -197,6 +197,45 @@ def _saved(work: Path, cfg: dict, rows: list, section: list) -> bytes:
     timing = {t["id"]: t for t in tl}
     waves = {r["id"]: _read_clip(work, timing[r["id"]]["file"]) for r in section}
     return _join(section, waves, timing)
+
+
+def visual_clip(work: Path, cfg: dict, body: dict) -> tuple[bytes, int, int]:
+    """Xem hình gốc và WAV đã căn, không phụ thuộc vào bản MP4 đã trộn."""
+    rows = read_json(work / "translated.json")
+    aligned = read_json(work / "timeline.json")
+    total = float(read_json(work / "meta.json")["duration"])
+    status = sync.render_state(work, cfg=cfg)
+    revision = visual_review.validate(work, rows, aligned, total, status, cfg["align"])
+    if body.get("revision") != revision:
+        raise ValueError("Mốc đối chiếu đã đổi. Hãy làm mới dự án.")
+    start, end, section = visual_review.window(rows, aligned, body.get("id"), total)
+    voice = np.zeros(round((end - start) * tts.SR / 1000), dtype=np.float32)
+    for item in section:
+        offset = round((item["start"] - start / 1000) * tts.SR)
+        if offset >= len(voice) or offset + round(item["duration"] * tts.SR) <= 0:
+            continue
+        samples = _read_clip(work, item["file"])
+        a, b = max(0, offset), min(len(voice), offset + len(samples))
+        if b > a:
+            voice[a:b] += samples[a-offset:b-offset]
+
+    with tempfile.TemporaryDirectory(prefix="vietdub-hinh-") as folder:
+        clip = Path(folder) / "preview.mp4"
+        cmd = [
+            ffmpeg_exe(), "-nostdin", "-v", "error", "-ss", f"{start/1000:.3f}", "-i", str(work / "video.mp4"),
+            "-f", "wav", "-i", "pipe:0", "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "-1",
+            "-t", f"{(end-start)/1000:.3f}",
+            "-vf", "scale='min(960,iw)':'min(540,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-movflags", "+faststart", str(clip),
+        ]
+        try:
+            process = subprocess.run(cmd, input=_wav(voice, tts.SR), capture_output=True, timeout=45)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Tạo đoạn xem quá lâu. Hãy thử lại.") from exc
+        if process.returncode or not clip.is_file() or not clip.stat().st_size:
+            raise ValueError("Không tạo được đoạn đối chiếu. Hãy kiểm tra hình và giọng đã căn.")
+        return clip.read_bytes(), start, end
 
 
 class Audition(bytes):

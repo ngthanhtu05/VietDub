@@ -4,8 +4,8 @@ from urllib.parse import urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from dub import web
-from dub.utils import read_json, write_json
+from dub import sync, timeline, web
+from dub.utils import read_json, run_ffmpeg, wav_stamp, write_json, write_wav
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -29,6 +29,7 @@ def studio_browser(tmp_path):
             route.abort()
             raise
         route.fulfill(status=response.status_code, body=response.content,
+                      headers={k: v for k, v in response.headers.items() if k.startswith("x-vietdub-")},
                       content_type=response.headers.get("content-type"))
 
     def open_page(width):
@@ -139,6 +140,123 @@ def edit_ipa(page, text):
 
 def snapshot(work):
     return {p.relative_to(work): p.read_bytes() for p in work.rglob("*") if p.is_file()}
+
+
+def visual_example(work, *, warning=False):
+    import numpy as np
+    row = dict(id=1, start=2, end=4, en="Click button 3.", vi="Bấm nút số 3.")
+    write_json(work / "sentences.json", [dict(id=1, start=2, end=4, text=row["en"])])
+    write_json(work / "translated.json", [row])
+    write_json(work / "meta.json", dict(duration=5))
+    run_ffmpeg(["-f", "lavfi", "-i", "color=c=navy:s=320x180:d=5", "-c:v", "libx264", work / "video.mp4"])
+    write_wav(work / "tts/0001.wav", .1 * np.sin(np.arange(24000) * .09), 24000)
+    write_json(work / "timeline.json", [dict(id=1, start=2.45, orig_start=2, orig_end=4, duration=1,
+                                             file="tts/0001.wav", spoken_digest=sync.digest(row["vi"]))])
+    write_json(work / "anchors.json", dict(video_sig=wav_stamp(work / "video.mp4"),
+                                          scene_cfg=timeline.scene_config({}), scene_times=[2.3]))
+    write_json(work / "qc_report.json", dict(total=1, failed=int(warning), passed=int(not warning),
+                                             pass_rate=0 if warning else 100, segments=[dict(id=1, passed=not warning)]))
+
+
+@pytest.mark.parametrize("width", [390, 1366])
+def test_visual_marks_absolute_time_and_preserves_draft(studio_browser, tmp_path, width):
+    work = tmp_path / "work/videoA"
+    visual_example(work)
+    before = snapshot(work)
+    page = studio_browser(width)
+    assert page.evaluate("projectStep(state.proj)") == 5
+    assert page.locator("#cnt-flagged").text_content() == "0"
+    assert page.locator("#cnt-visual").text_content() == "1"
+    page.locator(".vi-edit").fill("Bấm vào đây.")
+    page.locator("#filterTitle").click()
+    page.locator("#flt-visual").click()
+    assert page.locator("#visualNotice").is_visible()
+    assert "muộn 450 ms" in page.locator(".visual-flag").inner_text()
+    page.locator('[aria-label="Xem hình câu 1"]').click()
+    page.wait_for_function("visualSession?.ready && visualPlayer.readyState>=2")
+    assert "Bản nháp chưa áp dụng" in page.locator("#visualStatus").inner_text()
+    assert page.locator("#visualCaption").inner_text() == "Bấm nút số 3."
+    assert page.evaluate("byId('visualDialog').scrollWidth <= byId('visualDialog').clientWidth")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert page.locator("#visualSource").inner_text() == "Gốc 00:02.000"
+    page.locator("#visualBar").click()
+    assert page.evaluate("visualPlayer.paused && !visualPlayer.controls")
+    page.locator("#visualScene").click()
+    page.locator("#markPicture").click()
+    page.locator("#visualVoice").click()
+    page.locator("#markSpeech").click()
+    assert "muộn 150 ms" in page.locator("#visualReading").inner_text()
+    page.locator('[aria-label="Tiến 100 mili giây"]').click()
+    page.locator("#markSpeech").click()
+    assert "muộn 250 ms" in page.locator("#visualReading").inner_text()
+    page.locator("#visualSource").click()
+    page.locator("#markSpeech").click()
+    assert "sớm 300 ms" in page.locator("#visualReading").inner_text()
+    page.locator("#resetVisual").click()
+    assert "muộn 450 ms" in page.locator("#visualReading").inner_text()
+    page.locator("#visualDialog .modal-head button").click()
+    page.wait_for_function("visualSession===null && !visualPlayer.hasAttribute('src')")
+    assert page.evaluate("visualPlayer.controls")
+    assert page.locator(".vi-edit").input_value() == "Bấm vào đây."
+    assert snapshot(work) == before
+
+
+def test_late_visual_response_cannot_reopen_or_replace_next_clip(studio_browser, tmp_path):
+    work = tmp_path / "work/videoA"
+    visual_example(work)
+    page = studio_browser(1366)
+    page.evaluate("""() => {
+        const fetchClip = window.fetch;
+        window.fetch = (...args) => {
+            if (!String(args[0]).endsWith('/preview-visual')) return fetchClip(...args);
+            window.fetch = fetchClip;
+            return new Promise(resolve => { window.finishOld = () => resolve(new Response('cũ')); });
+        };
+        window.oldClip = showVisual(1);
+        byId('visualDialog').close();
+        showVisual(1);
+    }""")
+    page.wait_for_function("visualSession?.ready")
+    active = page.evaluate("visualPlayer.src")
+    page.evaluate("finishOld(); oldClip")
+    assert page.evaluate("visualPlayer.src") == active
+    assert "Thiếu mốc" not in page.locator("#visualStatus").inner_text()
+    page.evaluate("chooseProject('videoB')")
+    page.wait_for_function("!byId('visualDialog').open && !visualSession")
+    assert not page.locator("#visualCount").is_visible()
+    assert page.locator("#cnt-visual").text_content() == "—"
+
+
+@pytest.mark.parametrize("width", [390, 1366])
+def test_visual_availability_across_studio_steps(studio_browser, tmp_path, width):
+    work = tmp_path / "work/videoA"
+    (work / "translated.json").unlink()
+    page = studio_browser(width)
+    assert page.evaluate("projectStep(state.proj)") == 3
+    assert page.locator("#editEmpty").is_visible()
+    page.evaluate("chooseProject('videoB')")
+    assert page.evaluate("projectStep(state.proj)") == 4
+    assert not page.locator("#visualCount").is_visible()
+    visual_example(work, warning=True)
+    page.evaluate("chooseProject('videoA')")
+    assert page.evaluate("projectStep(state.proj)") == 5
+    assert page.locator("#cnt-flagged").text_content() == "1"
+    (work / "out").mkdir(exist_ok=True)
+    (work / "out/dubbed.mp4").write_bytes((work / "video.mp4").read_bytes())
+    for warning in (True, False):
+        if not warning:
+            write_json(work / "qc_report.json", dict(total=1, failed=0, passed=1, pass_rate=100,
+                                                     segments=[dict(id=1, passed=True)]))
+        page.evaluate("selectProject('videoA')")
+        assert page.evaluate("projectStep(state.proj)") == 6
+        assert page.locator("#cnt-flagged").text_content() == str(int(warning))
+        assert page.locator("#cnt-visual").text_content() == "1"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    sync.mark_edited(work, [1])
+    page.evaluate("selectProject('videoA')")
+    assert page.evaluate("state.proj.flags.needs_export && !state.proj.flags.has_dubbed")
+    assert not page.locator('[aria-label="Xem hình câu 1"]').count()
+    assert page.locator("#cnt-visual").text_content() == "—"
 
 
 @pytest.mark.parametrize("width,close", [(390, False), (1366, True)])

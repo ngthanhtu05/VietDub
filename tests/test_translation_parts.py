@@ -38,6 +38,28 @@ def files(w):
 URL = "/api/project/book"
 
 
+@pytest.mark.parametrize("bad_block", [
+    {"items": [{"id": 8.9, "vi": "Không phải câu tám."}]},
+    {"id": "8", "vi": "Sai định dạng."},
+    {"sentences": [{"id": 8, "vi": "Đã thay."}], "ipa": {"Demo": False}},
+])
+def test_versioned_reply_cannot_use_unchecked_legacy_fields(corpus, bad_block):
+    w, _, rows = corpus
+    translate.import_manual_reply(w, cli.ROOT, raw_text=raw(rows, [12]))
+    before = files(w)
+    reply = json.dumps({"source_id": sync.digest(rows), **bad_block})
+    with pytest.raises(ValueError, match="ID|sentences|phonemes"):
+        translate.import_manual_reply(w, cli.ROOT, raw_text=reply, studio=True)
+    assert files(w) == before
+
+
+@pytest.mark.parametrize("field,value", [("id", True), ("start", False), ("end", True), ("vi", ["Chào."])])
+def test_row_fields_must_keep_their_json_types(field, value):
+    row = dict(id=1, start=0, end=1, en="Hi.", vi="Chào.")
+    with pytest.raises(ValueError):
+        sync.validate_rows([{**row, field: value}])
+
+
 @pytest.mark.parametrize("renumber,missing", [(False, True), (True, True), (True, False)])
 def test_reimport_preserves_manual_edits_after_source_change(corpus, renumber, missing):
     w, cfg, rows = corpus

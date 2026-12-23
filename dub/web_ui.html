@@ -6,7 +6,7 @@
 <title>VietDub Studio</title>
 <style>
   :root {
-    --bg:#f6f7fb; --bg-input:#f8f9fc; --surface-2:#f3f4fa;
+    --bg:#f6f7fb; --bg-input:#f8f9fc; --surface:#fff; --surface-2:#f3f4fa;
     --text-primary:#191a2e; --text-secondary:#51556a; --text-tertiary:#70758a;
     --border:#e1e3ed; --border-subtle:#eceef4; --accent:#6746ed; --deep:#5636cf;
     --soft:#efecff; --accent-border:#d8d0ff; --ok-text:#087e60; --warn-text:#a65b0b;
@@ -362,7 +362,24 @@
   .cue-frame {white-space:pre;overflow-x:auto;color:white;background:#24253b;
     border-radius:7px;padding:13px 10px;text-align:center;font-size:15px;line-height:1.55}
   .cue-line .issue-tag {font-size:12px}
+  .visual-flag {color:var(--warn-text);font-size:12px;line-height:1.45;margin-top:6px;overflow-wrap:anywhere}
+  .visual-flag strong {display:block;font-weight:650}
+  .visual-flag span {white-space:nowrap}
+  #visualCount {color:var(--warn-text)}
+  #visualNotice {margin:10px 15px;line-height:1.5}
+  #visualPlayer {display:block;width:100%;max-height:42dvh;background:#171928;border-radius:9px}
+  .visual-caption {line-height:1.45;font-size:14px;padding-top:10px;overflow-wrap:anywhere}
+  .visual-marks {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:10px 0}
+  .visual-step {display:flex;align-items:center;gap:6px;margin-left:auto}
+  #visualNow {font-size:13px;color:var(--text-primary)}
+  #visualReading {font-size:13px;line-height:1.5;padding:10px 12px;border-radius:8px;background:var(--soft);color:var(--deep)}
+  #visualControls .muted {font-size:12px;line-height:1.5;margin-top:8px;color:var(--text-secondary)}
+  #visualControls button {min-height:30px}
+  #visualControls button.marked {background:var(--deep);color:white}
+  #resetVisual {margin-left:auto}
   @media(max-width:620px){
+    .visual-step {width:100%;justify-content:center}
+    #visualControls button {min-height:34px}
     .edit-tools .dim {display:none}
     .edit-tools {padding:8px}
     .review-dialog .modal-head,.review-controls,.review-scroll,.review-dialog .review-hint,.review-dialog .modal-foot {padding-inline:14px}
@@ -749,6 +766,7 @@
                   <button class="btn btn-secondary btn-sm" id="flt-source" onclick="setFilter('source')">Rà lời gốc <span class="seg-count" id="cnt-source">0</span></button>
                   <button class="btn btn-secondary btn-sm" id="flt-rewrite" onclick="setFilter('rewrite')">Trong prompt ③ <span class="seg-count" id="cnt-rewrite">0</span></button>
                   <button class="btn btn-secondary btn-sm" id="flt-voice" onclick="setFilter('voice')">Nhịp và ngữ điệu <span class="seg-count" id="cnt-voice">0</span></button>
+                  <button class="btn btn-secondary btn-sm" id="flt-visual" onclick="setFilter('visual')">Xem lại hình <span class="seg-count" id="cnt-visual">—</span></button>
                   <button class="btn btn-secondary btn-sm" id="flt-borrowed" onclick="setFilter('borrowed')">Mượn nhịp <span class="seg-count" id="cnt-borrowed">0</span></button>
                 </div>
               </details>
@@ -776,10 +794,12 @@
           <div class="edit-tools">
             <span class="dim">Bôi đen lời Việt rồi chọn Nhấn cụm. Có thể nghe thử trước khi lưu.</span>
             <button class="btn btn-ghost btn-xs" id="scanVoice" onclick="scanVoice()">Rà giọng</button>
+            <button class="btn btn-ghost btn-xs" id="visualCount" hidden onclick="jumpToSentences('visual')"></button>
             <button class="btn btn-ghost btn-xs" onclick="showSubtitles()"><svg class="ic" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M5 12h6m3 0h5M5 16h3m3 0h8"/></svg>Xem phụ đề</button>
             <button class="btn btn-ghost btn-xs" onclick="showHistory()"><svg class="ic" viewBox="0 0 24 24"><path d="M3 4v5h5M3 9a9 9 0 1 1 0 6M12 7v5l3 2"/></svg>Lịch sử chỉnh sửa</button>
           </div>
           <div id="voiceNotice" class="banner" role="status" hidden></div>
+          <div id="visualNotice" class="banner" role="status" hidden></div>
           <div id="lineConflicts" class="merge-review" role="alert"></div>
           <section id="qcFixPanel" hidden aria-labelledby="qcFixTitle">
             <div class="row-between" style="margin-bottom:10px">
@@ -1092,6 +1112,37 @@
     <button class="btn btn-secondary btn-sm" id="hearOriginal" onclick="listenTo('original')">Giọng gốc</button>
     <button class="btn btn-secondary btn-sm" id="hearAligned" onclick="listenTo('aligned')">Bản đã căn</button>
     <button class="btn btn-primary btn-sm" id="hearDraft" onclick="listenTo('draft')">Nghe bản thử</button>
+  </div>
+</dialog>
+<dialog class="modal-box review-dialog" id="visualDialog" aria-labelledby="visualTitle" onclose="if(!this.open) stopVisual()">
+  <div class="modal-head">
+    <h2 class="modal-title" id="visualTitle">Đối chiếu hình và lời</h2>
+    <button class="btn btn-ghost btn-xs" onclick="this.closest('dialog').close()">Đóng</button>
+  </div>
+  <p class="review-hint" id="visualStatus" role="status"></p>
+  <div class="review-scroll">
+    <video id="visualPlayer" aria-label="Hình gốc và giọng Việt đã căn" controls playsinline preload="auto" hidden></video>
+    <div id="visualControls" hidden>
+      <div class="visual-marks num">
+        <button class="btn btn-secondary btn-xs" id="visualSource" onclick="seekVisual('source_ms')"></button>
+        <button class="btn btn-secondary btn-xs" id="visualVoice" onclick="seekVisual('voice_ms')"></button>
+        <button class="btn btn-secondary btn-xs" id="visualScene" onclick="seekVisual('scene_ms')"></button>
+        <button class="btn btn-ghost btn-xs" id="visualBar" onclick="toggleVisualBar()">Ẩn thanh phát</button>
+        <div class="visual-step">
+          <button class="btn btn-ghost btn-xs" aria-label="Lùi 100 mili giây" onclick="stepVisual(-100)">−100 ms</button>
+          <span class="mono" id="visualNow"></span>
+          <button class="btn btn-ghost btn-xs" aria-label="Tiến 100 mili giây" onclick="stepVisual(100)">+100 ms</button>
+        </div>
+      </div>
+      <div id="visualReading" class="num" role="status"></div>
+      <div class="visual-marks">
+        <button class="btn btn-accent-soft btn-xs" id="markPicture" onclick="markVisual('picture')">Đặt mốc hình</button>
+        <button class="btn btn-accent-soft btn-xs" id="markSpeech" onclick="markVisual('speech')">Đặt mốc lời</button>
+        <button class="btn btn-ghost btn-xs" id="resetVisual" onclick="markVisual('reset')">Đặt lại</button>
+      </div>
+      <p class="muted">Đặt mốc hình khi thấy số hoặc thao tác, rồi đặt mốc lời khi nghe đến đó. Đóng cửa sổ sẽ xóa hai mốc.</p>
+    </div>
+    <p class="visual-caption" id="visualCaption"></p>
   </div>
 </dialog>
 <dialog class="modal-box review-dialog" id="subtitleDialog" aria-labelledby="subtitleTitle">
@@ -2265,7 +2316,8 @@ function jumpToSentences(flt){
   byId('sentSearch').value = '';
   switchTab('sentences');
   setFilter(flt);
-  byId('flt-'+flt).focus({preventScroll:true});
+  const button = byId('flt-'+flt);
+  (button.closest('#moreFilters') ? byId('filterTitle') : button).focus({preventScroll:true});
 }
 function jumpToIpa(){
   state.ipaFilter = (state.proj?.terms_audit?.flagged > 0) ? 'flagged' : 'all';
@@ -2411,6 +2463,19 @@ async function scanVoice(){
   finally{ btn.disabled = false; if(state.proj===p) btn.textContent = 'Rà giọng'; }
 }
 
+function visualTime(ms){
+  return fmtT(ms/1000)+'.'+String(ms%1000).padStart(3,'0');
+}
+function visualDelta(ms){
+  if(!ms) return 'trùng mốc';
+  return (ms>0 ? 'muộn ' : 'sớm ')+Math.abs(ms)+' ms';
+}
+function visualLabel(v){
+  const kind = {number:'Số liệu',action:'Thao tác',both:'Số liệu và thao tác'}[v.kind];
+  const reason = v.crossed_scene ? ' · Qua mốc chuyển cảnh' : '';
+  if(v.sequence) return 'Dãy số #'+v.sequence.first_id+'–#'+v.sequence.last_id+' · Độ lệch tăng dần'+reason;
+  return (kind || 'Lời Việt') + reason;
+}
 function renderSentences(){
   const p = state.proj;
   if(!p) return;
@@ -2422,6 +2487,14 @@ function renderSentences(){
   byId('cnt-flagged').textContent = flaggedCount;
   byId('cnt-meaning').textContent = allRows.filter(r => r.fidelity_issues?.length).length;
   byId('cnt-borrowed').textContent = borrowedCount;
+  const visualCount = allRows.filter(r=>r.visual_review?.flagged).length;
+  byId('cnt-visual').textContent = p.visual_revision ? visualCount : '—';
+  byId('visualCount').hidden = !visualCount || state.filter==='visual';
+  byId('visualCount').textContent = 'Xem lại hình · '+visualCount;
+  byId('visualNotice').hidden = state.filter!=='visual';
+  byId('visualNotice').textContent = p.visual_revision
+    ? 'Chọn Xem hình để kiểm tra số liệu hoặc thao tác cùng câu kề. Độ lệch tính từ đầu câu gốc. Mốc chuyển cảnh chỉ để tham khảo. Gợi ý này không dừng xuất.'
+    : 'Cần video gốc và giọng đã căn còn khớp để đối chiếu hình.';
   byId('cnt-source').textContent = allRows.filter(r=>r.review_source).length;
   byId('cnt-rewrite').textContent = allRows.filter(r=>r.in_qc_prompt).length;
   const voiceCount = allRows.filter(r=>r.voice_review?.issues.length).length;
@@ -2433,10 +2506,10 @@ function renderSentences(){
   notice.textContent = p.voice_reviewed
     ? 'Bản đã căn có '+voiceCount+' câu nên nghe và '+p.voice_skipped.length+' câu chưa đo. Gợi ý này không làm dừng xuất MP4.'
     : p.qc ? 'Bấm Rà giọng để đo bản đã căn.' : 'Hãy tạo giọng và căn giờ để rà nhịp đọc.';
-  const extra = {borrowed:'Mượn nhịp',source:'Rà lời gốc',rewrite:'Trong prompt ③',voice:'Nhịp và ngữ điệu'}[state.filter];
+  const extra = {borrowed:'Mượn nhịp',source:'Rà lời gốc',rewrite:'Trong prompt ③',voice:'Nhịp và ngữ điệu',visual:'Xem lại hình'}[state.filter];
   byId('moreFilters').classList.toggle('filtered', !!extra);
   byId('filterTitle').textContent = extra ? extra + ' · ' + byId('cnt-'+state.filter).textContent : 'Lọc thêm';
-  ['all','flagged','meaning','borrowed','source','rewrite','voice'].forEach(k => {
+  ['all','flagged','meaning','borrowed','source','rewrite','voice','visual'].forEach(k => {
     byId('flt-'+k).classList.toggle('active', state.filter === k);
     byId('flt-'+k).setAttribute('aria-pressed', String(state.filter === k));
   });
@@ -2448,6 +2521,7 @@ function renderSentences(){
     if(state.filter === 'source' && !r.review_source) return false;
     if(state.filter === 'rewrite' && !r.in_qc_prompt) return false;
     if(state.filter === 'voice' && !r.voice_review?.issues.length) return false;
+    if(state.filter === 'visual' && !r.visual_review?.flagged) return false;
     if(state.filter === 'borrowed' && Math.abs(r.borrowed_sec || 0) < 0.08) return false;
     if(!q) return true;
     if(/^#\d+$/.test(q)) return r.id === Number(q.slice(1));
@@ -2474,6 +2548,7 @@ function renderSentences(){
     const dur = Math.max(0, (r.end || 0) - (r.start || 0)).toFixed(1);
     const issuesHtml = (r.issues || []).map(i => `<div class="issue-tag">${esc(i)}</div>`).join('');
     const anyDirty = isDirty || r.id in state.deliveryEdits || r.id in state.focusEdits;
+    const visual = r.visual_review;
     const rowCls = [r.manual_review ? 'flagged' : '', anyDirty ? 'edited' : ''].filter(Boolean).join(' ');
     const meaning = (r.fidelity_issues || []).map(i => '<div class="issue-tag">Đối chiếu · ' + esc(i.reason) + '</div>').join('');
     return `
@@ -2492,6 +2567,9 @@ function renderSentences(){
           </div>
           ${issuesHtml}
           ${(r.voice_review?.issues || []).map(s=>'<div class="issue-tag">Rà giọng · '+esc(s)+'</div>').join('')}
+          ${visual?.flagged ? '<div class="visual-flag num"><strong>'+esc(visualLabel(visual))+'</strong>'+
+            'Đọc '+esc(visualDelta(visual.offset_ms))+'<br><span>Gốc '+visualTime(visual.source_ms)+'</span>'+
+            '<br><span>Đọc '+visualTime(visual.voice_ms)+'</span>'+(visual.scene_ms!=null ? '<br>Chuyển cảnh '+visualTime(visual.scene_ms) : '')+'</div>' : ''}
           ${r.review_source ? '<div class="dim">Rà lời gốc</div>' : ''}
           ${r.in_qc_prompt ? '<div class="dim">Trong prompt ③</div>' : ''}
           ${r.silence ? '<div class="dim num">Dư lặng (ms) · Đo ' + esc(r.silence.raw ?? '—') +
@@ -2524,6 +2602,7 @@ function renderSentences(){
           <div class="line-tools">
             <button class="btn btn-accent-soft btn-xs" onclick="showListening(${r.id})" aria-label="Nghe thử câu ${r.id}"><svg class="ic" viewBox="0 0 24 24"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="3" y="13" width="5" height="7" rx="2"/><rect x="16" y="13" width="5" height="7" rx="2"/></svg>Nghe thử</button>
             <button class="btn btn-secondary btn-xs" aria-label="Nhấn cụm câu ${r.id}" title="Bôi đen 1–8 từ rồi chọn Nhấn cụm" onclick="setFocus(${r.id},this)">Nhấn cụm</button>
+            ${visual ? '<button class="btn btn-secondary btn-xs" aria-label="Xem hình câu '+r.id+'" onclick="showVisual('+r.id+')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-film"/></svg>Xem hình</button>' : ''}
             <button class="btn btn-ghost btn-xs" data-undo onclick="undoLine(${r.id})" ${anyDirty ? '' : 'hidden'}>Hoàn tác</button>
           </div>
           <div class="focus-info" data-focus>${focusInfo(r)}</div>
@@ -2703,6 +2782,118 @@ async function listenTo(kind){
     current.request = null;
     stopListening();
     status.textContent = e.message;
+  }
+}
+
+const visualPlayer = byId('visualPlayer');
+let visualSession = null;
+function stopVisual(){
+  const session = visualSession;
+  visualSession = null;
+  session?.request.abort();
+  visualPlayer.onloadedmetadata = visualPlayer.onerror = null;
+  visualPlayer.pause();
+  visualPlayer.controls = true;
+  byId('visualBar').textContent = 'Ẩn thanh phát';
+  visualPlayer.removeAttribute('src');
+  visualPlayer.load();
+  if(session?.url) URL.revokeObjectURL(session.url);
+  visualPlayer.hidden = byId('visualControls').hidden = true;
+}
+function toggleVisualBar(){
+  visualPlayer.pause();
+  visualPlayer.controls = !visualPlayer.controls;
+  byId('visualBar').textContent = visualPlayer.controls ? 'Ẩn thanh phát' : 'Hiện thanh phát';
+}
+function seekVisual(field){
+  const s = visualSession;
+  if(!s?.ready || s.timing[field]==null) return;
+  visualPlayer.pause();
+  visualPlayer.currentTime = Math.max(0,(s.timing[field]-s.start)/1000);
+}
+function stepVisual(ms){
+  const s = visualSession;
+  if(!s?.ready) return;
+  visualPlayer.pause();
+  visualPlayer.currentTime = Math.max(0,Math.min(s.end-s.start,visualPosition()+ms-s.start)/1000);
+}
+function visualPosition(){
+  return Math.min(visualSession.end,visualSession.start + Math.round(visualPlayer.currentTime*1000));
+}
+function markVisual(kind){
+  const s = visualSession;
+  if(!s?.ready) return;
+  if(kind==='reset'){
+    s.picture = s.speech = null;
+  }else{
+    visualPlayer.pause();
+    s[kind] = visualPosition();
+  }
+  const t = s.timing;
+  byId('markPicture').classList.toggle('marked',s.picture!=null);
+  byId('markSpeech').classList.toggle('marked',s.speech!=null);
+  byId('resetVisual').disabled = s.picture==null && s.speech==null;
+  const voice = s.speech ?? t.voice_ms;
+  const reference = s.picture ?? t.source_ms;
+  const comparison = voice===reference ? 'trùng với ' : visualDelta(voice-reference)+' so với ';
+  byId('visualReading').textContent = (s.speech==null ? 'Đầu câu Việt ' : 'Lời đã chọn ')+visualTime(voice)+
+    ' '+comparison+(s.picture==null ? 'đầu câu gốc ' : 'hình đã chọn ')+visualTime(reference)+'.';
+}
+visualPlayer.addEventListener('timeupdate',()=>{
+  if(visualSession?.ready) byId('visualNow').textContent = visualTime(visualPosition());
+});
+window.addEventListener('pagehide',stopVisual);
+
+async function showVisual(id){
+  const p = state.proj, row = p.rows.find(r=>r.id===id);
+  if(!p.visual_revision || !row?.visual_review) return;
+  if(visualSession) stopVisual();
+  const t = row.visual_review;
+  const s = {timing:t,request:new AbortController()};
+  visualSession = s;
+  openReview('visualDialog');
+  byId('visualDialog').querySelector('.review-scroll').scrollTop = 0;
+  byId('visualTitle').textContent = 'Hình và lời · Câu #'+id;
+  byId('visualCaption').textContent = row.spoken_vi || row.vi;
+  const status = byId('visualStatus');
+  status.textContent = 'Đang ghép đoạn hình với giọng đã căn…';
+  try{
+    const res = await fetch(projectURL('preview-visual'),{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id,revision:p.visual_revision}),signal:s.request.signal});
+    if(!res.ok) throw new Error((await res.json()).detail || 'Không mở được đoạn xem.');
+    const blob = await res.blob();
+    if(visualSession!==s || state.proj!==p || !byId('visualDialog').open) return;
+    s.start = Number(res.headers.get('X-VietDub-Start-Ms') ?? NaN);
+    s.end = Number(res.headers.get('X-VietDub-End-Ms') ?? NaN);
+    if(!Number.isInteger(s.start) || !Number.isInteger(s.end) || s.start<0 || s.end<=s.start)
+      throw new Error('Thiếu mốc thời gian của đoạn xem. Hãy mở lại.');
+    s.url = URL.createObjectURL(blob);
+    byId('visualNow').textContent = visualTime(s.start);
+    for(const [button,label,ms] of [['visualSource','Gốc',t.source_ms],['visualVoice','Đọc',t.voice_ms],['visualScene','Chuyển cảnh',t.scene_ms]]){
+      byId(button).hidden = ms==null || ms<s.start || ms>=s.end;
+      byId(button).textContent = ms==null ? '' : label+' '+visualTime(ms);
+    }
+    visualPlayer.onerror = ()=>{
+      if(visualSession!==s) return;
+      stopVisual();
+      status.textContent = 'Trình duyệt không phát được đoạn MP4. Hãy thử lại bằng Chrome hoặc Edge.';
+    };
+    visualPlayer.onloadedmetadata = ()=>{
+      if(visualSession!==s || !byId('visualDialog').open) return;
+      s.ready = true;
+      status.textContent = (t.flagged ? visualLabel(t)+'. ' : '')+'Hình gốc và giọng Việt đã căn, chưa trộn nền.'+
+        (editingDraft() ? ' Bản nháp chưa áp dụng.' : '')+
+        (t.head_ms>=80 ? ' Đầu câu gốc có khoảng lặng '+t.head_ms+' ms.' : '')+
+        (t.voice_end_ms>s.end ? ' Đoạn xem kết thúc trước khi đọc hết câu.' : '');
+      visualPlayer.hidden = byId('visualControls').hidden = false;
+      markVisual('reset');
+      visualPlayer.play().catch(e=>{
+        if(visualSession===s && e.name!=='AbortError') status.textContent+=' Bấm phát để xem.';
+      });
+    };
+    visualPlayer.src = s.url;
+  }catch(e){
+    if(visualSession===s && !s.request.signal.aborted) status.textContent = e.message;
   }
 }
 

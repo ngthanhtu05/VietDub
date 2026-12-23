@@ -207,3 +207,13 @@ Giữ biên câu và giới hạn thời gian nói. Dùng 20 ký tự/giây củ
 Ở SO 23, đổi riêng từng tiếng đều không giải quyết được phần thiếu 10 ms. Thử thêm các vị trí ngắt giữa hai khung liền nhau ở cả hai tiếng. Chỉ đổi khi cả câu đọc kịp, hai khung vừa dòng và chỗ ngắt mới không tách cụm được nhận diện hay để lại từ nối. Giữ số khung, ưu tiên chuyển ít từ. Cả ba bản dùng cùng mốc mili giây từ khi chia đến lúc xem trước và ghi SRT. Giới hạn thời lượng tối thiểu được áp dụng trên mốc đã làm tròn để tránh chồng khung 1 ms.
 
 Phiên bản bố cục chỉ đi vào dấu vân tay `mix`. Mục tiêu đọc không tham gia chọn câu cho lượt ③, thay đổi ngưỡng QC, kéo giọng hay rút lời. [Kiểm thử](tests/test_export_state.py) kiểm tra dùng lại WAV, timeline và QC, rồi xác minh cả bộ xuất.
+
+## D026 · Đối chiếu hình bằng giọng đã căn trước khi trộn
+
+**2026-12-23 · Đợt 7.2 · bổ sung D003, D008 và D009 · [đối chứng hình và lời](docs/ket-qua-chat-luong-dot-7-2.md)**
+
+Các câu 3–5 của mẫu SO bắt đầu muộn 136, 454 và 713 ms. Cả ba vẫn đạt giới hạn mượn thời gian và biểu đồ hiển thị đúng số ở các mốc đọc. Độ lệch đầu câu chỉ giúp chọn chỗ cần xem. Người biên tập đặt mốc trên hình và trong lời để so phần thực sự liên quan.
+
+[Bộ gợi ý](dub/visual_review.py) dùng 400 ms cho số liệu hoặc thao tác, 150 ms khi hai đầu câu ở hai cảnh khác nhau. Trừ lặng đầu câu gốc khi xét độ muộn. Với ít nhất ba câu số dài tối đa 3 giây mỗi câu, xét độ lệch cùng chiều tăng dần từ ít nhất 80 ms, tăng tổng cộng ít nhất 250 ms và kết thúc từ 400 ms. Ngắt dãy khi đổi cảnh, đổi vai, gặp mốc ghim, nghỉ chuyển ý hoặc cách câu trước hơn 600 ms. Các ngưỡng phục vụ biên tập và có thể bỏ sót hoặc báo nhầm.
+
+[Đoạn xem](dub/preview.py) lấy hình nguồn và WAV đã căn vì người dùng có thể đang chờ sửa trước lần trộn đầu hoặc chỉ còn MP4 cũ. Kiểm tra phiên, mốc và tệp âm thanh dưới khóa. Giới hạn 30 giây, ưu tiên câu được chọn. Khi lời vượt cuối video chỉ xem phần còn hình. Đổi lại, mỗi lần xem cần thời gian ghép tạm và giữ khóa dự án trong lúc ghép. Không đưa mốc tự đặt hoặc gợi ý vào WAV, phụ đề, QC, yêu cầu ③ hay chữ ký dựng.

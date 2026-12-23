@@ -147,6 +147,18 @@ def find_anchors(sentences: list[dict], scene_times: list[float] | None = None,
     return anchors
 
 
+def scene_config(c: dict) -> dict:
+    """Chữ ký dùng chung khi tạo và khi đối chiếu mốc chuyển cảnh đã lưu."""
+    return {
+        "scene_detect": bool(c.get("scene_detect", True)),
+        "scene_threshold": float(c.get("scene_threshold", 0.18)),
+        "scene_adaptive": bool(c.get("scene_adaptive", True)),
+        "scene_fallback_threshold": float(c.get("scene_fallback_threshold", 0.06)),
+        "scene_fps": float(c.get("scene_fps", 2.0)),
+        "scene_min_interval": float(c.get("scene_min_interval", 1.5)),
+    }
+
+
 def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None, *, save: bool = True) -> dict:
     """Phát hiện và lưu bộ nhớ đệm các mốc chuyển cảnh + câu anchor vào work/anchors.json."""
     c = cfg or {}
@@ -156,14 +168,7 @@ def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None, *, s
     if video_path.exists():
         st = video_path.stat()
         vid_sig = [st.st_size, st.st_mtime_ns]
-    scene_cfg_sig = {
-        "scene_detect": bool(c.get("scene_detect", True)),
-        "scene_threshold": float(c.get("scene_threshold", 0.18)),
-        "scene_adaptive": bool(c.get("scene_adaptive", True)),
-        "scene_fallback_threshold": float(c.get("scene_fallback_threshold", 0.06)),
-        "scene_fps": float(c.get("scene_fps", 2.0)),
-        "scene_min_interval": float(c.get("scene_min_interval", 1.5)),
-    }
+    scene_cfg_sig = scene_config(c)
     scene_times: list[float] | None = None
     old = None
     if cache_path.exists():

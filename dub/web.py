@@ -460,7 +460,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
 
     from dub.cli import apply_project_config, load_config, load_project_config, save_project_config, translation_timing
     from dub.mix import WEAK_BACKGROUND_VOLUME
-    from dub import edit_history, preview
+    from dub import edit_history, preview, visual_review
     from dub.prosody import delivery_for, infer_speaker_gender
     from dub.translate import (STYLE_PRESETS, apply_partial_reply, build_manual_prompt, export_manual_prompt,
                                export_qc_fix_prompt, import_manual_reply, normalize_style_config, pending_translation,
@@ -546,10 +546,18 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             updates["voice"] = str(body["voice"])
         for key, limit in (("original_volume", 1.5), ("background_volume", 2.0), ("weak_background_volume", 1.5)):
             if body.get(key) is not None:
-                updates[key] = round(max(0.0, min(limit, float(body[key]))), 2)
+                try:
+                    volume = float(body[key])
+                    if isinstance(body[key], bool) or not math.isfinite(volume):
+                        raise ValueError()
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise HTTPException(status_code=400, detail=f"Âm lượng {key} phải là số hữu hạn.") from exc
+                updates[key] = round(max(0.0, min(limit, volume)), 2)
         for key in ("dynamic_timeline", "prosody_enabled", "natural_reading"):
             if body.get(key) is not None:
-                updates[key] = bool(body[key])
+                if not isinstance(body[key], bool):
+                    raise HTTPException(status_code=400, detail=f"Thiết lập {key} cần giá trị true hoặc false.")
+                updates[key] = body[key]
         return updates
 
     @app.get("/api/bootstrap")
@@ -622,6 +630,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         if status["stale"]:
             qc = None
         groups = qc_groups(work, app_root, project_cfg["align"]) if qc and rows else {}
+        visual_revision, visual_by_id = None, {}
+        if tl and rows and not status["stale"] and not mismatch:
+            try:
+                visual_revision, visual_by_id = visual_review.review(
+                    work, rows, tl, sentences, shortened, anchors or {}, project_cfg["align"],
+                    float(meta.get("duration") or 0), status)
+            except _PROJECT_ERRORS as exc:
+                log.debug("Chưa thể đối chiếu hình cho %s. %s", vid, exc)
         source_ids = set(groups.get("source_review_ids", []))
         rewrite_ids = set(groups.get("ids", []))
         if mismatch or (status["stale"] and not dirty):
@@ -678,6 +694,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "review_source": sid in source_ids,
                 "in_qc_prompt": sid in rewrite_ids,
                 "voice_review": review_data.get("by_id", {}).get(str(sid)),
+                "visual_review": visual_by_id.get(sid),
                 "flow_next": t.get("flow_next") if show_flow else None,
                 "silence": _silence_details(q, r, qc) if q else None,
                 "issues": q.get("issues", []),
@@ -720,8 +737,10 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "source_mismatch": mismatch,
             "qc": {k: v for k, v in qc.items() if k not in ("segments", "voice_review")} if qc else None,
             "voice_reviewed": bool(review_data),
+            "visual_revision": visual_revision,
             "voice_skipped": review_data.get("skipped", []),
-            "anchors": {"scenes": len(anchors.get("scene_times", [])), "anchors": len(anchors.get("anchor_ids", []))} if anchors else None,
+            "anchors": {"scenes": len(anchors.get("scene_times") or []),
+                        "anchors": len(anchors.get("anchor_ids") or [])} if anchors else None,
             "prosody": {"baseline": prosody.get("baseline"), "styles": prosody.get("style_counts")} if prosody else None,
             "speaker_gender": infer_speaker_gender(med_f0),
             "project_config": eff_proj_cfg,
@@ -817,6 +836,21 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     @app.post("/api/preview-line/cancel")
     def api_cancel_preview(body: dict = Body(...)):
         return {"stopped": voice_preview.cancel(body.get("token"))}
+
+    @app.post("/api/project/{vid}/preview-visual")
+    def api_preview_visual(vid: str, body: dict = Body(...)):
+        work = _project(vid)
+        try:
+            with work_lock(work):
+                _check_import(work)
+                cfg = apply_project_config(_load_cfg(), work, persist=False)
+                clip, start, end = preview.visual_clip(work, cfg, body)
+            return Response(clip, media_type="video/mp4", headers={
+                "Cache-Control": "no-store", "X-VietDub-Start-Ms": str(start), "X-VietDub-End-Ms": str(end)})
+        except WorkLockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (*_PROJECT_ERRORS, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
 
     @app.post("/api/project/{vid}/preview-subtitles")
     def api_preview_subtitles(vid: str, body: dict = Body(...)):

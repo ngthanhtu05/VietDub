@@ -19,21 +19,22 @@ def validate_rows(rows: list[dict], source=False) -> None:
     ids = set()
     for row in rows:
         sid = row["id"]
-        if not isinstance(sid, int) or sid in ids:
+        if type(sid) is not int or sid in ids:
             raise ValueError(f"ID câu bị trùng hoặc không hợp lệ: {sid}")
         ids.add(sid)
-        if not (0 <= row["start"] < row["end"] and math.isfinite(row["end"])):
+        if not (type(row["start"]) in (int, float) and type(row["end"]) in (int, float)
+                and 0 <= row["start"] < row["end"] and math.isfinite(row["end"])):
             raise ValueError(f"Mốc thời gian không hợp lệ ở câu {sid}.")
         for key in (("text",) if source else ("en", "vi")):
-            if not str(row.get(key) or "").strip():
-                raise ValueError(f"Câu {sid} trống trường {key}.")
+            if not isinstance(row.get(key), str) or not row[key].strip():
+                raise ValueError(f"Câu {sid} cần văn bản không trống ở trường {key}.")
     if not rows:
         raise ValueError("Không có câu thoại để xử lý.")
 
 
 def matches_source(sentences: list[dict], rows: list[dict]) -> bool:
     return len(sentences) == len(rows) and all(
-        s["id"] == r["id"] and s["text"] == r.get("en") and
+        type(s["id"]) is int and type(r["id"]) is int and s["id"] == r["id"] and s["text"] == r.get("en") and
         s["start"] == r["start"] and s["end"] == r["end"]
         for s, r in zip(sentences, rows)
     )
@@ -82,7 +83,8 @@ def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total:
 
     validate_translation(work, rows)
     by_id = {t["id"]: t for t in timeline}
-    if len(by_id) != len(timeline) or set(by_id) != {r["id"] for r in rows}:
+    if (any(type(t["id"]) is not int for t in timeline)
+            or len(by_id) != len(timeline) or set(by_id) != {r["id"] for r in rows}):
         raise ValueError("Thiếu hoặc trùng câu trong timeline. Chạy lại từ bước align.")
     idx_path = work / "tts" / "index.json"
     idx = read_optional_json(idx_path, {})

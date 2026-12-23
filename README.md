@@ -55,6 +55,8 @@ Khi có dữ liệu phát hiện giọng nói (VAD), VietDub tính thời gian t
 
 Sau khi căn giờ, chọn **Biên tập → Rà giọng** để tìm câu có khoảng nghỉ, tiếng lấy hơi, cao độ, âm cuối hoặc tốc độ đáng nghe lại. Mở **Chi tiết kỹ thuật** để xem mốc nghỉ trên video và phần trùng với khoảng nghỉ gốc hoặc khoảng chèn khi căn. Các gợi ý này tách riêng khỏi tỷ lệ QC và không làm dừng xuất video. Xem [cách thử nhịp đọc và rà giọng](so-tay.md#nhịp-đọc-tự-nhiên-và-rà-giọng).
 
+Để biết giọng Việt có khớp với số liệu hoặc thao tác trên màn hình, chọn **Biên tập → Lọc thêm → Xem lại hình**. Bấm **Xem hình** dưới câu để phát hình gốc cùng giọng đã căn và câu kề, kể cả trước khi xuất MP4. **Đặt mốc hình** và **Đặt mốc lời** để đo chênh lệch ngay trong lần xem. Xem [cách đối chiếu hình và lời](so-tay.md#đối-chiếu-hình-và-lời).
+
 Trong **Biên tập → Xem phụ đề**, chọn **Tiếng Việt**, **Song ngữ** hoặc **Tiếng Anh** rồi lọc **Đọc nhanh**. Studio đánh dấu riêng từng tiếng vượt 20 ký tự/giây. Chọn mã câu để sửa lời Việt. Chỉ số này là gợi ý biên tập, không chặn xuất video. Khi chưa có mốc đã căn phù hợp, Studio ghi rõ mốc dự kiến.
 
 **Hoàn tác** dưới câu bỏ thay đổi chưa lưu của câu đó. **Lưu sửa đổi** giữ bản sửa để dựng sau. Vào **Lịch sử chỉnh sửa** để so sánh và khôi phục lời, ngữ điệu và IPA đã lưu. **Dựng lại video** lưu rồi chạy lại phần đọc, căn giờ và xuất video. Xem [hướng dẫn biên tập](so-tay.md#biên-tập-trong-studio).

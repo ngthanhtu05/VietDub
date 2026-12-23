@@ -331,14 +331,17 @@ Không viết nhãn hay chỉ dẫn diễn xuất vào "vi".
 
 def _validate_manual_block(block: dict) -> None:
     """Kiểm tra cấu trúc gốc của phản hồi có mã phiên bản."""
-    sentences = block.get("sentences", [])
+    # Không để bộ đọc JSON cũ lấy câu từ khóa khác rồi bỏ qua kiểm tra ID.
+    sentences = block.get("sentences")
+    if "sentences" not in block and block.keys() <= {"request_id", "source_id", "phonemes", "ipa"}:
+        sentences = []  # Phản hồi chỉ bổ sung IPA.
     if not isinstance(sentences, list):
         raise ValueError("Cần danh sách câu trong sentences.")
     for row in sentences:
         if (not isinstance(row, dict) or type(row.get("id")) is not int
                 or not isinstance(row.get("vi"), str) or not row["vi"].strip()):
             raise ValueError("Mỗi câu phải có ID số nguyên và lời thoại vi dạng văn bản.")
-    ipa = block.get("phonemes", {})
+    ipa = block.get("phonemes", block.get("ipa", {}))
     if not isinstance(ipa, dict) or any(not k.strip() or not isinstance(v, str) or not v.strip()
                                         for k, v in ipa.items()):
         raise ValueError("phonemes phải là từ điển tên và phiên âm IPA dạng văn bản.")
@@ -372,8 +375,11 @@ class _Reply:
         for item in data if isinstance(data, list) else []:
             if not isinstance(item, dict):
                 continue
+            raw_id = item.get("id")
+            if isinstance(raw_id, (bool, float)):
+                raise ValueError("ID câu phải là số nguyên.")
             try:
-                sid = int(item.get("id"))
+                sid = int(raw_id)
             except (TypeError, ValueError, OverflowError):
                 continue
             if sid in seen:
@@ -1351,6 +1357,7 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     """Đọc reply.txt từ ChatGPT, kiểm tra ràng buộc bằng Python (thiếu/trùng ID, số liệu, văn phong, IPA, độ dài),
     rồi ghi translated.json + phonemes.json + out/vi_nhap.srt."""
     sentences = read_json(work / "sentences.json")
+    sync.validate_rows(sentences, source=True)
     rpath = Path(reply_path) if reply_path else (work / "manual" / "reply.txt")
     if raw_text is None and not rpath.exists():
         raise FileNotFoundError(f"Không tìm thấy file câu trả lời: {rpath}. Hãy dán JSON từ ChatGPT vào đó trước.")

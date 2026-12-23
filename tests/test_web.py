@@ -109,6 +109,25 @@ def test_web_ui_endpoints_and_preview_mix(tmp_path):
     assert mp3.stat().st_mtime_ns == before
 
 
+@pytest.mark.parametrize("path", ["/api/config", "/api/project/demo/config"])
+def test_invalid_audio_settings_leave_defaults_and_project_untouched(tmp_path, path):
+    from fastapi.testclient import TestClient
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("work_dir: work\nmix:\n  original_volume: 0.12\n", encoding="utf8")
+    project = tmp_path / "work/demo/project.json"
+    project.parent.mkdir(parents=True)
+    project.write_text('{"natural_reading": false}', encoding="utf8")
+    before = cfg.read_bytes(), project.read_bytes()
+    with TestClient(create_app(cfg, tmp_path)) as client:
+        for key, value in (("natural_reading", "false"), ("dynamic_timeline", 1), ("prosody_enabled", []),
+                           ("original_volume", "NaN"), ("background_volume", "lỗi"),
+                           ("weak_background_volume", True), ("original_volume", "-Infinity")):
+            res = client.post(path, json={"mode": "thuyet_minh", key: value})
+            assert res.status_code == 400 and key in res.json()["detail"]
+            assert (cfg.read_bytes(), project.read_bytes()) == before
+
+
 def test_web_save_config_keeps_comments(tmp_path):
     from fastapi.testclient import TestClient
 

@@ -49,6 +49,15 @@ Nháp nằm trong dữ liệu trang web của trình duyệt. Người dùng chu
 
 Bản thử dùng khoảng nghỉ rút gọn giữa các câu và chưa qua căn giờ, xử lý cao độ, QC hay trộn nền. Hãy nghe lại bản đã căn sau khi dựng. Nghe thử không lưu bản nháp, thay WAV chính, tạo yêu cầu ③ hoặc thay MP4. Để so mức nền, dùng **Phòng thu → Nghe thử 15s** khi giọng đã xuất còn khớp. Âm lượng đoạn ngắn có thể khác đôi chút so với chuẩn hóa cả video.
 
+### Đối chiếu hình và lời
+
+1. Sau khi căn giờ, vào **Biên tập → Lọc thêm → Xem lại hình**. Bộ lọc gợi ý những câu có số liệu hoặc thao tác bắt đầu sớm, muộn hoặc lệch dần trong một dãy số. Dấu **—** nghĩa là chưa có đủ dữ liệu phù hợp. Nếu hiện **0**, bạn vẫn có thể mở **Tất cả** và bấm **Xem hình** dưới câu muốn kiểm tra.
+2. Bấm **Xem hình** để phát tối đa 30 giây hình gốc với giọng Việt đã căn, gồm câu trước và sau khi còn chỗ. Lời dưới đoạn phim là lời đã dùng để đọc. Bản nháp và nhạc nền chưa tham gia. Nếu vừa sửa và lưu lời hoặc thay giọng, hãy dựng lại để có mốc mới.
+3. Bấm **Gốc**, **Đọc** hoặc **Chuyển cảnh** nếu có để dừng ở mốc tương ứng trên video. Dùng **−100 ms** và **+100 ms** để dịch từng bước. Nếu thanh phát che nội dung, chọn **Ẩn thanh phát**, sau đó **Hiện thanh phát** để tiếp tục phát.
+4. Khi thấy số hiện ra hoặc thao tác diễn ra, bấm **Đặt mốc hình**. Phát tiếp hoặc tua đến khi nghe đúng phần đó rồi bấm **Đặt mốc lời**. Ví dụ, nếu hình hiện tại 12,300 giây và giọng đọc con số lúc 12,550 giây, Studio báo lời muộn 250 ms. **Đặt lại** trở về hai mốc đầu câu. Đóng cửa sổ sẽ xóa mốc tự đặt.
+
+Độ lệch ban đầu so sánh hai đầu câu. Một con số có thể xuất hiện giữa câu hoặc đã có sẵn trên màn hình. Hãy xem hình trước khi quyết định sửa. Studio chỉ gợi ý, không tự dịch chuyển giọng hay thay đổi QC và prompt ③. Nếu câu cuối vượt video, vẫn có thể xem phần nằm trong video. Muốn xuất, bạn vẫn cần xử lý phần vượt.
+
 ### Nhấn cụm và phát âm Việt–Anh
 
 1. Trong **Biên tập**, bôi đen một cụm trong ô lời Việt, chẳng hạn “không cần phải” hoặc “môi trường biệt lập”, rồi chọn **Nhấn cụm**. Chọn nguyên từ, tối đa 8 từ và 90 ký tự. Nếu cụm lặp lại, chọn thêm từ liền kề để xác định đúng chỗ. Với câu có lời đọc riêng, cụm phải có mặt trong cả hai bản.
@@ -160,7 +169,7 @@ $src = "D:\Video\bai-hoc.mp4"
 
 ### Nhập JSON cũ
 
-Studio kiểm tra `source_id` trên từng khối, kể cả khi tất cả ID câu đều khớp. Với prompt đã có mã, hãy dùng phản hồi đúng phiên bản. Nếu thiếu mã, gửi lại prompt và yêu cầu trả đủ JSON. Không chép mã của video đang mở vào một phản hồi chưa rõ nguồn.
+Studio kiểm tra `source_id` trên từng khối, kể cả khi tất cả ID câu đều khớp. Với prompt đã có mã, hãy dùng phản hồi đúng phiên bản. Giữ câu trong danh sách `sentences`, với `id` là số nguyên và `vi` là văn bản. Nếu thiếu mã, gửi lại prompt và yêu cầu trả đủ JSON. Không chép mã của video đang mở vào một phản hồi chưa rõ nguồn.
 
 Nếu dự án cũ chưa có prompt yêu cầu `source_id`, dùng PowerShell để xem từng cặp lời gốc và bản dịch, ngữ điệu và IPA trước khi quyết định nhập. Với `$py` và `$src` đã đặt ở trên, chạy lệnh sau.
 
