@@ -43,19 +43,12 @@ def _bare(word: str) -> str:
 
 def is_sentence_end(word: str) -> bool:
     w = _clean(word)
-    if not w:
-        return False
     if w.endswith(("?", "!")):
         return True
-    if w.endswith("...") or w.endswith("…"):
-        return False  # Whisper hay dùng "..." cho chỗ ngập ngừng giữa câu
-    if w.endswith("."):
-        if w in ABBREVIATIONS:
-            return False
-        if re.fullmatch(r"(?:[a-z]\.){2,}", w):  # u.s., a.m.
-            return False
-        return True
-    return False
+    # Whisper hay dùng dấu ba chấm cho chỗ ngập ngừng giữa câu.
+    if not w.endswith(".") or w.endswith("...") or w in ABBREVIATIONS:
+        return False
+    return not re.fullmatch(r"(?:[a-z]\.){2,}", w)  # u.s., a.m.
 
 
 def join_words(words: list[dict]) -> str:
@@ -236,18 +229,24 @@ def build_sentences(words: list[dict], max_pause: float = 0.7, max_duration: flo
 def contextual_terms(words: list[dict]) -> list[dict]:
     """Chỉ sửa khi có ngữ cảnh trong cùng đoạn. Giữ mốc từ, không ghi đè lời Whisper."""
     text = join_words(words)
-    astronomy = re.search(r"\b(?:astronomers?|black holes?|exoplanets?|stellar)\b", text, re.I)
+    astronomy = re.search(r"\b(?:astronomers?|black holes?|exoplanets?|stellar)\b", text, re.IGNORECASE)
     result = list(words)
     for i, word in enumerate(words):
         if (astronomy and i + 1 < len(words) and _clean(word["word"]) == "sunlight"
                 and _bare(words[i + 1]["word"]) in {"star", "stars"}
                 and words[i + 1]["start"] - word["end"] <= 0.25):
-            result[i] = {**word, "word": re.sub("sunlight", "Sun-like", word["word"], flags=re.I)}
+            result[i] = {**word, "word": re.sub("sunlight", "Sun-like", word["word"], flags=re.IGNORECASE)}
         if (i and word.get("p", 1) < 0.45 and _bare(word["word"]) in {"front", "fronts"}
                 and _clean(words[i-1]["word"]) == "long" and word["start"] - words[i-1]["end"] <= 0.5
                 and any(_bare(w["word"]) in {"elephant", "elephants"} for w in words[max(0, i-20):i])):
-            result[i] = {**word, "word": re.sub("front", "trunk", word["word"], flags=re.I)}
+            result[i] = {**word, "word": re.sub("front", "trunk", word["word"], flags=re.IGNORECASE)}
     return result
+
+
+def with_gap_words(words: list[dict], asr: dict) -> list[dict]:
+    """Dùng chung thứ tự từ bổ sung khi chia câu và khi xác minh mốc tách ở lượt ①."""
+    extra = [word for gap in asr.get("gap_reviews", []) for word in gap["words"]]
+    return sorted(words + extra, key=lambda word: word["start"]) if extra else words
 
 
 def _review_words(asr: dict, vad_segments: list, enabled: bool, *, preview=False) -> tuple[list, dict]:
@@ -257,6 +256,13 @@ def _review_words(asr: dict, vad_segments: list, enabled: bool, *, preview=False
     suspects = suspect_segments(asr["segments"], vad_segments or []) if review else {}
     report = {"quarantined": [], "recovered": [], "warnings": [], "uncertain_terms": []}
     words = []
+
+    def note_uncertain(group):
+        for word in group:
+            token = word["word"].strip(" .,!?;:\"'()")
+            if word.get("p", 1) < 0.45 and len(token) >= 3:
+                report["uncertain_terms"].append({"term": token, "start": word["start"], "p": word["p"]})
+
     for i, seg in enumerate(asr["segments"]):
         item = suspects.get(i)
         retry = (asr.get("retry_words") or {}).get(str(i)) if item else None
@@ -276,10 +282,16 @@ def _review_words(asr: dict, vad_segments: list, enabled: bool, *, preview=False
                                             "reasons": ["ngữ cảnh trong đoạn"], "term_fix": True})
                 selected = corrected
         words.extend(selected)
-        for word in retry or seg["words"]:
-            token = word["word"].strip(" .,!?;:\"'()")
-            if review and word.get("p", 1) < 0.45 and len(token) >= 3:
-                report["uncertain_terms"].append({"term": token, "start": word["start"], "p": word["p"]})
+        if review:
+            note_uncertain(retry or seg["words"])
+    if review:
+        for gap in asr.get("gap_reviews", []):
+            note_uncertain(gap["words"])
+            text = join_words(gap["words"]) if gap["words"] else "Chưa xác định được lời."
+            reason = "Lời bổ sung khi bỏ lọc VAD" if gap["words"] else "Có tiếng nhưng chưa rõ lời"
+            report["warnings"].append({"start": gap["start"], "end": gap["end"], "text": text, "reasons": [reason]})
+        report["uncertain_terms"].sort(key=lambda term: term["start"])
+        words = with_gap_words(words, asr)
     return words, report
 
 

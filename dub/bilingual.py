@@ -35,7 +35,7 @@ def _terms(keys: tuple[str, ...]):
             names.update(f"{form} dot {suffix}" for form in keys if form.replace(" ", "") == base)
     # Không để một khóa ngắn ăn mất phần đầu của cụm nhiều từ.
     pattern = "|".join(re.escape(k) for k in sorted(names, key=lambda k: (-len(k), k)))
-    return re.compile(r"(?<!\w)(?<!\w['’])(?:" + pattern + r")(?!['’]?\w)", re.I)
+    return re.compile(r"(?<!\w)(?<!\w['’])(?:" + pattern + r")(?!['’]?\w)", re.IGNORECASE)
 
 
 def matches(text: str, dictionary: dict):

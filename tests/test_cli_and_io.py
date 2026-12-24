@@ -12,8 +12,13 @@ from dub import asr, cli, download, sync
 from dub.segment import build_sentences
 from dub.subtitles import cues_to_asr, parse_vtt
 from dub.tts import Synth
-from dub.utils import atomic_output, read_json, read_optional_json, work_lock, write_json
-
+from dub.utils import (
+    atomic_output,
+    read_json,
+    read_optional_json,
+    work_lock,
+    write_json,
+)
 
 # ---------------------------------------------------------------- cli & lock
 
@@ -101,12 +106,12 @@ def test_work_lock_blocks_second_process_and_releases(tmp_path):
     run_kw = {"capture_output": True, "text": True, "encoding": "utf-8",
               "env": {**os.environ, "PYTHONIOENCODING": "utf-8"}}
     with work_lock(tmp_path):
-        res = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], **run_kw)
+        res = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], check=False, **run_kw)
         assert res.returncode == 2, res.stderr
         assert "LOCKED:" in res.stdout
         assert "pid=" in res.stdout
 
-    res2 = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], **run_kw)
+    res2 = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], check=False, **run_kw)
     assert res2.returncode == 0
     assert "ACQUIRED" in res2.stdout
     assert not (tmp_path / ".lock").exists()
@@ -278,6 +283,7 @@ def test_max_internal_silence_and_qc_flag(tmp_path):
 
 def test_auto_bg_gain_and_commit_mp4_fallback(tmp_path, monkeypatch):
     import os
+
     from dub.mix import _commit_mp4, auto_bg_gain
 
     assert auto_bg_gain(-55.0) == 1.0  # không khuếch đại nhiễu phòng im lặng
@@ -363,6 +369,7 @@ def test_parse_manual_replies_multi_block_and_override():
 
 def test_export_and_import_manual_workflow_with_missing_recovery(tmp_path):
     import json
+
     from dub.translate import export_manual_prompt, import_manual_reply
 
     (tmp_path / "meta.json").write_text(json.dumps({"title": "Docker 101", "channel": "Dev", "duration": 12.0}),
@@ -424,6 +431,7 @@ def test_manual_check_needs_no_credentials(tmp_path, capsys):
 
 def test_legacy_readings_ignored_without_losing_sentences_or_syllable_ranges(tmp_path):
     import json
+
     from dub.translate import export_manual_prompt, import_manual_reply
 
     (tmp_path / "meta.json").write_text(json.dumps({"title": "AI Talk", "channel": "Dev", "duration": 15.0}),
@@ -516,6 +524,7 @@ def test_vieneu_engine_mocked(tmp_path, monkeypatch):
 
 def test_ipa_phoneme_dict_loaded_and_passed_to_vieneu(tmp_path, monkeypatch):
     import json
+
     from dub.translate import load_ipa_phonemes
     from dub.tts import VieNeuEngine
 
@@ -550,6 +559,7 @@ def test_ipa_phoneme_dict_loaded_and_passed_to_vieneu(tmp_path, monkeypatch):
 
 def test_manual_phonemes_ipa_expand_keys_and_audit_terms(tmp_path):
     import json
+
     from dub.translate import export_manual_prompt, import_manual_reply
     from dub.tts import audit_terms, expand_phoneme_keys
 
@@ -605,9 +615,11 @@ def test_manual_phonemes_ipa_expand_keys_and_audit_terms(tmp_path):
 
 def test_load_ipa_phonemes_filters_redundant_oxford_but_keeps_real_fixes(tmp_path):
     import json
+
+    from vieneu_utils.phonemize_text import phonemize_text_with_emotions
+
     from dub.translate import load_ipa_phonemes
     from dub.tts import expand_phoneme_keys
-    from vieneu_utils.phonemize_text import phonemize_text_with_emotions
 
     # Mô phỏng phonemes.json sinh từ ChatGPT kiểu Oxford (như ở video RabbitMQ)
     (tmp_path / "phonemes.json").write_text(json.dumps({
@@ -697,6 +709,7 @@ def test_cli_help_prefers_mode_and_accepts_legacy_flags(monkeypatch, capsys):
 
 def test_align_exports_two_way_manual_repairs_and_qc_report(tmp_path, monkeypatch, capsys):
     import json
+
     from dub import align, tts
     from dub.utils import log, write_wav
 
@@ -921,10 +934,9 @@ def test_atomic_output_protects_shared_source_and_failed_writes(tmp_path):
     original.write_bytes(b"original")
     linked = tmp_path / "copy.wav"
     linked.hardlink_to(original)
-    with pytest.raises(RuntimeError):
-        with atomic_output(linked) as temp:
-            temp.write_bytes(b"partial")
-            raise RuntimeError("Bị gián đoạn")
+    with pytest.raises(RuntimeError), atomic_output(linked) as temp:
+        temp.write_bytes(b"partial")
+        raise RuntimeError("Bị gián đoạn")
     assert not temp.exists() and original.samefile(linked)
     with atomic_output(linked) as temp:
         assert temp.suffix == ".wav"

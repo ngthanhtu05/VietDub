@@ -5,8 +5,17 @@ import re
 from collections import Counter
 from decimal import Decimal
 
-from dub.textnorm import (DATA_PREFIXES, UNIT_ALIASES, UNIT_NAMES, UNIT_PATTERN, english_durations,
-                          localize_numbers, number_parts, read_int)
+from dub.textnorm import (
+    DATA_PREFIXES,
+    EN_SMALL,
+    UNIT_ALIASES,
+    UNIT_NAMES,
+    UNIT_PATTERN,
+    english_durations,
+    localize_numbers,
+    number_parts,
+    read_int,
+)
 
 _SCALES = {"thousand": 1000, "nghìn": 1000, "ngàn": 1000, "million": 10**6, "triệu": 10**6,
            "billion": 10**9, "tỷ": 10**9, "tỉ": 10**9, "trillion": 10**12}
@@ -40,7 +49,7 @@ _PER_SECOND = r"(?-i:[kKMGT][bB])\s+(?:per second|mỗi giây|trên giây)"
 def _canonical_unit(unit: str | None) -> str | None:
     if not unit:
         return None
-    if re.fullmatch(_PER_SECOND, unit, re.I):
+    if re.fullmatch(_PER_SECOND, unit, re.IGNORECASE):
         unit = unit[:2] + "/s"
     if unit in UNIT_NAMES:
         return UNIT_ALIASES.get(unit, unit)
@@ -48,17 +57,20 @@ def _canonical_unit(unit: str | None) -> str | None:
     if folded in _SPOKEN_UNITS:
         return _SPOKEN_UNITS[folded]
     return next((k for k, p in _UNITS.items() if re.fullmatch(p, folded)), None)
-_SMALL = {s: i for i, s in enumerate((
-    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
-    "fifteen sixteen seventeen eighteen nineteen twenty").split())}
+
+
+_SMALL = {s: i for i, s in enumerate((*EN_SMALL, "twenty"))}
 _SMALL.update({read_int(i): i for i in range(100)})
-_MONTHS = {name: i for i, name in enumerate(
-    "january february march april may june july august september october november december".split(), 1)}
+_MONTH_NAMES = (
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+)
+_MONTHS = {name: i for i, name in enumerate(_MONTH_NAMES, 1)}
 _MONTH = "|".join(_MONTHS)
 _DAY = r"(?:0?[1-9]|[12]\d|3[01])"
 _MONTH_NUM = r"(?:0?[1-9]|1[0-2])"
 _EN_DATE = re.compile(
-    rf"\b(?:({_MONTH})\s+({_DAY})(?:st|nd|rd|th)?|({_DAY})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})),?\s+(\d{{4}})\b", re.I)
+    rf"\b(?:({_MONTH})\s+({_DAY})(?:st|nd|rd|th)?|({_DAY})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})),?\s+(\d{{4}})\b", re.IGNORECASE)
 
 
 def _dates(text: str, vietnamese: bool) -> str:
@@ -66,7 +78,7 @@ def _dates(text: str, vietnamese: bool) -> str:
     text = re.sub(rf"\b(\d{{4}})-({_MONTH_NUM})-({_DAY})\b", r"\3/\2/\1", text)
     if vietnamese:
         return re.sub(rf"\b({_DAY})\s+tháng\s+({_MONTH_NUM})\s+năm\s+(\d{{4}})\b",
-                      r"\1/\2/\3", text, flags=re.I)
+                      r"\1/\2/\3", text, flags=re.IGNORECASE)
     # Chỉ đảo tháng/ngày dạng Mỹ nếu số thứ hai chắc chắn không phải tháng.
     text = re.sub(rf"\b({_MONTH_NUM})/(1[3-9]|2\d|3[01])/(\d{{4}})\b", r"\2/\1/\3", text)
     return _EN_DATE.sub(lambda m: f"{m[2] or m[3]}/{_MONTHS[(m[1] or m[4]).lower()]}/{m[5]}", text)
@@ -78,7 +90,7 @@ _NUMBER = re.compile(
     "(?:" + "|".join(sorted(_SMALL, key=len, reverse=True)) + r")\b)"
     r"(?:\s+(?P<scale>" + "|".join(_SCALES) + r")\b)?"
     r"(?:\s*(?P<unit>" + _PER_SECOND + "|(?-i:" + UNIT_PATTERN + ")|" + _UNIT_WORDS + "|" +
-    "|".join(_UNITS.values()) + r")(?!\w))?(?!\w)", re.I,
+    "|".join(_UNITS.values()) + r")(?!\w))?(?!\w)", re.IGNORECASE,
 )
 
 
@@ -103,8 +115,8 @@ def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
                       r"\1 giờ \2 phút \3 giây", text)
     # Cùng một cách nói về dịch vụ liên tục, tránh coi 24/7 là phép chia.
     text = re.sub(r"\b24\s*(?:hours? (?:a|per) day|giờ (?:mỗi|một) ngày),?\s+"
-                  r"7\s*(?:days? (?:a|per) week|ngày (?:mỗi|một) tuần)\b", "24/7", text, flags=re.I)
-    text = re.sub(r"\ba (?=thousand|million|billion|trillion)", "one ", text, flags=re.I)
+                  r"7\s*(?:days? (?:a|per) week|ngày (?:mỗi|một) tuần)\b", "24/7", text, flags=re.IGNORECASE)
+    text = re.sub(r"\ba (?=thousand|million|billion|trillion)", "one ", text, flags=re.IGNORECASE)
     text = text.replace("−", "-")
     text = re.sub(r"(?<=\d)(%?)\s*[-–—]\s*(?=-?\d)", r"\1 " + ("đến " if vietnamese else "to "), text)
     for match in _NUMBER.finditer(text):
@@ -114,16 +126,17 @@ def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
             continue
         num, scale, unit = match.group("num", "scale", "unit")
         num = num.lower()
-        if unit == "s" and re.search(r"(?:the|early|mid|late|in)\s*$", text[:match.start()], re.I) and re.fullmatch(r"(?:19|20)?\d0", num):
+        if unit == "s" and re.search(r"(?:the|early|mid|late|in)\s*$", text[:match.start()], re.IGNORECASE) and re.fullmatch(r"(?:19|20)?\d0", num):
             unit = None
         # Không coi "one of", "một", "năm" trong văn xuôi là số liệu độc lập.
         if num in _SMALL and not (scale or unit or match["currency"]):
             continue
-        if num.count(".") + num.count(",") > 1 and not re.fullmatch(r"-?[1-9]\d{0,2}(?:[.,]\d{3})+", num):
-            if not re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\.\d{3})+,\d+", num):
-                continue  # phiên bản, địa chỉ IP
+        if (num.count(".") + num.count(",") > 1
+                and not re.fullmatch(r"-?[1-9]\d{0,2}(?:[.,]\d{3})+", num)
+                and not re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\.\d{3})+,\d+", num)):
+            continue  # phiên bản, địa chỉ IP
         if num == "24/7" and not unit and not re.search(r"\b(?:fraction|phân số|phép chia|ngày)\s*$",
-                                                        text[:match.start()], re.I):
+                                                        text[:match.start()], re.IGNORECASE):
             result.append((Decimal(24), "24/7", match[0], match.start(), match.end()))
             continue
         value = _value(num, vietnamese) * _SCALES.get((scale or "").lower(), 1)
@@ -134,7 +147,7 @@ def _measurements(text: str, vietnamese: bool) -> tuple[str, list]:
             n, _, raw, a, b = result[-1]
             connector = text[b:match.start()].strip().lower()
             if (connector in ("đến", "tới", "lên", "xuống", "xuống còn", "to")
-                    and re.search(r"\b(?:from|từ)\s*$", text[:a], re.I)):
+                    and re.search(r"\b(?:from|từ)\s*$", text[:a], re.IGNORECASE)):
                 result[-1] = (n, unit, raw, a, b)
         result.append((value, unit, match[0], match.start(), match.end()))
     return text, result
@@ -154,7 +167,7 @@ _TECH = re.compile(
     r"v\d+(?:\.\d+)+|(?:\d+\.){2,}\d+|"
     r"sqlite|postgresql|postgres|mysql|mongodb|redis|rabbitmq|graphql|langgraph|iot|"
     r"chatgpt|openai|anthropic|claude|gemini|github|gitlab|pytorch|tensorflow|kubernetes|docker|node\.js|next\.js|typescript|javascript|python|fastapi|langchain|ollama|vue\.js|react\.js"
-    r")(?!\w)", re.I,
+    r")(?!\w)", re.IGNORECASE,
 )
 _MODAL = (
     ("negation", r"\b(?:not(?! only| just)|never|cannot|without|no(?![,.!]| matter| (?:less|more) than)|nothing|neither|none|nobody|nowhere)\b|n['’]t\b",
@@ -228,16 +241,16 @@ def _compare_relations(en: str, vi: str, source: list, actual: list) -> list[dic
     for key, (positive, raw) in expected.items():
         if key in observed and observed[key][0] != positive:
             kind = key[1]
-            result.append(dict(kind=kind, reason=f"kiểm tra {_NOTES[kind]} ở “{raw}”"))
+            result.append({"kind": kind, "reason": f"kiểm tra {_NOTES[kind]} ở “{raw}”"})
     if any((b, a) in translated for a, b in ranges):
-        result.append(dict(kind="range", reason="kiểm tra thứ tự hai mốc từ … đến …"))
+        result.append({"kind": "range", "reason": "kiểm tra thứ tự hai mốc từ … đến …"})
     return result
 
 
 _LABEL_EN = re.compile(
-    r"\b([a-z][a-z0-9_-]*)(?:\s*[:=]|\s+(?:takes?|uses?|needs?|costs?|has|is|requires?)(?:\s+only)?)\s*$", re.I)
+    r"\b([a-z][a-z0-9_-]*)(?:\s*[:=]|\s+(?:takes?|uses?|needs?|costs?|has|is|requires?)(?:\s+only)?)\s*$", re.IGNORECASE)
 _LABEL_VI = re.compile(
-    r"\b([a-z][a-z0-9_-]*)(?:\s*[:=]|\s+(?:chỉ\s+)?(?:mất|dùng|sử dụng|cần|tốn|có|là|giá))\s*$", re.I)
+    r"\b([a-z][a-z0-9_-]*)(?:\s*[:=]|\s+(?:chỉ\s+)?(?:mất|dùng|sử dụng|cần|tốn|có|là|giá))\s*$", re.IGNORECASE)
 _SHORT_LABEL = re.compile(r"\b([A-Z])\s+$")  # “A mất 5 ms, B 10 ms”
 
 
@@ -266,7 +279,7 @@ def _swapped_values(en: str, vi: str, source: list, actual: list) -> list[dict]:
     if Counter(expected[k][:2] for k in changed) != Counter(observed[k][:2] for k in changed):
         return []
     pairs = ", ".join(f"{expected[k][2]} {expected[k][3]}" for k in changed)
-    return [dict(kind="number", reason=f"kiểm tra số liệu có bị đổi chỗ giữa các đối tượng (gốc {pairs})")]
+    return [{"kind": "number", "reason": f"kiểm tra số liệu có bị đổi chỗ giữa các đối tượng (gốc {pairs})"}]
 
 
 def _duration_advice(en: str, vi: str, source: list, actual: list) -> dict | None:
@@ -283,8 +296,8 @@ def _duration_advice(en: str, vi: str, source: list, actual: list) -> dict | Non
     changed = expected != Counter((int(a), int(b)) for a, b in pairs)
     marks = ", ".join(dict.fromkeys(f"{a}:{b}" for a, b in pairs))
     reason = "kiểm tra lại số liệu" if changed else "tránh nhầm đơn vị"
-    return dict(kind="number" if changed else "unit",
-                reason=f"nhiều mốc thời lượng ({marks}), hãy ghi rõ giờ, phút hoặc giây để {reason}")
+    return {"kind": "number" if changed else "unit",
+            "reason": f"nhiều mốc thời lượng ({marks}), hãy ghi rõ giờ, phút hoặc giây để {reason}"}
 
 
 _NEGATIVE_PREFIX = (
@@ -293,11 +306,11 @@ _NEGATIVE_PREFIX = (
 _NEGATED_ACTION = re.compile(
     _NEGATIVE_PREFIX +
     r"(?:bật|tắt|chạy|dùng|sử dụng|hỗ trợ|hoạt động|trực tuyến|cài đặt|kết nối|lưu|xóa|"
-    r"thành công|tồn tại|cho phép|kích hoạt|truy cập|tăng|giảm|cần|phải|nên|thể)\b", re.I)
+    r"thành công|tồn tại|cho phép|kích hoạt|truy cập|tăng|giảm|cần|phải|nên|thể)\b", re.IGNORECASE)
 _NEGATIVE_CONTEXT = re.compile(
     r"\b(?:not|never|cannot|without|no|none|nobody|nowhere|nothing|neither|unless|except|avoid\w*|fail\w*|"
     r"disabled?|offline|is down|inactive|unavailable|unable|unsupported|impossible|disallow\w*|prevent\w*|"
-    r"optional|unnecessary|needless|free|lack\w*|stop\w*|forbid\w*|refus\w*)\b|n['’]t\b", re.I)
+    r"optional|unnecessary|needless|free|lack\w*|stop\w*|forbid\w*|refus\w*)\b|n['’]t\b", re.IGNORECASE)
 
 # Chỉ xét khi có từ tương ứng ở nguồn. “Unsafe” hoặc “as a guest” có thể dịch bằng phủ định.
 _POLARITY_PAIRS = (
@@ -326,15 +339,15 @@ _ACTIONS = (
     ("use", "sử dụng|dùng"),
     ("run", "chạy"),
 )
-_DENIED = re.compile(r"\b(?:cannot|can['’]t|never|(?:can|may|must|do|but)\s+not|don['’]t)\s+$", re.I)
+_DENIED = re.compile(r"\b(?:cannot|can['’]t|never|(?:can|may|must|do|but)\s+not|don['’]t)\s+$", re.IGNORECASE)
 _ACTION_WORDS = "|".join(source for source, _ in _ACTIONS)
-_ALLOWED = re.compile(rf"\b(?:can|may)\s+(?:still\s+)?(?:(?:{_ACTION_WORDS})\s+(?:and|or)\s+)?$", re.I)
-_BEFORE_ACTION = re.compile(_NEGATIVE_PREFIX + "$", re.I)
-_AFTER_ACTION = re.compile(r"\s+(?:không|chẳng|chưa|chả)\s+(?:được|nổi|thành công)\b", re.I)
+_ALLOWED = re.compile(rf"\b(?:can|may)\s+(?:still\s+)?(?:(?:{_ACTION_WORDS})\s+(?:and|or)\s+)?$", re.IGNORECASE)
+_BEFORE_ACTION = re.compile(_NEGATIVE_PREFIX + "$", re.IGNORECASE)
+_AFTER_ACTION = re.compile(r"\s+(?:không|chẳng|chưa|chả)\s+(?:được|nổi|thành công)\b", re.IGNORECASE)
 
 
 def _unique_match(pattern: str, text: str) -> re.Match | None:
-    matches = re.finditer(r"\b(?:" + pattern + r")\b", text, re.I)
+    matches = re.finditer(r"\b(?:" + pattern + r")\b", text, re.IGNORECASE)
     first = next(matches, None)
     return first if next(matches, None) is None else None
 
@@ -346,26 +359,26 @@ def _negated_vi(text: str, word: re.Match) -> bool:
 def _positive_requirement(en: str, vi: str) -> bool:
     """“Cannot … without/unless …” có thể chuyển thành “chỉ … khi …” hoặc “phải … mới …”."""
     requirement = re.fullmatch(r"(?:you\s+)?(?:cannot|can not|can['’]t)\s+([^,;.!?]+?)\s+"
-                               r"(?:without|unless)\s+([^,;.!?]+)[.!]?", en.strip(), re.I)
+                               r"(?:without|unless)\s+([^,;.!?]+)[.!]?", en.strip(), re.IGNORECASE)
     if not requirement or _NEGATIVE_CONTEXT.search(requirement[2]):
         return False
-    if re.search(r"\b(?:không|chưa|chẳng|chả|đừng|cấm|thiếu)\b", vi, re.I):
+    if re.search(r"\b(?:không|chưa|chẳng|chả|đừng|cấm|thiếu)\b", vi, re.IGNORECASE):
         return False
-    target = next((vi_word for en_word, vi_word in _ACTIONS if re.fullmatch(en_word, requirement[1], re.I)), None)
+    target = next((vi_word for en_word, vi_word in _ACTIONS if re.fullmatch(en_word, requirement[1], re.IGNORECASE)), None)
     if not target:
         return False
     action = rf"(?:(?:được(?: phép)?|có thể)\s+)?(?:{target})(?:\s+được)?"
     match = re.search(rf"\bchỉ\s+{action}\s+khi\s+([^,;.!?]+)|"
-                      rf"\b(chỉ khi|phải|cần)\s+([^;.!?]+?)\s+mới\s+{action}\b", vi, re.I)
+                      rf"\b(chỉ khi|phải|cần)\s+([^;.!?]+?)\s+mới\s+{action}\b", vi, re.IGNORECASE)
     if not match:
         return False
     # Chỉ bỏ cảnh báo khi cả điều kiện cũng khớp. “Đăng xuất” không thay được “đăng nhập”.
     condition = match[1] or match[3]
     for source, target in _ACTIONS:
-        if re.fullmatch(rf"(?:you\s+)?(?:{source})", requirement[2], re.I):
+        if re.fullmatch(rf"(?:you\s+)?(?:{source})", requirement[2], re.IGNORECASE):
             return _unique_match(target, condition) is not None
-    if re.fullmatch(r"(?:a |the |your )?password", requirement[2], re.I):
-        return bool(re.search(r"\b(?:có|nhập|dùng|biết) mật khẩu\b", condition, re.I)
+    if re.fullmatch(r"(?:a |the |your )?password", requirement[2], re.IGNORECASE):
+        return bool(re.search(r"\b(?:có|nhập|dùng|biết) mật khẩu\b", condition, re.IGNORECASE)
                     or ((match[2] or "").lower() == "cần" and condition.lower() == "mật khẩu"))
     return False
 
@@ -380,18 +393,18 @@ def _action_warning(en: str, vi: str) -> str | None:
             continue
         before = en[:verb.start()]
         # “Unless you can …” có thể tương ứng “nếu không …” đã xét ở điều kiện.
-        if re.search(r"\bunless\b[^,;.!?]*$", before, re.I) and re.search(r"\bnếu\b", vi, re.I):
+        if re.search(r"\bunless\b[^,;.!?]*$", before, re.IGNORECASE) and re.search(r"\bnếu\b", vi, re.IGNORECASE):
             continue
         left, right = vi[:word.start()], vi[word.end():]
         denied = _negated_vi(vi, word)
         if denied and _ALLOWED.search(before):
-            if (re.search(r"\bwithout\b", en[verb.end():], re.I)
-                    and re.search(r"\bkhông cần\s+$", left, re.I) and re.match(r"\s+bằng\b", right, re.I)):
+            if (re.search(r"\bwithout\b", en[verb.end():], re.IGNORECASE)
+                    and re.search(r"\bkhông cần\s+$", left, re.IGNORECASE) and re.match(r"\s+bằng\b", right, re.IGNORECASE)):
                 continue
             return f"kiểm tra phủ định ở hành động “{word[0]}”"
         if not denied and _DENIED.search(before) and (
-                re.search(r"\b(?:có thể|được phép|chỉ được|mới được|vẫn)\s+$", left, re.I)
-                or re.match(r"\s+được\b", right, re.I)):
+                re.search(r"\b(?:có thể|được phép|chỉ được|mới được|vẫn)\s+$", left, re.IGNORECASE)
+                or re.match(r"\s+được\b", right, re.IGNORECASE)):
             return f"có thể mất phủ định ở hành động “{word[0]}”"
     return None
 
@@ -408,7 +421,7 @@ _CONDITIONS = (
 
 
 def _condition_parts(text: str, marker: re.Match, separator: str) -> tuple[str, str]:
-    parts = re.split(separator, text[marker.end():], maxsplit=1, flags=re.I)
+    parts = re.split(separator, text[marker.end():], maxsplit=1, flags=re.IGNORECASE)
     rest = text[:marker.start()] + " " + (parts[1] if len(parts) > 1 else "")
     return parts[0].strip(), rest.strip()
 
@@ -422,7 +435,7 @@ def _compare_condition(en: str, vi: str) -> tuple[str, str, str | None]:
     source, en_rest = _condition_parts(en, marker, r"[,;.!?]|\bthen\b")
     target, vi_rest = _condition_parts(vi, translated, r"[,;.!?]|\bthì\b")
     # Một vế có thể chứa nhiều hành động. Giữ cả vế để rà từng hành động.
-    compound = re.search(r"\b(?:and|or|but)\b", source, re.I) or re.search(r"\b(?:và|hoặc|nhưng)\b", target, re.I)
+    compound = re.search(r"\b(?:and|or|but)\b", source, re.IGNORECASE) or re.search(r"\b(?:và|hoặc|nhưng)\b", target, re.IGNORECASE)
     unless = marker[0].lower() == "unless"
     except_vi = translated[0].lower() == "trừ khi"
     for en_word, vi_word, opposite in _CONDITIONS:
@@ -433,8 +446,8 @@ def _compare_condition(en: str, vi: str) -> tuple[str, str, str | None]:
         inverse = _unique_match(opposite, target) if opposite else None
         if bool(word) == bool(inverse):
             continue
-        negative = bool(re.search(r"(?:\b(?:not|never|cannot)|n['’]t)\s+$", source[:verb.start()], re.I)
-                        or re.match(r"\s+no\b", source[verb.end():], re.I))
+        negative = bool(re.search(r"(?:\b(?:not|never|cannot)|n['’]t)\s+$", source[:verb.start()], re.IGNORECASE)
+                        or re.match(r"\s+no\b", source[verb.end():], re.IGNORECASE))
         # Đưa cả hai vế về cùng cách nói với “nếu” trước khi so sánh.
         expected = not negative if unless else negative
         observed = _negated_vi(target, word or inverse)
@@ -448,7 +461,7 @@ def _compare_condition(en: str, vi: str) -> tuple[str, str, str | None]:
         if en_rest and vi_rest and not compound:
             return en_rest, vi_rest, warning
         return en, vi, warning
-    if unless and not except_vi and not re.search(r"\b(?:không|chẳng|chưa|trừ khi)\b", target, re.I):
+    if unless and not except_vi and not re.search(r"\b(?:không|chẳng|chưa|trừ khi)\b", target, re.IGNORECASE):
         return en, vi, "kiểm tra điều kiện ngoại lệ “unless” dịch thành “nếu”"
     return en, vi, None
 
@@ -456,67 +469,67 @@ def _compare_condition(en: str, vi: str) -> tuple[str, str, str | None]:
 def _check_polarity(en: str, vi: str) -> list[dict]:
     """Chỉ gợi ý khi có hành động cụ thể, tránh câu hỏi đuôi “có ... không?”."""
     if warning := _action_warning(en, vi):
-        return [dict(kind="negation", reason=warning)]
+        return [{"kind": "negation", "reason": warning}]
     if _NEGATIVE_CONTEXT.search(en):
         return []
     for source, target in _POLARITY_PAIRS:
-        if not re.search(source, en, re.I):
+        if not re.search(source, en, re.IGNORECASE):
             continue
-        m = re.search(_NEGATIVE_PREFIX + r"(?:" + target + r")\b", vi, re.I)
+        m = re.search(_NEGATIVE_PREFIX + r"(?:" + target + r")\b", vi, re.IGNORECASE)
         if m:
-            return [dict(kind="negation", reason=f"có thể thêm phủ định “{m[0]}”")]
+            return [{"kind": "negation", "reason": f"có thể thêm phủ định “{m[0]}”"}]
     if m := _NEGATED_ACTION.search(vi):
-        return [dict(kind="negation", reason=f"có thể thêm phủ định “{m[0]}”")]
+        return [{"kind": "negation", "reason": f"có thể thêm phủ định “{m[0]}”"}]
     return []
 
 
 def check(en: str, vi: str) -> list[dict]:
     issues = []
-    modal_text = re.sub(r"\b(?:in|since|last|this|by|from|until|of) May\b", "", en, flags=re.I)
-    if re.search(r"\btháng (?:0?5|năm)\b", vi, re.I):
-        modal_text = re.sub(r"\bat May\b", "", modal_text, flags=re.I)
-    if re.search(r"\bnhìn (?:lại|vào)\b", vi, re.I):
-        modal_text = re.sub(r"\bif we look at\b", "", modal_text, flags=re.I)
-    modal_text = re.sub(r"\bwhatever (?:that|it) (?:may|might) be\b", "", modal_text, flags=re.I)
+    modal_text = re.sub(r"\b(?:in|since|last|this|by|from|until|of) May\b", "", en, flags=re.IGNORECASE)
+    if re.search(r"\btháng (?:0?5|năm)\b", vi, re.IGNORECASE):
+        modal_text = re.sub(r"\bat May\b", "", modal_text, flags=re.IGNORECASE)
+    if re.search(r"\bnhìn (?:lại|vào)\b", vi, re.IGNORECASE):
+        modal_text = re.sub(r"\bif we look at\b", "", modal_text, flags=re.IGNORECASE)
+    modal_text = re.sub(r"\bwhatever (?:that|it) (?:may|might) be\b", "", modal_text, flags=re.IGNORECASE)
     # Giá trị None được giữ nguyên trong hướng dẫn lập trình.
     if re.search(r"\bNone\b", vi):
         modal_text = re.sub(r"\bNone\b", "", modal_text)
     en_scope, vi_scope, condition = _compare_condition(modal_text, vi)
     if condition:
-        issues.append(dict(kind="condition", reason=condition))
+        issues.append({"kind": "condition", "reason": condition})
     requirement = _positive_requirement(en_scope, vi_scope)
     for kind, source, target, note in _MODAL:
         if requirement and kind in ("negation", "condition"):
             continue
         left, right = (en_scope, vi_scope) if kind == "negation" else (modal_text, vi)
-        m = re.search(source, left, re.I)
-        if m and not re.search(target, right, re.I):
-            issues.append(dict(kind=kind, reason=f"{note} ({m[0]})"))
+        m = re.search(source, left, re.IGNORECASE)
+        if m and not re.search(target, right, re.IGNORECASE):
+            issues.append({"kind": kind, "reason": f"{note} ({m[0]})"})
     if not requirement:
         for issue in _check_polarity(en_scope, vi_scope):
             if not any(i["kind"] == issue["kind"] for i in issues):
                 issues.append(issue)
     # So sánh riêng thứ tự hai vế, vì so sánh các số rời không phát hiện đảo tỷ lệ.
     pair = r"(?<![\w:])(\d+)\s*:\s*(\d+)(?![\w:])"
-    if re.search(r"\bratio\b", en, re.I) or re.search(r"\bt[ỉỷ] lệ\b", vi, re.I):
+    if re.search(r"\bratio\b", en, re.IGNORECASE) or re.search(r"\bt[ỉỷ] lệ\b", vi, re.IGNORECASE):
         pairs = Counter(re.findall(pair, en))
         actual_pairs = Counter(re.findall(pair, vi))
         for a, b in pairs - actual_pairs:
             if (b, a) in actual_pairs:
-                issues.append(dict(kind="ratio", reason=f"kiểm tra tỷ lệ {a}:{b} bị đảo thành {b}:{a}"))
+                issues.append({"kind": "ratio", "reason": f"kiểm tra tỷ lệ {a}:{b} bị đảo thành {b}:{a}"})
     literals = re.findall(r"\x60([^\x60\n]+)\x60", en)
     for literal in literals:
         if literal not in vi:
-            issues.append(dict(kind="technical", reason=f"kiểm tra đoạn mã “{literal}”"))
+            issues.append({"kind": "technical", "reason": f"kiểm tra đoạn mã “{literal}”"})
     for token in dict.fromkeys(m[0] for m in _TECH.finditer(en)):
         if any(token in literal for literal in literals):
             continue
         pattern = re.escape(token).replace(r"\ ", r"\s+")
         if token.lower() in ("postgres", "postgresql"):
             pattern = r"postgres(?:ql)?"
-        flags = 0 if token.startswith("--") else re.I
+        flags = 0 if token.startswith("--") else re.IGNORECASE
         if not re.search(r"(?<![\w-])" + pattern + r"(?!\w|[.-]\w)", vi, flags):
-            issues.append(dict(kind="technical", reason=f"kiểm tra tên hoặc phiên bản “{token}”"))
+            issues.append({"kind": "technical", "reason": f"kiểm tra tên hoặc phiên bản “{token}”"})
     en_text, src = _measurements(en, False)
     vi_text, dst = _measurements(localize_numbers(vi, en), True)
     if src and dst:
@@ -532,11 +545,11 @@ def check(en: str, vi: str) -> list[dict]:
             continue
         if not unit and (any(n == value for n, _, _ in actual) or
                          (0 <= value <= 9999 and value == int(value) and
-                          re.search(r"\b" + read_int(int(value)) + r"\b", vi, re.I))):
+                          re.search(r"\b" + read_int(int(value)) + r"\b", vi, re.IGNORECASE))):
             continue
         kind = "unit" if any(n == value for n, _, _ in actual) else "number"
         what = "đơn vị" if kind == "unit" else "số liệu"
-        issues.append(dict(kind=kind, reason=f"kiểm tra {what} “{raw}”"))
+        issues.append({"kind": kind, "reason": f"kiểm tra {what} “{raw}”"})
     return issues
 
 

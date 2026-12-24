@@ -1,3 +1,4 @@
+import itertools
 import re
 
 import pytest
@@ -25,7 +26,7 @@ def test_long_sentence_becomes_contiguous_two_line_cues():
     assert all(len(line) <= 42 for _, _, t in cues for line in t.split("\n"))
     assert " ".join(_flat(t) for _, _, t in cues) == LONG_VI  # không mất, không lặp chữ
     assert cues[0][0] == 121.16 and cues[-1][1] == 133.99
-    assert all(a[1] == b[0] for a, b in zip(cues, cues[1:]))  # nối liền, không chồng, không hở
+    assert all(a[1] == b[0] for a, b in itertools.pairwise(cues))  # nối liền, không chồng, không hở
     assert all(e - s >= 1.2 for s, e, _ in cues)
 
 
@@ -204,7 +205,7 @@ def test_phrase_and_short_bilingual_overflow_keep_text_and_times(tmp_path):
     assert any("thú vị" in v for _, _, v, _ in cues)
     vi, en = "Rồi, giờ mình đang đứng trước mấy chú voi.", "All right, so here we are, in front of the elephants."
     subs = [(1.2, 3.4, vi, en, 3.4)]
-    rows = {1: dict(start=1.2, end=3.4, en=en)}
+    rows = {1: {"start": 1.2, "end": 3.4, "en": en}}
     write_subtitle_files(tmp_path, subs, rows, {"subtitle_wrap_bilingual_overflow": True})
     block = (tmp_path / "song_ngu.srt").read_text(encoding="utf8").splitlines()
     assert block[1] == "00:00:01,200 --> 00:00:03,400"
@@ -270,7 +271,7 @@ def test_bilingual_split_keeps_both_languages_aligned():
     assert " ".join(_flat(en) for _, _, _, en in cues) == LONG_EN
     assert all(vi and en for _, _, vi, en in cues)
     assert all(len(line) <= 42 for _, _, vi, en in cues for line in (vi + "\n" + en).split("\n"))
-    assert all(a[1] == b[0] for a, b in zip(cues, cues[1:]))
+    assert all(a[1] == b[0] for a, b in itertools.pairwise(cues))
 
 
 def _srt_cues(path):

@@ -9,15 +9,16 @@ import csv
 import json
 import math
 import re
+from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 from dub import edit_history, fidelity, sync, translation_parts, translation_transaction
 from dub.prosody import DELIVERY_BIAS
+from dub.textnorm import validate_ipa_table
+from dub.utils import log, read_json, read_optional_json, require_json_type, write_json
 from dub.vad import speech_slot, with_pauses
-from dub.utils import log, read_json, read_optional_json, write_json
 
 ROOT = Path(__file__).resolve().parent.parent
 IPA_FILE = Path("dub/assets/phonemes_en.csv")
@@ -61,12 +62,17 @@ def filter_redundant_phonemes(work_ipa: dict[str, str], base_ipa: dict[str, str]
     đã có phát âm tiếng Anh chuẩn espeak cùng khung âm vị (tránh lỗi đọc méo như CLI -> 'Sơ-ly', file -> 'phi',
     terminal -> 'ti-mi-nồ'). Mọi bản sửa phát âm thực sự khác (vd Vite: vˈaɪt -> vˈiːt) hoặc từ bị sea-g2p
     Việt hóa (vd RabbitMQ, AMQP, URL, pip) đều được giữ lại 100%."""
-    from dub.textnorm import ipa_skeleton, is_native_english_ipa, looks_like_oxford_ipa, normalize_bilingual, sanitize_ipa
+    from dub.textnorm import (
+        ipa_skeleton,
+        is_native_english_ipa,
+        looks_like_oxford_ipa,
+        normalize_bilingual,
+        sanitize_ipa,
+    )
 
     if not work_ipa:
         return {}, []
     base_low = {k.lower(): sanitize_ipa(v) for k, v in (base_ipa or {}).items()}
-    phonemize_fn = None
     try:
         from vieneu_utils.phonemize_text import phonemize_text_with_emotions
 
@@ -108,7 +114,7 @@ def filter_redundant_phonemes(work_ipa: dict[str, str], base_ipa: dict[str, str]
                     skipped.append(term)
                     continue
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("Không đối chiếu được với sea-g2p, giữ phiên âm đã nhập.")
 
         kept[term] = ipa
     return kept, skipped
@@ -132,7 +138,6 @@ def load_ipa_phonemes(root: Path, work: Path | None = None, filter_redundant: bo
             ipa = sanitize_ipa(value)
             if term and ipa:
                 by_low[term.lower()] = (term, ipa)
-    base_map = {orig: ipa for orig, ipa in by_low.values()}
     if work:
         wpath = Path(work) / "phonemes.json"
         if overrides is not None or wpath.exists():
@@ -145,7 +150,7 @@ def load_ipa_phonemes(root: Path, work: Path | None = None, filter_redundant: bo
                         if t and ipa:
                             work_raw[t] = ipa
                     if filter_redundant and work_raw:
-                        work_raw, skipped = filter_redundant_phonemes(work_raw, base_map)
+                        work_raw, skipped = filter_redundant_phonemes(work_raw, dict(by_low.values()))
                         if skipped:
                             log.debug(
                                 "Bỏ qua %d mục IPA Oxford thừa từ phonemes.json (giữ espeak chuẩn của sea-g2p/phonemes_en.csv): %s",
@@ -155,7 +160,7 @@ def load_ipa_phonemes(root: Path, work: Path | None = None, filter_redundant: bo
                         by_low[t.lower()] = (t, ipa)
             except Exception as exc:  # noqa: BLE001
                 log.warning("Không đọc được %s (%s); bỏ qua.", wpath, exc)
-    return {orig: ipa for orig, ipa in by_low.values()}
+    return dict(by_low.values())
 
 
 def save_phonemes(work: Path, root: Path, data: dict, tts_cfg: dict | None = None, *,
@@ -266,22 +271,18 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
 
 def normalize_style_config(style: str | dict | None) -> dict[str, str]:
     """Chuẩn hóa cấu hình phong cách dịch (tên preset hoặc dict tùy biến) về bộ tham số đầy đủ."""
-    if isinstance(style, str):
-        key = style.strip() or "auto"
-        base = dict(STYLE_PRESETS.get(key, STYLE_PRESETS["auto"]))
-        base["preset"] = key if key in STYLE_PRESETS else "auto"
-        return base
-    if isinstance(style, dict):
-        preset = str(style.get("preset") or style.get("video_type") or "auto").strip()
-        base = dict(STYLE_PRESETS.get(preset, STYLE_PRESETS["auto"]))
-        base["preset"] = preset if preset in STYLE_PRESETS else "custom"
-        for field in ("video_type", "speaker_style", "target_audience", "formality", "address"):
-            val = style.get(field)
-            if val is not None and str(val).strip():
-                base[field] = str(val).strip()
-        return base
-    base = dict(STYLE_PRESETS["auto"])
-    base["preset"] = "auto"
+    if not isinstance(style, dict):
+        preset = style.strip() if isinstance(style, str) else "auto"
+        if preset not in STYLE_PRESETS:
+            preset = "auto"
+        return {**STYLE_PRESETS[preset], "preset": preset}
+    preset = str(style.get("preset") or style.get("video_type") or "auto").strip()
+    base = dict(STYLE_PRESETS.get(preset, STYLE_PRESETS["auto"]))
+    base["preset"] = preset if preset in STYLE_PRESETS else "custom"
+    for key in ("video_type", "speaker_style", "target_audience", "formality", "address"):
+        val = style.get(key)
+        if val is not None and str(val).strip():
+            base[key] = str(val).strip()
     return base
 
 
@@ -335,16 +336,12 @@ def _validate_manual_block(block: dict) -> None:
     sentences = block.get("sentences")
     if "sentences" not in block and block.keys() <= {"request_id", "source_id", "phonemes", "ipa"}:
         sentences = []  # Phản hồi chỉ bổ sung IPA.
-    if not isinstance(sentences, list):
-        raise ValueError("Cần danh sách câu trong sentences.")
+    require_json_type(sentences, list, "Cần danh sách câu trong sentences.")
     for row in sentences:
         if (not isinstance(row, dict) or type(row.get("id")) is not int
                 or not isinstance(row.get("vi"), str) or not row["vi"].strip()):
             raise ValueError("Mỗi câu phải có ID số nguyên và lời thoại vi dạng văn bản.")
-    ipa = block.get("phonemes", block.get("ipa", {}))
-    if not isinstance(ipa, dict) or any(not k.strip() or not isinstance(v, str) or not v.strip()
-                                        for k, v in ipa.items()):
-        raise ValueError("phonemes phải là từ điển tên và phiên âm IPA dạng văn bản.")
+    validate_ipa_table(block.get("phonemes", block.get("ipa", {})))
 
 
 @dataclass
@@ -376,7 +373,7 @@ class _Reply:
             if not isinstance(item, dict):
                 continue
             raw_id = item.get("id")
-            if isinstance(raw_id, (bool, float)):
+            if type(raw_id) in (bool, float):
                 raise ValueError("ID câu phải là số nguyên.")
             try:
                 sid = int(raw_id)
@@ -440,21 +437,15 @@ def write_srt_preview(work: Path, rows: list[dict]) -> None:
 
 # ---------------------------------------------------------------- gợi ý sửa câu theo thời lượng
 
-def _attach_neighbors(item: dict, ordered_ids: list[int], vi_by_id: dict[int, str], sid: int) -> dict:
-    """Gắn ngữ cảnh câu trước/sau (prev_vi / next_vi) để LLM giữ mạch liền lạc khi sửa riêng từng câu."""
-    try:
-        idx = ordered_ids.index(sid)
-    except ValueError:
-        return item
-    if idx > 0:
-        prev_txt = vi_by_id.get(ordered_ids[idx - 1], "").strip()
-        if prev_txt:
-            item["prev_vi"] = prev_txt
-    if idx + 1 < len(ordered_ids):
-        next_txt = vi_by_id.get(ordered_ids[idx + 1], "").strip()
-        if next_txt:
-            item["next_vi"] = next_txt
-    return item
+def _attach_neighbors(items: list[dict], ordered_ids: list[int], vi_by_id: dict[int, str]) -> None:
+    """Ghép hai câu kề theo thời gian, giữ thứ tự và ID của các mục cần sửa."""
+    by_id = {item["id"]: item for item in items}
+    for i, sid in enumerate(ordered_ids):
+        if sid not in by_id:
+            continue
+        for pos, key in ((i - 1, "prev_vi"), (i + 1, "next_vi")):
+            if 0 <= pos < len(ordered_ids) and (text := vi_by_id.get(ordered_ids[pos], "").strip()):
+                by_id[sid][key] = text
 
 
 _DELTA_GUIDE = (
@@ -468,7 +459,11 @@ def duration_advice(row: dict, vi: str, action: str, entry: dict, window: float,
                     rate: float, cfg: dict, *, requested_sec: float | None = None) -> dict:
     """Dùng số âm tiết và thời lượng thực đã đọc để tính phần cần chỉnh."""
     from dub.align import max_syllables, syllable_goal
-    from dub.textnorm import count_syllables_bilingual, localize_numbers, normalize_bilingual
+    from dub.textnorm import (
+        count_syllables_bilingual,
+        localize_numbers,
+        normalize_bilingual,
+    )
 
     slot = speech_slot(row)
     actual = float(entry.get("duration") or 0)
@@ -482,11 +477,10 @@ def duration_advice(row: dict, vi: str, action: str, entry: dict, window: float,
         mx = max(1, min(n - 1, n - round((actual - target) * rate)))
         mn = min(mn, mx)
         goal = mx
-    elif action == "expand" and actual > 0 and target > actual:
+    elif action == "expand" and 0 < actual < target and len(row["en"].split()) > 3:
         # Không ép kéo dài lời cảm thán hoặc lời chào ngắn.
-        if len(row["en"].split()) > 3:
-            delta = round((slot * float(cfg.get("target_syllable_ratio", .92)) - actual) * rate)
-            goal = min(mx, max(mn, n + max(1, delta)))
+        delta = round((slot * float(cfg.get("target_syllable_ratio", .92)) - actual) * rate)
+        goal = min(mx, max(mn, n + max(1, delta)))
     change = round(target - actual, 2)
     if (action == "expand" and (change <= 0 or goal <= n)) or (
             action == "shorten" and (change >= 0 or goal >= n)):
@@ -532,7 +526,7 @@ def _qc_reasons(seg: dict) -> list[tuple[str, str]]:
 
 def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, *,
                          content_ids=(), natural_ids=(), pronunciation_ids=(), preview_only=False) -> dict:
-    """Xuất prompt gọn cho ChatGPT/Claude để viết lại CHỈ những câu bị QC gắn cờ (quá ngắn/dài/vấp TTS)."""
+    """Xuất lượt ③ cho các câu cần sửa sau QC và các câu người biên tập chọn thêm."""
     from dub.align import measured_rate, needs_source_review, windows
     from dub.timeline import plan_speed_fixes
     from dub.tts import effective_text
@@ -641,7 +635,7 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
             item["excess_silence_sec"] = seg["excess_silence_ms"] / 1000
         if "rewrite_pronounce" in actions and entry.get("heard"):
             item["tts_heard"] = entry["heard"]
-        items.append(_attach_neighbors(item, ordered_ids, vi_by_id, sid))
+        items.append(item)
 
     if dirty and not items and not source_review_ids:
         raise ValueError("Đã xử lý các cảnh báo cũ. Hãy chạy lại TTS để kiểm tra các câu đã sửa.")
@@ -655,6 +649,7 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
     if not reply_path.exists():
         reply_path.write_text("", encoding="utf-8")
 
+    _attach_neighbors(items, ordered_ids, vi_by_id)
     revision = _qc_revision(work)
     request_id = sync.digest([revision, items])
     strict = (work / "sentences.json").is_file() or any("issue_codes" in seg for seg in segments.values())
@@ -666,9 +661,16 @@ def export_qc_fix_prompt(work: Path, root: Path, align_cfg: dict | None = None, 
                 "prompt_path": out_path, "reply_path": reply_path, "prompt_text": ""}
 
     title = meta.get("title") or work.name
+    flagged = sum(1 for sid in ids if segments[sid].get("manual_review"))
+    selected = len(ids) - flagged
+    groups = []
+    if flagged:
+        groups.append(f"{flagged} câu có cảnh báo QC")
+    if selected:
+        groups.append(f"{selected} câu do người biên tập chọn thêm")
     header = (
         f"Lượt ③ · Bạn là biên tập viên lồng tiếng Việt cho video \"{title}\".\n"
-        f"Dưới đây là {len(items)} câu bị hệ thống QC gắn cờ sau khi đo audio thực tế bằng VieNeu-TTS (tốc độ thực tế ~{rate:.2f} âm tiết/giây).\n"
+        f"Danh sách dưới đây gồm {' và '.join(groups)}. Tốc độ đọc khoảng {rate:.2f} âm tiết/giây.\n"
         "Thứ tự ưu tiên khi sửa: (1) chính xác nội dung kỹ thuật và sắc thái (`may/might/could`), "
         "(2) tự nhiên và nối mượt với \"prev_vi\"/\"next_vi\" (nếu có), (3) khớp thời lượng mục tiêu:\n"
         "- action=\"expand\" (đọc xong sớm gây im lặng dư thừa): diễn đạt đầy đủ, tròn ý hơn theo đúng câu gốc \"en\" "
@@ -767,7 +769,10 @@ def apply_partial_reply(work: Path, root: Path, raw_text: str, *, tts_cfg: dict 
     audit = None
     with translation_transaction.writing(work) as key:
         existing_p = read_optional_json(work / "phonemes.json", {}) if phonemes_map else {}
-        merged = {**existing_p, **phonemes_map}
+        names = {name.strip().lower(): name for name in existing_p}
+        merged = {**existing_p, **{names.get(k.lower(), k): v for k, v in phonemes_map.items()}}
+        if phonemes_map:
+            validate_ipa_table(merged)
         if updated_ids or merged != existing_p:
             edit_history.checkpoint(work, "Trước khi áp dụng lượt ③", key=key)
         if updated_ids:
@@ -817,20 +822,9 @@ Ví dụ định dạng:
 
 def _extract_phonemes(obj) -> dict[str, str]:
     """Trích từ điển phiên âm IPA {"term": "ipa"} từ khóa "phonemes" hoặc "ipa" trong JSON."""
-    from dub.textnorm import sanitize_ipa
-
     if not isinstance(obj, dict):
         return {}
-    raw = obj.get("phonemes") if isinstance(obj.get("phonemes"), dict) else obj.get("ipa")
-    if not isinstance(raw, dict):
-        return {}
-    out: dict[str, str] = {}
-    for k, v in raw.items():
-        term = str(k).strip()
-        ipa = sanitize_ipa(str(v))
-        if term and ipa:
-            out[term] = ipa
-    return out
+    return validate_ipa_table(obj.get("phonemes", obj.get("ipa", {})))
 
 
 def _json_blocks(raw: str):
@@ -1062,10 +1056,10 @@ def _remember_source(work: Path, sentences: list[dict], pending: list[int]) -> N
 def _carry_imported(last: dict, kept: dict) -> dict:
     """Chuyển mốc phản hồi theo đúng câu đã ghép, không lấy lời đang biên tập làm mốc."""
     result = {}
-    for field in ("vi", "delivery"):
-        previous = last.get(field, {})
-        result[field] = {str(sid): previous[str(row["id"])] for sid, row in kept.items()
-                         if str(row["id"]) in previous}
+    for key in ("vi", "delivery"):
+        previous = last.get(key, {})
+        result[key] = {str(sid): previous[str(row["id"])] for sid, row in kept.items()
+                       if str(row["id"]) in previous}
     return result
 
 
@@ -1080,20 +1074,21 @@ def sync_manual(work: Path, root: Path, align_cfg: dict | None = None,
         sync.validate_rows(rows)
         return []
     kept, missing = sync.match_translations(sentences, rows)
-    if not missing:
-        path = work / "manual/imported.json"
-        last = read_optional_json(path, {})
-        with translation_transaction.writing(work) as key:
+    with translation_transaction.writing(work, group="prompt") as key:
+        if not missing:
+            path = work / "manual/imported.json"
+            last = read_optional_json(path, {})
             edit_history.checkpoint(work, "Trước khi đồng bộ lời gốc", key=key)
             save_rows(work, _translated_rows(sentences, kept, {}), history=False)
             write_json(path, {"source": sync.digest(sentences), **_carry_imported(last, kept),
                               "phonemes": last.get("phonemes", {})})
-            _remember_source(work, sentences, [])
+        _remember_source(work, sentences, missing)
+        if missing:
+            _write_manual_prompt(work, root, sentences, align_cfg, missing, style)
+    # Thiếu câu là điểm dừng có chủ đích sau khi đã lưu xong prompt bổ sung.
+    if not missing:
         log.info("Đã đồng bộ %d câu gốc và giữ các bản dịch tương thích.", len(sentences))
-        return []
-    _remember_source(work, sentences, missing)
-    export_manual_prompt(work, root, align_cfg, only_ids=missing, style=style)
-    if stop_on_missing:
+    elif stop_on_missing:
         raise ValueError(f"Đã giữ {len(kept)} câu. Cần dịch {len(missing)} câu thay đổi trong "
                          f"{work / 'manual/missing.txt'}. Thay nội dung reply.txt bằng JSON mới rồi nhập lại.")
     return missing
@@ -1147,6 +1142,12 @@ def export_manual_prompt(work: Path, root: Path, align_cfg: dict | None = None,
         if sync_manual(work, root, align_cfg, style, stop_on_missing=False):
             return work / "manual/missing.txt", work / "manual/reply.txt"
         _remember_source(work, sentences, [])
+    return _write_manual_prompt(work, root, sentences, align_cfg, only_ids, style)
+
+
+def _write_manual_prompt(work: Path, root: Path, sentences: list[dict], align_cfg: dict | None,
+                         only_ids: list[int] | None, style: str | dict | None) -> tuple[Path, Path]:
+    """Dùng lời gốc đã xác thực, không gọi lại bước đồng bộ khi chỉ xuất câu thiếu."""
     saved = pending_translation(work, sentences)
     if saved:
         only_ids = translation_parts.remaining(saved)
@@ -1191,9 +1192,9 @@ def change_translation_session(work: Path, root: Path, body: dict, align_cfg: di
     session = translation_session(work, key)
     if body.get("revision") != session["revision"]:
         raise ValueError("Phần dịch hoặc lời gốc vừa thay đổi. Hãy tải lại trước khi sửa.")
-    if action == "cancel" and session["active"]:
-        translation_parts.replace(work, session["source_id"], session["ids"])
-    else:
+    reply = None
+    cancel = action == "cancel" and session["active"]
+    if not cancel:
         if action == "restore" and key:
             block = session["restore"]
         elif action == "edit" and session["active"]:
@@ -1210,10 +1211,11 @@ def change_translation_session(work: Path, root: Path, body: dict, align_cfg: di
         reply.add(block)
         if reply.duplicates or reply.conflicts:
             raise ValueError("ID trùng hoặc IPA xung đột trong phần dịch.")
+    with translation_transaction.writing(work, group="prompt"):
         translation_parts.replace(work, session["source_id"], session["ids"], reply)
-    prompt, _ = export_manual_prompt(work, root, align_cfg, style=style)
-    if prompt.name != "missing.txt":
-        (work / "manual/missing.txt").unlink(missing_ok=True)
+        prompt, _ = export_manual_prompt(work, root, align_cfg, style=style)
+        if prompt.name != "missing.txt":
+            (work / "manual/missing.txt").unlink(missing_ok=True)
 
 
 def prompt_parts(work: Path, root: Path, align_cfg: dict, style, limit: int) -> list[dict]:
@@ -1365,10 +1367,11 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     source_id = sync.digest(sentences)
     manifest = work / "manual/source.json"
     state = read_optional_json(manifest, {})
-    if state and (state["source"] != source_id or state.get("stale_reply") == sync.digest(raw)):
+    reply_id = sync.digest(raw)
+    if state and (state["source"] != source_id or state.get("stale_reply") == reply_id):
         raise ValueError("Lời gốc đã thay đổi. Hãy tạo lại prompt và dán phản hồi mới.")
     reply = _parse_reply(raw)
-    if (state.get("legacy_reply") == sync.digest(raw) and raw_text is None and not reply_path
+    if (state.get("legacy_reply") == reply_id and raw_text is None and not reply_path
             and (work / "translated.json").is_file()):
         return {"ok": True, "duplicate": True, "total": len(sentences), "translated_path": work / "translated.json",
                 "phonemes_count": 0, "over_budget": []}
@@ -1398,7 +1401,8 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     old = read_optional_json(dst, [])
     kept = {}
     requested = [s["id"] for s in sentences]
-    if old and not sync.matches_source(sentences, old):
+    current = old if sync.matches_source(sentences, old) else []
+    if old and not current:
         kept, pending = sync.match_translations(sentences, old)
         if not pending or pending != state.get("pending") or set(got) - set(pending):
             raise ValueError("Câu gốc đã thay đổi. Hãy tạo lại prompt và chỉ dán các ID yêu cầu.")
@@ -1408,7 +1412,6 @@ def import_manual_reply(work: Path, root: Path, reply_path: Path | None = None, 
     if unbound and confirm_legacy and not confirm_legacy(sentences, got, delivery, phonemes_map):
         raise ValueError("Đã hủy nhập phản hồi cũ. Không thay bản dịch.")
 
-    current = old if sync.matches_source(sentences, old) else []
     staged, missing = translation_parts.collect(work, source_id, requested, reply, current=bool(current))
     if staged.get("duplicate"):
         return {"ok": True, "duplicate": True, "total": len(old), "translated_path": dst,
@@ -1471,8 +1474,8 @@ def _import_report(work, root, sentences, rows, got, phonemes_map, reply, align_
     meta = read_optional_json(work / "meta.json", {})
 
     # So sánh thời lượng dự đoán với khung từng câu và các mốc chuyển cảnh đã biết.
-    from dub.timing import predict_seconds
     from dub.timeline import dynamic_place, find_anchors, plan_speed_fixes
+    from dub.timing import predict_seconds
 
     ac = align_cfg or {}
     rate = float(ac.get("syllables_per_second") or 4.7)
@@ -1555,6 +1558,7 @@ def _length_forecast(sentences: list[dict], got: dict[int, str], syllables: dict
                 "syl_now": n, "delta_syllables": goal - n,
                 "target_syllables": goal, "min_syllables": mn, "max_syllables": mx,
                 "en": s["en"], "vi": got[sid]}
-        items.append(_attach_neighbors(item, ordered_ids, got, sid))
+        items.append(item)
+    _attach_neighbors(items, ordered_ids, got)
     return {"short": [it["id"] for it in items if it["action"] == "expand"],
             "long": [it["id"] for it in items if it["action"] == "shorten"], "items": items}

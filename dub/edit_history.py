@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from dub import sync, translation_transaction
-from dub.utils import read_json, read_optional_json, write_json
+from dub.utils import read_json, read_optional_json, require_json_type, write_json
 
 
 def _folder(work: Path) -> Path:
@@ -56,9 +56,9 @@ def compare(work: Path, key: str = "") -> tuple[dict, dict]:
     else:
         target = read_json(_folder(work) / f"{key}.json")
     sync.validate_rows(target["rows"])
-    if not isinstance(target["ipa"], dict) or not isinstance(target["short"], dict):
-        raise ValueError("Bản sao IPA hoặc lời đọc không hợp lệ.")
-    source = [dict(id=r["id"], text=r["en"], start=r["start"], end=r["end"]) for r in now["rows"]]
+    for field in ("ipa", "short"):
+        require_json_type(target[field], dict, "Bản sao IPA hoặc lời đọc không hợp lệ.")
+    source = [{"id": r["id"], "text": r["en"], "start": r["start"], "end": r["end"]} for r in now["rows"]]
     compatible = sync.matches_source(source, target["rows"])
     changes = []
     if compatible:
@@ -67,15 +67,15 @@ def compare(work: Path, key: str = "") -> tuple[dict, dict]:
             before = effective_text(row, now["short"])
             after = effective_text(prior, target["short"])
             if row != prior or before != after:
-                changes.append(dict(id=sid, current=row["vi"], previous=prior["vi"],
-                                    tone=row.get("delivery", ""), old_tone=prior.get("delivery", ""),
-                                    focus=row.get("emphasis", ""), old_focus=prior.get("emphasis", ""),
-                                    spoken=before, old_spoken=after))
-    ipa = [dict(term=k, current=now["ipa"].get(k), previous=target["ipa"].get(k))
+                changes.append({"id": sid, "current": row["vi"], "previous": prior["vi"],
+                                "tone": row.get("delivery", ""), "old_tone": prior.get("delivery", ""),
+                                "focus": row.get("emphasis", ""), "old_focus": prior.get("emphasis", ""),
+                                "spoken": before, "old_spoken": after})
+    ipa = [{"term": k, "current": now["ipa"].get(k), "previous": target["ipa"].get(k)}
            for k in sorted(now["ipa"].keys() | target["ipa"].keys())
            if now["ipa"].get(k) != target["ipa"].get(k)]
-    return dict(keys=keys, key=key, label=target["label"], compatible=compatible, changes=changes,
-                ipa=ipa, revision=sync.digest([now, target])), target
+    return {"keys": keys, "key": key, "label": target["label"], "compatible": compatible, "changes": changes,
+            "ipa": ipa, "revision": sync.digest([now, target])}, target
 
 
 @contextmanager

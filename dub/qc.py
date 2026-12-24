@@ -12,6 +12,8 @@ gắn cờ `manual_review: true` và tổng hợp vào `work/<id>/qc_report.json
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from dub import fidelity
 from dub.vad import classify_pause
 
@@ -22,6 +24,19 @@ def silence_limit_ms(slot: float, qc: dict) -> float:
     ratio = float(qc.get("excess_silence_slot_ratio", 0.08))
     cap = float(qc.get("max_excess_silence_cap_ms", 900))
     return max(base, min(cap, round(slot * ratio * 1000))) if ratio > 0 else base
+
+
+def build_report(work: Path, timeline: list[dict], spoken: list[dict], index: dict, total: float,
+                 cfg_align: dict, cfg_tts: dict, cfg_prosody: dict | None) -> dict:
+    """Lập cùng báo cáo khi vừa căn xong và khi tính lại từ WAV đã lưu."""
+    from dub.voice_review import review
+
+    qc, pause = cfg_align.get("qc"), cfg_align.get("pause")
+    report = evaluate_timeline(timeline, spoken, tts_index=index, video_duration=total,
+                               cfg_qc=qc if isinstance(qc, dict) else {}, cfg_tts_qc=cfg_tts.get("qc"),
+                               cfg_pause=pause if isinstance(pause, dict) else None)
+    report["voice_review"] = review(work, timeline, spoken, index, cfg_prosody)
+    return report
 
 
 def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: dict | None = None,
@@ -68,7 +83,8 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
 
         start_offset_ms = round(abs(start - orig_start) * 1000)
         end_offset_ms = round(abs(end - orig_end) * 1000)
-        raw_tts_dur = float((idx.get(str(sid)) or {}).get("duration", dur * speed))
+        tts_entry = idx.get(str(sid)) or {}
+        raw_tts_dur = float(tts_entry.get("duration", dur * speed))
         ratio = round(raw_tts_dur / orig_slot, 3) if orig_slot > 0 else 1.0
 
         overlap_ms = 0
@@ -112,47 +128,40 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
         if has_dynamic and not is_anchor and abs(borrowed_sec) >= 0.08:
             borrowed_count += 1
 
-        issues: list[str] = []
-        issue_codes = []
-
-        def flag(code, message):
-            issue_codes.append(code)
-            issues.append(message)
-
+        flags: list[tuple[str, str]] = []
         if overlap_ms > 0:
-            flag("overlap", f"chồng lấn {overlap_ms}ms")
+            flags.append(("overlap", f"chồng lấn {overlap_ms}ms"))
         if speed < min_spd - 5e-4 or speed > max_spd + 5e-4:
             speed_oob_count += 1
-            flag("speed", f"tốc độ x{speed:.2f} ngoài [{min_spd:.2f}, {max_spd:.2f}]")
+            flags.append(("speed", f"tốc độ x{speed:.2f} ngoài [{min_spd:.2f}, {max_spd:.2f}]"))
         # Tại mốc quan trọng (anchor) siết < 200ms; câu nội khối mượn thời gian kiểm theo max_borrow_ms
         if is_anchor:
             worst_anchor_start_ms = max(worst_anchor_start_ms, start_offset_ms)
             if start_offset_ms > max_start_ms:
-                flag("start", f"lệch bắt đầu {start_offset_ms}ms > {int(max_start_ms)}ms")
+                flags.append(("start", f"lệch bắt đầu {start_offset_ms}ms > {int(max_start_ms)}ms"))
         elif start_offset_ms > max_borrow_ms:
-            flag("borrow", f"mượn quá giới hạn {start_offset_ms}ms > {int(max_borrow_ms)}ms")
+            flags.append(("borrow", f"mượn quá giới hạn {start_offset_ms}ms > {int(max_borrow_ms)}ms"))
         # Chỉ đánh lỗi lệch kết thúc tại mốc kết thúc khối/anchor (hoặc mọi câu khi tắt GĐ 6)
         if video_duration and end > video_duration + 0.01:
-            flag("end", f"vượt cuối video {round((end - video_duration) * 1000)}ms")
+            flags.append(("end", f"vượt cuối video {round((end - video_duration) * 1000)}ms"))
         elif is_end_anchor and end > orig_end + max_end_ms / 1000.0:
             over_ms = round((end - orig_end) * 1000)
-            flag("end", f"lệch kết thúc +{over_ms}ms > {int(max_end_ms)}ms")
+            flags.append(("end", f"lệch kết thúc +{over_ms}ms > {int(max_end_ms)}ms"))
         seg_max_excess_ms = silence_limit_ms(orig_slot, qc)
         if excess_silence_ms > seg_max_excess_ms:
-            flag("silence", f"im lặng dư thừa {excess_silence_ms}ms > {int(seg_max_excess_ms)}ms")
+            flags.append(("silence", f"im lặng dư thừa {excess_silence_ms}ms > {int(seg_max_excess_ms)}ms"))
 
-        tts_entry = idx.get(str(sid)) or {}
         seg_cer = tts_entry.get("cer")
         seg_gap = tts_entry.get("max_gap", 0.0)
         if seg_cer is not None and float(seg_cer) > max_cer:
-            flag("cer", f"CER {float(seg_cer):.2f} > {max_cer:.2f}")
+            flags.append(("cer", f"CER {float(seg_cer):.2f} > {max_cer:.2f}"))
         if max_internal_sil > 0 and float(seg_gap) > max_internal_sil:
-            flag("hesitation", f"ngập ngừng giữa câu {float(seg_gap):.2f}s > {max_internal_sil:.2f}s")
+            flags.append(("hesitation", f"ngập ngừng giữa câu {float(seg_gap):.2f}s > {max_internal_sil:.2f}s"))
 
         worst_start_ms = max(worst_start_ms, start_offset_ms)
         worst_end_ms = max(worst_end_ms, end_offset_ms)
         worst_excess_ms = max(worst_excess_ms, excess_silence_ms)
-        passed = not issues
+        passed = not flags
         segments.append({
             "id": sid,
             "ratio": ratio,
@@ -171,19 +180,19 @@ def evaluate_timeline(timeline: list[dict], sentences: list[dict], tts_index: di
             "cer": seg_cer,
             "passed": passed,
             "manual_review": not passed,
-            "issues": issues,
-            "issue_codes": issue_codes,
+            "issues": [message for _, message in flags],
+            "issue_codes": [code for code, _ in flags],
             "actual_sec": round(raw_tts_dur, 4),
             "aligned_sec": round(dur, 4),
         })
 
     total = len(segments)
-    passed_n = sum(1 for seg in segments if seg["passed"])
     flagged_ids = [seg["id"] for seg in segments if seg["manual_review"]]
+    passed_n = total - len(flagged_ids)
     return {
         "total": total,
         "passed": passed_n,
-        "failed": total - passed_n,
+        "failed": len(flagged_ids),
         "pass_rate": round(passed_n / total * 100, 1) if total else 100.0,
         "overlap_count": overlap_count,
         "speed_out_of_range": speed_oob_count,
@@ -217,9 +226,11 @@ def format_qc_summary(report: dict, by_id: dict | None = None, limit: int = 12) 
                  if report.get("dynamic_timeline")
                  else f"lệch đầu max: {report['max_start_offset_ms']}ms")
     lines = [
-        f"QC tự động: đạt {report['passed']}/{report['total']} câu ({report['pass_rate']:.1f}%) | "
-        f"chồng lấn: {report['overlap_count']} | ngoài tốc độ chuẩn: {report['speed_out_of_range']} | "
-        f"{start_lbl} | im lặng dư max: {report['max_excess_silence_ms']}ms."
+        (
+            f"QC tự động: đạt {report['passed']}/{report['total']} câu ({report['pass_rate']:.1f}%) | "
+            f"chồng lấn: {report['overlap_count']} | ngoài tốc độ chuẩn: {report['speed_out_of_range']} | "
+            f"{start_lbl} | im lặng dư max: {report['max_excess_silence_ms']}ms."
+        )
     ]
     checks = report.get("fidelity_issues") or []
     from dub.voice_review import VERSION

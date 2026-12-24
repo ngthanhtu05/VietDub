@@ -1,10 +1,18 @@
+import itertools
+
 import numpy as np
 import pytest
 
 from dub import cli
 from dub.mix import build_voice_track
-from dub.prosody import (analyze_video_prosody, apply_energy_envelope, apply_prosody_dsp,
-                         fast_yin_stats, has_rubberband, transfer_energy_db)
+from dub.prosody import (
+    analyze_video_prosody,
+    apply_energy_envelope,
+    apply_prosody_dsp,
+    fast_yin_stats,
+    has_rubberband,
+    transfer_energy_db,
+)
 from dub.qc import evaluate_timeline, format_qc_summary
 from dub.textnorm import count_syllables_bilingual, normalize_bilingual
 from dub.timeline import dynamic_place, find_anchors
@@ -56,7 +64,7 @@ def test_dynamic_place_forward_and_backward_borrowing_preserves_anchors():
     placed = dynamic_place(sents, durs, total=19.0, cfg=cfg, anchors={1, 3})
 
     # Không chồng lấn ở mọi cặp câu
-    for a, b in zip(placed, placed[1:]):
+    for a, b in itertools.pairwise(placed):
         assert b["start"] >= a["end"] + 0.19
 
     # Mốc anchor (câu 1 và câu 3) giữ cố định tuyệt đối
@@ -76,23 +84,23 @@ def test_dynamic_place_forward_and_backward_borrowing_preserves_anchors():
 
 
 def test_borrow_uses_remaining_speed_margin_before_missing_deadline():
-    rows = [dict(id=i + 1, start=i * 2, end=i * 2 + 2) for i in range(4)]
-    cfg = dict(min_gap=0, min_atempo=1, max_borrow_sec=1.2,
-               qc={"max_borrow_offset_ms": 200, "max_speed": 1.15})
+    rows = [{"id": i + 1, "start": i * 2, "end": i * 2 + 2} for i in range(4)]
+    cfg = {"min_gap": 0, "min_atempo": 1, "max_borrow_sec": 1.2,
+           "qc": {"max_borrow_offset_ms": 200, "max_speed": 1.15}}
     placed = dynamic_place(rows, {1: 2, 2: 2.7, 3: 1, 4: 2}, 8, cfg, anchors={1, 4})
     assert placed[0]["start"] == 0 and placed[3]["start"] == 6
     assert all(abs(p["borrowed_sec"]) <= .2 for p in placed)
-    assert all(a["end"] <= b["start"] for a, b in zip(placed, placed[1:]))
+    assert all(a["end"] <= b["start"] for a, b in itertools.pairwise(placed))
     assert 1 < placed[0]["speed"] <= 1.15 and placed[1]["speed"] == 1.15
     assert placed[2]["speed"] == placed[3]["speed"] == 1
 
 
 def test_borrow_keeps_gaps_and_leaves_impossible_offset_for_qc():
-    rows = [dict(id=i + 1, start=i * 2.2, end=i * 2.2 + 2) for i in range(3)]
-    cfg = dict(min_gap=.2, min_atempo=1, max_borrow_sec=.2, max_speed=1.15)
+    rows = [{"id": i + 1, "start": i * 2.2, "end": i * 2.2 + 2} for i in range(3)]
+    cfg = {"min_gap": .2, "min_atempo": 1, "max_borrow_sec": .2, "max_speed": 1.15}
     for duration, feasible in [(2.7, True), (3.1, False)]:
         placed = dynamic_place(rows, {1: 2, 2: duration, 3: 1}, 6.4, cfg)
-        assert all(a["end"] + .1999 <= b["start"] for a, b in zip(placed, placed[1:]))
+        assert all(a["end"] + .1999 <= b["start"] for a, b in itertools.pairwise(placed))
         assert max(p["speed"] for p in placed) <= 1.15
         assert (placed[-1]["borrowed_sec"] <= .2) == feasible
         if not feasible:
@@ -176,8 +184,8 @@ def test_prosody_yin_f0_energy_and_analyze_video_prosody(tmp_path):
 def test_scene_and_topic_boundaries_reset_prosody_without_remeasuring(tmp_path, monkeypatch):
     from dub import prosody, timeline
 
-    rows = [dict(id=3, start=0, end=1, vi="Nếu vậy,", delivery="continuation"),
-            dict(id=7, start=1.1, end=2.1, vi="mình đi nhé.")]
+    rows = [{"id": 3, "start": 0, "end": 1, "vi": "Nếu vậy,", "delivery": "continuation"},
+            {"id": 7, "start": 1.1, "end": 2.1, "vi": "mình đi nhé."}]
     write_wav(tmp_path / "audio.wav", np.concatenate([_tone(130, 1.1), _tone(210, 1)]), 24000)
     linked = analyze_video_prosody(tmp_path, rows)["segments"]
     assert linked["3"]["linked_to_next"]
@@ -202,7 +210,7 @@ def test_prosody_remeasures_changed_interval_and_audio_source(tmp_path):
     write_json(tmp_path / "vad.json", {"source": "audio.wav"})
 
     def pitch(start):
-        rows = [dict(id=1, start=start, end=start + 1, vi="Xin chào.")]
+        rows = [{"id": 1, "start": start, "end": start + 1, "vi": "Xin chào."}]
         return analyze_video_prosody(tmp_path, rows)["segments"]["1"]["f0_hz"]
 
     assert pitch(0) == pytest.approx(130, abs=2)

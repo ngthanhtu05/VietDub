@@ -1,6 +1,7 @@
 """Gợi nhịp bằng dấu câu cho VieNeu. Không ghi ngược vào lời dịch hay phụ đề."""
 from __future__ import annotations
 
+import itertools
 import re
 
 VERSION = 4
@@ -20,14 +21,14 @@ _PREFIX = re.compile(r"^(?:lưu ý rằng|hãy nhớ rằng|đặc biệt là|đ
                      r"điểm mấu chốt là|nói cách khác|trên thực tế|chẳng hạn như|tóm lại)\b")
 _BREAK = re.compile(r"[,;:!?…]$|[.](?:[”’»\"')]+)?$|^[—–]$")
 _JOIN = re.compile(r"^(?:và|nhưng|hoặc|còn|cũng như|bởi vì|vì thế|nên|do đó|cùng với|cùng những|"
-                   r"điều đó|nhờ vậy|tức là|nghĩa là|ví dụ|chẳng hạn)\b", re.I)
+                   r"điều đó|nhờ vậy|tức là|nghĩa là|ví dụ|chẳng hạn)\b", re.IGNORECASE)
 _PROTECTED = re.compile(
     r'"[^"]*"|“[^”]*”|«[^»]*»|\([^)]*\)|\[[^]]*\]|\x60[^\x60]*\x60|'
     r"\b(?:ý nghĩa|định nghĩa|ngữ nghĩa|l[ýí] do|nguyên do|có nghĩa|đồng nghĩa|"
     r"(?:một|những|các|từng|mỗi|vài|nhiều|hai|ba|bốn|năm|\d+) (?:điều|điểm|điều kiện)|"
     r"(?:chữ|(?:liên|cụm|cả|về|dùng|nhập|viết|là) từ) (?:nhưng|thì|vì|do|mà)|(?:thế|ấy|vậy) nhưng|"
-    r"(?:đối|làm việc|so sánh) với điều kiện|(?:thay|bởi|chỉ|không phải) vì)\b", re.I)
-_TENSE = re.compile(r"thì (?:hiện tại|quá khứ|tương lai|đơn|tiếp diễn|hoàn thành)\b", re.I)
+    r"(?:đối|làm việc|so sánh) với điều kiện|(?:thay|bởi|chỉ|không phải) vì)\b", re.IGNORECASE)
+_TENSE = re.compile(r"thì (?:hiện tại|quá khứ|tương lai|đơn|tiếp diễn|hoàn thành)\b", re.IGNORECASE)
 
 
 def reading_time(row: dict) -> float:
@@ -70,12 +71,12 @@ def phrasing(text: str, seconds: float) -> tuple[str, list[str]]:
         elif i < 6:
             continue
         elif _FOCUS.match(tail):
-            if tail.startswith("mà còn") and not re.search(r"\bkhông (?:chỉ|những)\b", head, re.I):
+            if tail.startswith("mà còn") and not re.search(r"\bkhông (?:chỉ|những)\b", head, re.IGNORECASE):
                 continue
             rank, label = 3, "Nhấn ý tiếp theo"
-        elif tail.startswith("thì ") and re.search(r"\b(?:nếu|khi|hễ|một khi|giả sử)\b[^.!?;]*$", head, re.I):
+        elif tail.startswith("thì ") and re.search(r"\b(?:nếu|khi|hễ|một khi|giả sử)\b[^.!?;]*$", head, re.IGNORECASE):
             rank, label = 3, "Tách điều kiện"
-        elif _CAUSE.match(tail) and not re.search(r"\b(?:thay|chỉ|lý do|là|biết|hiểu|không|bởi|có)$", head, re.I):
+        elif _CAUSE.match(tail) and not re.search(r"\b(?:thay|chỉ|lý do|là|biết|hiểu|không|bởi|có)$", head, re.IGNORECASE):
             rank, label = 2, "Tách vế giải thích"
         elif _PARALLEL.match(tail) and i >= 8 and n - i >= 8:
             rank, label = 1, "Tách hai vế song song"
@@ -120,7 +121,7 @@ def connect(rows: list[dict], segments: dict) -> None:
         seg.pop("flow_next", None)
         seg.pop("flow_previous", None)
     simple = {"neutral", "explain", "continuation"}
-    for left, right in zip(rows, rows[1:]):
+    for left, right in itertools.pairwise(rows):
         a, b = str(left["id"]), str(right["id"])
         first, second = segments[a], segments[b]
         if not same_passage(left, right) or first["delivery"] not in simple or second["delivery"] not in simple:

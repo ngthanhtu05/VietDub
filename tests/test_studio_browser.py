@@ -16,20 +16,24 @@ def studio_browser(tmp_path):
     cfg.write_text("work_dir: work\n", encoding="utf8")
     for vid in ("A", "B"):
         work = tmp_path / "work" / f"video{vid}"
-        write_json(work / "sentences.json", [dict(id=1, start=0, end=2, text="First.")])
-        write_json(work / "translated.json", [dict(id=1, start=0, end=2, en="First.", vi=f"Câu {vid}.")])
+        write_json(work / "sentences.json", [{"id": 1, "start": 0, "end": 2, "text": "First."}])
+        write_json(work / "translated.json", [{"id": 1, "start": 0, "end": 2, "en": "First.", "vi": f"Câu {vid}."}])
 
     def serve(route):
         req = route.request
         url = urlsplit(req.url)
+        headers = {"Content-Type": "application/json"}
+        if "range" in req.headers:
+            headers["Range"] = req.headers["range"]
         try:
             response = client.request(req.method, url.path, params=url.query, content=req.post_data,
-                                      headers={"Content-Type": "application/json"})
+                                      headers=headers)
         except Exception:
             route.abort()
             raise
         route.fulfill(status=response.status_code, body=response.content,
-                      headers={k: v for k, v in response.headers.items() if k.startswith("x-vietdub-")},
+                      headers={k: v for k, v in response.headers.items()
+                               if k.startswith("x-vietdub-") or k in ("accept-ranges", "content-range", "content-length")},
                       content_type=response.headers.get("content-type"))
 
     def open_page(width):
@@ -138,24 +142,202 @@ def edit_ipa(page, text):
     page.locator("#phonemesBox").fill(text)
 
 
+def slider(page, key, value):
+    page.locator("#" + key).evaluate("""(el,v) => {
+        el.value=v;
+        el.dispatchEvent(new Event('input',{bubbles:true}));
+    }""", str(value))
+
+
+@pytest.mark.parametrize("width", [390, 1366])
+def test_settings_round_trip_and_restore_after_line_save(studio_browser, tmp_path, width):
+    work = tmp_path / "work/videoA"
+    saved = {"original_volume": 1.2, "background_volume": 1.73, "weak_background_volume": .47}
+    write_json(work / "project.json", saved)
+    page = studio_browser(width)
+    page.evaluate("switchTab('overview')")
+    values = page.evaluate("readAudioCfg()")
+    assert all(values[k] == val for k, val in saved.items())
+    page.evaluate("saveConfig()")
+    assert read_json(work / "project.json") == saved
+    slider(page, "cfgBgVol", 135)
+    page.locator("#cfgNatural").click()
+    assert page.evaluate("hasUnsavedDrafts()")
+    page.evaluate("openEditor()")
+    page.locator(".vi-edit").fill("Sửa lời, giữ thiết lập.")
+    page.evaluate("saveSentences(false)")
+    assert page.evaluate("readAudioCfg().background_volume") == 1.35
+    assert page.evaluate("byId('cfgNatural').checked")
+    assert read_json(work / "project.json") == saved
+    reopen(page)
+    restore(page)
+    assert page.evaluate("state.tab") == "overview"
+    assert page.evaluate("readAudioCfg().background_volume") == 1.35
+    assert page.evaluate("byId('cfgNatural').checked")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.evaluate("saveConfig()")
+    assert read_json(work / "project.json") == {**saved, "background_volume": 1.35, "natural_reading": True}
+    assert not page.evaluate("hasUnsavedDrafts()")
+
+
+def test_settings_merge_or_ask_across_two_windows_and_reload(studio_browser, tmp_path):
+    a, b = studio_browser(1366), studio_browser(390)
+    path = tmp_path / "work/videoA/project.json"
+    for page in (a, b):
+        page.evaluate("switchTab('overview')")
+    a.locator("#cfgNatural").click()
+    a.evaluate("saveConfig()")
+    slider(b, "cfgBgVol", 80)
+    b.evaluate("saveConfig()")
+    assert read_json(path) == {"natural_reading": True, "background_volume": .8}
+    assert b.evaluate("byId('cfgNatural').checked")
+    a.evaluate("selectProject('videoA')")
+    slider(a, "cfgBgVol", 77)
+    slider(b, "cfgBgVol", 64)
+    a.evaluate("saveConfig()")
+    b.evaluate("saveConfig()")
+    assert b.locator("#configConflicts").is_visible()
+    assert "77%" in b.locator("#configConflicts").inner_text()
+    assert read_json(path)["background_volume"] == .77
+    reopen(b)
+    restore(b)
+    assert b.locator("#configConflicts").is_visible()
+    b.locator("#configConflicts button").first.click()
+    b.evaluate("saveConfig()")
+    assert read_json(path)["background_volume"] == .64
+    slider(a, "cfgBgVol", 35)
+    a.evaluate("saveConfig()")
+    a.locator("#configConflicts button").last.click()
+    assert a.evaluate("readAudioCfg().background_volume") == .64
+    assert not a.evaluate("hasUnsavedDrafts()")
+
+
+def test_config_input_while_saving_and_project_switch(studio_browser, tmp_path):
+    page = studio_browser(390)
+    page.evaluate("switchTab('overview')")
+    slider(page, "cfgBgVol", 82)
+    page.evaluate("""async () => {
+        const pending=saveConfig();
+        byId('cfgBgVol').value=100;
+        byId('cfgBgVol').dispatchEvent(new Event('input'));
+        await pending;
+    }""")
+    assert read_json(tmp_path / "work/videoA/project.json") == {"background_volume": .82}
+    assert page.evaluate("state.configEdits.background_volume") == 1
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.evaluate("chooseProject('videoB')")
+    assert not page.evaluate("hasUnsavedDrafts()")
+    page.evaluate("chooseProject('videoA')")
+    restore(page)
+    assert page.evaluate("state.configEdits.background_volume") == 1
+    page.evaluate("saveConfig()")
+    assert read_json(tmp_path / "work/videoA/project.json") == {"background_volume": 1.0}
+
+
+def test_case_insensitive_ipa_conflict_stays_until_choice(studio_browser, tmp_path):
+    a, b = studio_browser(1366), studio_browser(390)
+    w = tmp_path / "work/videoA"
+    edit_ipa(a, '{"Sample":"sˈæmpəl"}')
+    edit_ipa(b, '{"SAMPLE":"sˈɑːmpəl"}')
+    a.evaluate("savePhonemes()")
+    b.evaluate("savePhonemes()")
+    assert b.locator("#ipaConflicts").is_visible()
+    assert read_json(w / "phonemes.json") == {"Sample": "sˈæmpəl"}
+    reopen(b)
+    restore(b)
+    b.locator("#ipaConflicts button").first.click()
+    b.evaluate("savePhonemes()")
+    assert read_json(w / "phonemes.json") == {"Sample": "sˈɑːmpəl"}
+    for text in ['{"Demo":false}', '{"Demo":null}', '{"Demo":"  "}', '{"Demo":"///"}',
+                 '{"Demo":"x","DEMO":"y"}']:
+        edit_ipa(b, text)
+        b.evaluate("savePhonemes()")
+        assert b.locator("#ipaJsonState").inner_text() == "IPA chưa hợp lệ"
+        assert read_json(w / "phonemes.json") == {"Sample": "sˈɑːmpəl"}
+
+
+@pytest.mark.parametrize("save", [True, False])
+def test_render_explicit_ipa_choice_before_job(studio_browser, tmp_path, save):
+    page = studio_browser(390)
+    work = tmp_path / "work/videoA"
+    page.evaluate("""() => {
+        window.jobsSent=[];
+        const original=window.api;
+        window.api=async (url, opts) => {
+            if(url!=='/api/jobs/run') return original(url,opts);
+            jobsSent.push(JSON.parse(opts.body));
+            return {job_id:'test',project_id:'videoA'};
+        };
+    }""")
+    edit_ipa(page, '{"Demo":"dˈɛmoʊ"}')
+    page.evaluate("openEditor(); saveSentences(true)")
+    assert page.locator("#renderDialog").is_visible()
+    assert "1/1" in page.locator("#renderSummary").inner_text()
+    assert "IPA" in page.locator("#renderPending").inner_text()
+    assert page.evaluate("jobsSent.length") == 0
+    page.locator("#renderDialog .btn-ghost").click()
+    assert page.evaluate("jobsSent.length===0 && state.phonemesDirty")
+    page.evaluate("saveSentences(true)")
+    if save:
+        page.locator("#renderSaveIpa").click()
+        page.wait_for_function("byId('renderDialog').open && !state.phonemesDirty")
+        assert page.evaluate("jobsSent.length") == 0
+        assert read_json(work / "phonemes.json") == {"Demo": "dˈɛmoʊ"}
+    page.locator("#renderProceed").click()
+    page.wait_for_function("jobsSent.length===1")
+    assert page.evaluate("jobsSent") == [{"action": "redo-tts-mix", "source": "videoA"}]
+    if not save:
+        assert page.evaluate("state.phonemesDirty")
+        assert not (work / "phonemes.json").exists()
+
+
+def test_preview_mix_follows_player_then_respects_explicit_start(studio_browser, tmp_path):
+    import numpy as np
+    work = tmp_path / "work/videoA"
+    write_json(work / "meta.json", {"duration": 4})
+    write_json(work / "project.json", {"mode": "thuyet_minh"})
+    for name in ("audio.wav", "vi_voice.wav"):
+        write_wav(work / name, .1 * np.sin(.13 * np.arange(16000 * 4)), 16000)
+    (work / "out").mkdir()
+    run_ffmpeg(["-f", "lavfi", "-i", "color=c=navy:s=320x180:d=4", "-c:v", "libx264", work / "out/dubbed.mp4"])
+    page = studio_browser(390)
+    page.evaluate("switchTab('overview')")
+    page.wait_for_function("video.readyState>=1")
+    assert page.locator("#prevStart").input_value() == "0"
+    page.evaluate("seekTo(2)")
+    assert page.locator("#prevStart").input_value() == "2"
+    page.locator("#prevStart").fill("3")
+    page.evaluate("seekTo(1)")
+    assert page.locator("#prevStart").input_value() == "3"
+    page.locator("#btnPreviewMix").click()
+    page.wait_for_function("!byId('btnPreviewMix').disabled")
+    assert "1 giây" in page.locator("#mixApprox").inner_text()
+    assert "1 giây" in page.locator("#toast").inner_text()
+    page.evaluate("() => { byId('previewAudio').play=()=>Promise.reject(new Error('Lỗi phát')); }")
+    page.evaluate("previewMix()")
+    assert "chưa phát được" in page.locator("#toast").inner_text()
+    page.evaluate("chooseProject('videoB')")
+    assert page.locator("#prevStart").input_value() == "0"
+
+
 def snapshot(work):
     return {p.relative_to(work): p.read_bytes() for p in work.rglob("*") if p.is_file()}
 
 
 def visual_example(work, *, warning=False):
     import numpy as np
-    row = dict(id=1, start=2, end=4, en="Click button 3.", vi="Bấm nút số 3.")
-    write_json(work / "sentences.json", [dict(id=1, start=2, end=4, text=row["en"])])
+    row = {"id": 1, "start": 2, "end": 4, "en": "Click button 3.", "vi": "Bấm nút số 3."}
+    write_json(work / "sentences.json", [{"id": 1, "start": 2, "end": 4, "text": row["en"]}])
     write_json(work / "translated.json", [row])
-    write_json(work / "meta.json", dict(duration=5))
+    write_json(work / "meta.json", {"duration": 5})
     run_ffmpeg(["-f", "lavfi", "-i", "color=c=navy:s=320x180:d=5", "-c:v", "libx264", work / "video.mp4"])
     write_wav(work / "tts/0001.wav", .1 * np.sin(np.arange(24000) * .09), 24000)
-    write_json(work / "timeline.json", [dict(id=1, start=2.45, orig_start=2, orig_end=4, duration=1,
-                                             file="tts/0001.wav", spoken_digest=sync.digest(row["vi"]))])
-    write_json(work / "anchors.json", dict(video_sig=wav_stamp(work / "video.mp4"),
-                                          scene_cfg=timeline.scene_config({}), scene_times=[2.3]))
-    write_json(work / "qc_report.json", dict(total=1, failed=int(warning), passed=int(not warning),
-                                             pass_rate=0 if warning else 100, segments=[dict(id=1, passed=not warning)]))
+    write_json(work / "timeline.json", [{"id": 1, "start": 2.45, "orig_start": 2, "orig_end": 4, "duration": 1,
+                                         "file": "tts/0001.wav", "spoken_digest": sync.digest(row["vi"])}])
+    write_json(work / "anchors.json", {"video_sig": wav_stamp(work / "video.mp4"),
+                                          "scene_cfg": timeline.scene_config({}), "scene_times": [2.3]})
+    write_json(work / "qc_report.json", {"total": 1, "failed": int(warning), "passed": int(not warning),
+                                         "pass_rate": 0 if warning else 100, "segments": [{"id": 1, "passed": not warning}]})
 
 
 @pytest.mark.parametrize("width", [390, 1366])
@@ -245,8 +427,8 @@ def test_visual_availability_across_studio_steps(studio_browser, tmp_path, width
     (work / "out/dubbed.mp4").write_bytes((work / "video.mp4").read_bytes())
     for warning in (True, False):
         if not warning:
-            write_json(work / "qc_report.json", dict(total=1, failed=0, passed=1, pass_rate=100,
-                                                     segments=[dict(id=1, passed=True)]))
+            write_json(work / "qc_report.json", {"total": 1, "failed": 0, "passed": 1, "pass_rate": 100,
+                                                 "segments": [{"id": 1, "passed": True}]})
         page.evaluate("selectProject('videoA')")
         assert page.evaluate("projectStep(state.proj)") == 6
         assert page.locator("#cnt-flagged").text_content() == str(int(warning))
@@ -361,7 +543,7 @@ def test_wrong_source_is_copy_only_and_cannot_save_after_other_window_changed_so
     page = studio_browser(1366)
     page.locator(".vi-edit").fill("Giữ lại để sao chép.")
     edit_ipa(page, '{"Demo":"dˈɛmoʊ"}')
-    write_json(work / "sentences.json", [dict(id=1, start=0, end=2, text="Different.")])
+    write_json(work / "sentences.json", [{"id": 1, "start": 0, "end": 2, "text": "Different."}])
     before = snapshot(work)
     page.evaluate("saveSentences(false)")
     page.evaluate("savePhonemes()")
@@ -582,3 +764,68 @@ def test_active_draft_discard_does_not_discard_other_edits(studio_browser, tmp_p
     assert page.locator(".vi-edit").input_value() == "Câu A."
     assert page.locator("#draftBar").is_hidden()
     assert snapshot(tmp_path / "work/videoA") == before
+
+
+@pytest.mark.parametrize("width", [390, 1366])
+def test_studio_recovers_interrupted_project_from_sidebar(studio_browser, tmp_path, width):
+    from dub import translation_transaction
+
+    work_b = tmp_path / "work/videoB"
+    original = read_json(work_b / "translated.json")
+    backup = work_b / ".translation-999"
+    backup.mkdir()
+    saved_tr = backup / "translated.json"
+    saved_tr.write_bytes((work_b / "translated.json").read_bytes())
+    stamp = (work_b / "translated.json").stat().st_mtime_ns
+    previous = {name: None for name in translation_transaction._EDIT_FILES}
+    previous["translated.json"] = stamp
+    write_json(work_b / "translated.json", [{"id": 1, "start": 0.0, "end": 2.0, "en": "Beta.", "vi": "Hỏng."}])
+    write_json(work_b / translation_transaction.JOURNAL, {
+        "key": 999, "previous": previous, "edit_only": True, "group": "edit",
+    })
+
+    page = studio_browser(width)
+    if width < 1190:
+        page.locator("#libraryToggle").click()
+    item = page.locator('.proj-item[data-vid="videoB"]')
+    assert "Cần phục hồi" in item.inner_text()
+    page.once("dialog", lambda d: d.accept())
+    item.locator(".proj-select").click()
+    page.wait_for_function("state.curId === 'videoB'")
+    if width < 1190:
+        assert not page.evaluate("document.body.classList.contains('show-library')")
+    assert not (work_b / translation_transaction.JOURNAL).exists()
+    assert read_json(work_b / "translated.json") == original
+
+
+def test_delete_current_project_clears_all_drafts_and_storage(studio_browser, tmp_path):
+    page = studio_browser(1366)
+    page.locator(".vi-edit").fill("Nháp trước khi xóa.")
+    page.locator('[data-tab="overview"]').click()
+    page.locator("#cfgNatural").check()
+    assert page.evaluate("Object.keys(localStorage).some(k => k.startsWith(draftPrefix))")
+    page.locator('.proj-item[data-vid="videoA"] .proj-del-btn').click(force=True)
+    page.locator("#btnConfirmDelete").click()
+    page.wait_for_function("state.curId === 'videoB'")
+    assert not (tmp_path / "work/videoA").exists()
+    assert page.evaluate("!hasUnsavedDrafts()")
+    assert page.evaluate("!Object.keys(localStorage).some(k => k.startsWith(draftPrefix))")
+
+
+def test_insert_multiple_empty_ipa_terms_keeps_editing_smooth(studio_browser, tmp_path):
+    write_json(tmp_path / "work/videoA/terms_audit.json", {
+        "total_terms": 2, "flagged": 2, "preview_path": None,
+        "items": [
+            {"term": "FooBar", "forms": ["FooBar"], "count": 1, "sids": [1], "g2p_keys": [], "ipas": [], "in_dict": False, "flags": ["bị Việt hóa"]},
+            {"term": "BazQux", "forms": ["BazQux"], "count": 1, "sids": [1], "g2p_keys": [], "ipas": [], "in_dict": False, "flags": ["bị Việt hóa"]},
+        ],
+    })
+    page = studio_browser(1366)
+    page.locator('[data-tab="manual"]').click()
+    assert page.locator("#ipaPanel").evaluate("el => el.open")
+    buttons = page.locator("#termsBody button")
+    buttons.nth(0).click()
+    buttons.nth(1).click()
+    raw = page.locator("#phonemesBox").input_value()
+    assert '"FooBar": ""' in raw and '"BazQux": ""' in raw
+    assert "IPA chưa hợp lệ" in page.locator("#ipaJsonState").inner_text()

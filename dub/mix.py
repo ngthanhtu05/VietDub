@@ -12,10 +12,23 @@ from pathlib import Path
 
 import numpy as np
 
-from dub.exports import commit_media as _commit_mp4  # giữ tương thích với mã gọi cũ
+from dub import exports
 from dub.subtitles import write_srt
-from dub.utils import decode_audio, ffmpeg_exe, log, read_json, read_optional_json, read_wav, rms_db, run_ffmpeg, soft_limit, write_wav
+from dub.utils import (
+    decode_audio,
+    ffmpeg_exe,
+    file_stamp,
+    log,
+    read_json,
+    read_optional_json,
+    read_wav,
+    rms_db,
+    run_ffmpeg,
+    soft_limit,
+    write_wav,
+)
 
+_commit_mp4 = exports.commit_media  # Giữ tương thích với mã gọi cũ.
 VOICE_SR = 48000
 # Mức nền phòng khi video không có nhạc rõ; xuất MP4, nghe thử và thanh trượt Web dùng chung giá trị này
 WEAK_BACKGROUND_VOLUME = 0.45
@@ -47,7 +60,7 @@ def build_voice_track(work: Path, timeline: list[dict], total: float, sr: int = 
             ramp = np.linspace(0.0, 1.0, nf, dtype=np.float32)
             wav[:nf] *= ramp
             wav[-nf:] *= ramp[::-1]
-        i = int(round(t["start"] * sr))
+        i = round(t["start"] * sr)
         if i >= track.size:
             continue
         seg = wav[: track.size - i]
@@ -127,10 +140,10 @@ def measure_loudnorm(wav_path: Path, target_lufs: float = -16.0, tp: float = -1.
     """Pass 1 của FFmpeg loudnorm: đo integrated loudness để Pass 2 dùng linear=true (giữ nguyên dải động GĐ 7)."""
     af = f"highpass=f=75,loudnorm=I={target_lufs}:TP={tp}:LRA={lra}:print_format=json"
     cmd = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(wav_path), "-af", af, "-f", "null", "-"]
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         return None
-    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", res.stderr, re.S)
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", res.stderr, re.DOTALL)
     if not m:
         return None
     try:
@@ -144,7 +157,7 @@ def measure_loudnorm(wav_path: Path, target_lufs: float = -16.0, tp: float = -1.
 
 
 def _loudnorm_settings(cfg: dict) -> dict:
-    return dict(target_lufs=float(cfg.get("voice_lufs", -16)), tp=-1.5, lra=11.0, highpass=75)
+    return {"target_lufs": float(cfg.get("voice_lufs", -16)), "tp": -1.5, "lra": 11.0, "highpass": 75}
 
 
 @lru_cache(maxsize=16)
@@ -154,22 +167,20 @@ def _measure_preview(path: Path, size: int, modified_ns: int, target: float) -> 
 
 def preview_loudnorm(work: Path, cfg: dict) -> dict | None:
     """Ưu tiên số đo đã công bố cùng giọng. Bản cũ chỉ đo lại khi WAV hoặc đích đổi."""
-    from dub import exports
-
     if not cfg.get("loudnorm_two_pass", True):
         return None
     path = work / exports.VOICE
-    st = path.stat()
+    stamp = file_stamp(path)
     data = exports.record(work)
     saved = data.get("loudnorm")
     settings = _loudnorm_settings(cfg)
     if (isinstance(saved, dict) and saved.get("settings") == settings
-            and data["signatures"].get(exports.VOICE) == [st.st_size, st.st_mtime_ns]):
+            and data["signatures"].get(exports.VOICE) == stamp):
         values = saved.get("values")
         if isinstance(values, dict) and all(
                 type(values.get(k)) in (int, float) and math.isfinite(values[k]) for k in _LOUDNORM_FIELDS):
             return values
-    return _measure_preview(path.resolve(), st.st_size, st.st_mtime_ns, settings["target_lufs"])
+    return _measure_preview(path.resolve(), *stamp, settings["target_lufs"])
 
 
 def build_mix_filter(cfg: dict, mode: str, bg_vol_override: float | None = None,
@@ -250,8 +261,7 @@ def background_level(bg_path: Path, cfg: dict) -> tuple[float | None, dict]:
     target_db = float(cfg.get("background_target_db", -24.0))
     min_active = float(cfg.get("background_min_active_db", -34.0))
     duck = bool(cfg.get("duck_background", True))
-    st = bg_path.stat()
-    bg_rms, ambient = _background_stats(bg_path.resolve(), st.st_size, st.st_mtime_ns, min_active, duck)
+    bg_rms, ambient = _background_stats(bg_path.resolve(), *file_stamp(bg_path), min_active, duck)
     gain = auto_bg_gain(bg_rms, target_db=target_db, min_active_db=min_active)
     bg_vol = float(cfg.get("background_volume", 1.0)) * gain
     if ambient:
@@ -267,13 +277,11 @@ def background_level(bg_path: Path, cfg: dict) -> tuple[float | None, dict]:
 
 
 def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> dict[str, Path]:
-    from dub import exports
-
     exports.recover(work)
     with tempfile.TemporaryDirectory(dir=work, prefix=".mix-") as folder:
         out = Path(folder)
         measured = _render(work, out, cfg, mode, cfg_prosody)
-        loudnorm = dict(settings=_loudnorm_settings(cfg), values=measured) if measured else None
+        loudnorm = {"settings": _loudnorm_settings(cfg), "values": measured} if measured else None
         paths = exports.publish(work, out, mode == "long_tieng" and cfg.get("export_background", True),
                                 loudnorm=loudnorm)
     log.info("Xong: %s", paths[exports.VIDEO])
@@ -281,8 +289,8 @@ def run(work: Path, cfg: dict, mode: str, cfg_prosody: dict | None = None) -> di
 
 
 def _render(work: Path, out: Path, cfg: dict, mode: str, cfg_prosody: dict | None) -> dict | None:
-    from dub.tts import effective_text
     from dub.sync import validate_timeline
+    from dub.tts import effective_text
 
     meta = read_json(work / "meta.json")
     total = float(meta["duration"])

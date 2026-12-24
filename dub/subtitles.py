@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import itertools
 import math
 import re
 from pathlib import Path
@@ -93,7 +94,7 @@ def cues_to_asr(cues: list[dict], duration: float, language: str = "en", source:
 
 
 def srt_time(sec: float) -> str:
-    ms = max(0, int(round(sec * 1000)))
+    ms = max(0, round(sec * 1000))
     h, ms = divmod(ms, 3_600_000)
     m, ms = divmod(ms, 60_000)
     s, ms = divmod(ms, 1000)
@@ -350,7 +351,7 @@ def _bilingual_bounds(start: float, end: float, speech_end: float, sizes: list[l
     if shortage:
         # Dòng nào vốn đọc kịp tại mốc Việt thì vẫn được dành đủ thời gian.
         floors = minimum.copy()
-        for i, (a, b) in enumerate(zip(marks, marks[1:])):
+        for i, (a, b) in enumerate(itertools.pairwise(marks)):
             for language in sizes:
                 required = _read_ms(language[i])
                 if required <= b - a:
@@ -362,7 +363,7 @@ def _bilingual_bounds(start: float, end: float, speech_end: float, sizes: list[l
     for i, length in enumerate(need[:-1], 1):
         left -= length
         marks[i] = min(marks[-1] - left, max(marks[i], marks[i-1] + length))
-    durations = [b - a for a, b in zip(marks, marks[1:])]
+    durations = [b - a for a, b in itertools.pairwise(marks)]
     fast = [sum(_read_ms(size) > ms for size, ms in zip(lang, durations)) for lang in [*sizes, longest]]
     peak = max(1000 * size / ms for size, ms in zip(longest, durations))
     bounds = [start, *(t / 1000 for t in marks[1:-1]), end]
@@ -462,7 +463,7 @@ def _plan_cues(start: float, end: float, speech_end: float | None, token_lists: 
     # Chỉ thêm một khung nếu còn đủ thời gian nói và thực sự bớt chỗ cắt xấu.
     def broken_phrases(plan):
         return sum(_break_cost([left[-1], right[0]], 0) >= _CUT_PHRASE
-                   for chunks in plan for left, right in zip(chunks, chunks[1:]))
+                   for chunks in plan for left, right in itertools.pairwise(chunks))
 
     if 1 < n < limit and (broken := broken_phrases(parts)):
         alternative = [_partition(t, n + 1, max_chars, max_lines) for t in token_lists]

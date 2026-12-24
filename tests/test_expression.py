@@ -7,7 +7,10 @@ from dub.utils import read_json, read_wav, write_json, write_wav
 
 
 def phones(text, dictionary):
-    from vieneu_utils.phonemize_text import normalize_to_chunks_v3_with_gaps, phonemize_text_with_emotions
+    from vieneu_utils.phonemize_text import (
+        normalize_to_chunks_v3_with_gaps,
+        phonemize_text_with_emotions,
+    )
 
     normalized = tts.voice_text(tts.normalize_bilingual(text), dictionary)
     batch, local = bilingual.prepare([normalized], dictionary)
@@ -55,7 +58,7 @@ def test_bilingual_does_not_change_homographs_or_leak_batch_tokens(tmp_path):
 
 
 def test_longest_ipa_wins_and_only_used_cache_changes(tmp_path):
-    rows = [dict(id=n,vi=text) for n,text in enumerate(
+    rows = [{"id": n,"vi": text} for n,text in enumerate(
         ["MongoDB.", "MongoDBAtlas.", "Tôi dùng API.", "Ai vậy?", "mongodbatlas."],1)]
     write_json(tmp_path / "translated.json",rows)
     local = {"MongoDB":"mˈɛŋɡoʊ", "API":"ˈeɪ pˈiː ˈaɪ"}
@@ -111,7 +114,7 @@ def test_align_focus_keeps_raw_uses_cached_timing_and_removes_old_effect(tmp_pat
         calls.append(path)
         return [["Không",0,.2,.9],["cần",.2,.4,.8],["sửa",.4,.6,.9],["lại",.6,.9,.8]]
     monkeypatch.setattr(emphasis.Locator,"words",words)
-    row = dict(id=1,vi="Không cần sửa lại.",emphasis="Không cần")
+    row = {"id": 1,"vi": "Không cần sửa lại.","emphasis": "Không cần"}
     bases, state = emphasis.render(tmp_path,[row],{}, {})
     assert state[1]["applied"] and bases[1].parent == tmp_path/"tts_fit"
     first = bases[1].read_bytes()
@@ -128,10 +131,10 @@ def test_align_focus_keeps_raw_uses_cached_timing_and_removes_old_effect(tmp_pat
 
 def test_preview_exposes_ipa_and_pending_focus_without_writes(tmp_path):
     from dub import sync
-    rows = [dict(id=4,start=0,end=4,en="No need for JSON.",vi="Bạn không cần dùng JSON.")]
+    rows = [{"id": 4,"start": 0,"end": 4,"en": "No need for JSON.","vi": "Bạn không cần dùng JSON."}]
     write_json(tmp_path/"translated.json",rows)
     cfg = cli.load_config(cli.ROOT/"config.yaml",None)
-    body = dict(revision=sync.digest(rows),id=4,kind="text",focuses={"4":"không cần"})
+    body = {"revision": sync.digest(rows),"id": 4,"kind": "text","focuses": {"4":"không cần"}}
     line = preview.VoicePreview().render(tmp_path,cli.ROOT,cfg,body)["lines"][0]
     assert line["emphasis"] == "không cần" and line["ipa"]["JSON"]=="dʒˈeɪsən"
     assert "vdbph" not in line["tts"] and read_json(tmp_path/"translated.json")==rows

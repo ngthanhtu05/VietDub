@@ -186,7 +186,7 @@ Khi có nhiều mốc thời lượng viết tắt dễ nhầm, đề nghị ng�
 
 ## D024 · Giữ nháp biên tập trong trình duyệt và khôi phục theo lựa chọn
 
-**2026-12-23 · `1896660` · Mở rộng đợt 5 · bổ sung D007, thay thế phần lưu nháp trên trang của D020 · [kiểm thử Chrome](tests/test_studio_browser.py) và [kiểm thử API](tests/test_editor_tools.py)**
+**2026-12-23 · `1896660` · Mở rộng đợt 5 · bổ sung D007, thay thế phần lưu nháp trên trang của D020 · D028 mở rộng phạm vi nháp sang Phòng thu · [kiểm thử Chrome](tests/test_studio_browser.py) và [kiểm thử API](tests/test_editor_tools.py)**
 
 Mở lại trang từng làm mất nháp dù đổi tab vẫn giữ được. [Studio](dub/web_ui.html) lưu ngay vào `localStorage` để có thể mở lại sau khi đóng trình duyệt. Mỗi lần mở trình biên tập dùng khóa riêng để hai cửa sổ không ghi đè nháp của nhau. Mã thư mục tách các dự án trùng tên video. Đổi địa chỉ Studio, hồ sơ trình duyệt hoặc di chuyển thư mục có thể khiến nháp cũ không còn hiển thị.
 
@@ -217,3 +217,61 @@ Các câu 3–5 của mẫu SO bắt đầu muộn 136, 454 và 713 ms. Cả ba 
 [Bộ gợi ý](dub/visual_review.py) dùng 400 ms cho số liệu hoặc thao tác, 150 ms khi hai đầu câu ở hai cảnh khác nhau. Trừ lặng đầu câu gốc khi xét độ muộn. Với ít nhất ba câu số dài tối đa 3 giây mỗi câu, xét độ lệch cùng chiều tăng dần từ ít nhất 80 ms, tăng tổng cộng ít nhất 250 ms và kết thúc từ 400 ms. Ngắt dãy khi đổi cảnh, đổi vai, gặp mốc ghim, nghỉ chuyển ý hoặc cách câu trước hơn 600 ms. Các ngưỡng phục vụ biên tập và có thể bỏ sót hoặc báo nhầm.
 
 [Đoạn xem](dub/preview.py) lấy hình nguồn và WAV đã căn vì người dùng có thể đang chờ sửa trước lần trộn đầu hoặc chỉ còn MP4 cũ. Kiểm tra phiên, mốc và tệp âm thanh dưới khóa. Giới hạn 30 giây, ưu tiên câu được chọn. Khi lời vượt cuối video chỉ xem phần còn hình. Đổi lại, mỗi lần xem cần thời gian ghép tạm và giữ khóa dự án trong lúc ghép. Không đưa mốc tự đặt hoặc gợi ý vào WAV, phụ đề, QC, yêu cầu ③ hay chữ ký dựng.
+
+## D027 · Phục hồi lời gốc và phiên dịch cùng prompt
+
+**2026-12-23 · Đợt 8 · bổ sung D005, D012 và D020 · [kiểm thử lời gốc](tests/test_manual_reviews.py) và [phiên dịch](tests/test_translation_parts.py)**
+
+Khi không thay được `sentences.json` sau khi đã ghi dấu sửa tay, lời cũ từng mất trạng thái bảo vệ. Khi không thay được `missing.txt`, danh sách câu đã nhận từng thay đổi dù Studio báo lỗi. Mỗi thao tác phải khôi phục được cả bộ dữ liệu về trước lần ghi, kể cả khi bị ngắt giữa chừng.
+
+Mở rộng [nhật ký nhập dịch](dub/translation_transaction.py) cho lượt ①, sửa tay lời gốc và quản lý phần dịch. Giữ danh sách tệp của nhật ký cũ. Trong cùng thao tác dưới khóa dự án, những hàm cần đồng bộ thêm chỉ dùng lại giao dịch ngoài khi danh sách tệp đã bao phủ mọi đầu ra. Việc sao lưu tạm tốn thêm dung lượng cho các tệp biên tập nhưng giữ được bản trước, dấu duyệt và mã phiên khớp nhau. Bản sao chủ động trước khi thay cấu trúc vẫn độc lập với nhật ký.
+
+## D028 · Giữ thay đổi theo từng thiết lập và đối chiếu tên IPA
+
+**2026-12-23 · Đợt 8 · bổ sung D002, D007, mở rộng phạm vi nháp của D024 · [kiểm thử Studio](tests/test_studio_browser.py)**
+
+Hai cửa sổ từng ghi đè thiết lập khác nhau vì cùng gửi toàn bộ biểu mẫu. Thanh trượt cũng có thể tự làm tròn giá trị chưa chỉnh. Lưu riêng các trường đã đổi theo video, đối chiếu phiên bản cấu hình hiệu lực dưới khóa và ghép lại từng trường sau khi tải lại. Lưu bộ thiết lập gốc và phần chỉnh trong kho nháp hiện có. Bản nháp cũ vẫn đọc được. Cấu hình chung vẫn chỉ thay khi chọn đặt mặc định.
+
+Tên IPA khác hoa thường có thể trỏ tới cùng một mục khi nạp giọng. Khi ghép nháp, so tên sau khi bỏ khoảng trắng hai đầu và chuyển về chữ thường, giữ tên hiển thị. Không chuyển giá trị JSON sai kiểu sang chuỗi hoặc bỏ qua âm rỗng khi lưu. Chỉ chấp nhận bảng rỗng rõ ràng. Trước khi dựng, người biên tập chọn lưu IPA để xem lại dự báo hoặc dùng bản đã lưu. Dự báo theo khóa WAV và trạng thái từng khâu chỉ giúp ước lượng công việc, không thay kiểm tra của CLI.
+
+## D029 · Kiểm tra đoạn nghe trước khi thay tệp
+
+**2026-12-23 · Đợt 8 · bổ sung D018 · [kiểm thử âm thanh](tests/test_web.py)**
+
+Với nguồn dài 4 giây và mốc 15 giây, FFmpeg có thể trả mã 0 nhưng chỉ tạo tệp MP3 không giải mã được. Chọn mốc theo trình phát hoặc mốc nhập tay, chặn mốc nằm ngoài WAV và giới hạn theo phần còn lại. Giải mã tệp tạm để lấy thời lượng trước khi thay đoạn cũ. Thêm một lượt đọc đoạn ngắn để phát hiện tệp rỗng hoặc hỏng. Giữ nguyên mức trộn và phép đo âm lượng toàn bài.
+
+## D030 · Giữ lời gốc khi chuyển sang lồng tiếng, chuẩn hóa mã tệp và phục hồi trên Studio
+
+**2026-12-23 · bổ sung D005, D012 và D027 · [kiểm thử chuyển chế độ](tests/test_export_state.py), [bảo toàn](tests/test_project_safety.py) và [Chrome](tests/test_studio_browser.py)**
+
+Khi dự án bắt đầu ở chế độ `thuyet_minh` rồi chuyển sang `long_tieng`, khâu `separate` tạo mới `stems/vocals.wav` từng tự làm vô hiệu dấu vân tay `asr`, kéo theo chạy lại Whisper và chia lại câu (không sao lưu nếu chưa duyệt lượt ①), làm hỏng khớp với bản dịch đang có. Trong [CLI](dub/cli.py), `_asr_ran_on_audio` và `_vad_source` giữ nguyên `asr`, `segment`, `tts`, `align` đã hoàn thành trên `audio.wav` để lần chạy chỉ tách nhạc nền và trộn lại; chỉ chuyển ASR sang `stems/vocals.wav` khi chạy mới hoặc người dùng chủ động `--redo asr`. Mọi lần `segment` chuẩn bị ghi đè `sentences.json` khi đã có `translated.json` đều sao lưu bằng `backup_edits`.
+
+Trong [download.py](dub/download.py), `slug` bỏ `-`/`_` ở hai đầu và thêm tiền tố `v_` nếu chỉ còn một ký tự, cùng kiểm tra lại ở `_project_work` để CLI không tạo mã dự án bị Studio ẩn hoặc chặn. Khi tiến trình bị dừng đột ngột và còn nhật ký `pending_translation_import.json` hay `.import-backup/pending.json`, giữ `GET /api/project/{vid}` chỉ đọc (HTTP 400) và bổ sung `POST /api/project/{vid}/recover` (dưới `work_lock`) cùng xác nhận trên [Studio](dub/web_ui.html) để người dùng phục hồi trực tiếp mà không phải chuyển sang CLI. Tạo lại prompt qua API và CLI cùng bọc giao dịch nhóm `prompt` trước khi ghi phong cách riêng.
+
+## D031 · Xác nhận phiên nguồn cùng prompt bổ sung trước khi dừng
+
+**2026-12-24 · `8c9c3e9` · bổ sung D027 và D030 · [kiểm thử đồng bộ](tests/test_translation_parts.py)**
+
+Khi chạy tiếp bằng CLI sau khi lời gốc đổi, lỗi tạo `missing.txt` từng để lại `manual/source.json` và `timing_plan.json` của phiên mới. [sync_manual](dub/translate.py) dùng giao dịch `prompt` cho cả nhánh thiếu câu. Chỉ báo dừng để chờ dịch sau khi ghi xong. Như vậy lỗi ghi sẽ khôi phục phiên trước, còn thao tác dừng đúng quy trình vẫn giữ prompt mới. Dự án đã khớp lời gốc vẫn bỏ qua bước sao lưu này.
+
+## D032 · Loại độ lệch một chiều của tín hiệu gốc khi tách bằng Demucs
+
+**2026-12-24 · `8c9c3e9` · bổ sung D005 và D030 · [kiểm thử hai kênh](tests/test_dubbing_quality.py)**
+
+Ở mẫu YouTube dài 19 giây, trung bình tín hiệu gốc là −0,0387. Cộng giá trị đó vào từng nguồn khiến phần nền gộp từ ba nguồn có trung bình −0,1159. Bộ trộn đã lọc DC, nhưng Silero VAD và phân tích ngữ điệu đọc WAV giọng trước khi trộn. VAD chỉ tìm được hai vùng thoại, bỏ sót các khoảng ngập ngừng nghe rõ ở câu giữa.
+
+[Khâu tách](dub/separate.py) chỉ nhân lại độ lệch chuẩn, giữ nguyên cấu hình mô hình, mức trộn và tệp gốc. Trên cùng đầu vào, trung bình WAV giọng giảm về −0,00018 và nền về 0,00025. VAD xác định chín vùng thoại, gồm các khoảng nghỉ giữa câu tổng cộng 1,52 giây. Kết quả nhận dạng tự động có thể đổi khi đầu vào đổi và vẫn cần duyệt.
+
+Giữ dấu cấu hình `separate` để việc nâng cấp không tự tách lại và làm thay đổi lời của dự án cũ. Bản mới áp dụng khi tạo hai WAV lần đầu hoặc chạy `--redo separate`. Dấu tệp của hai WAV mới làm các khâu phụ thuộc kiểm tra lại như trước. Xem [sổ tay](so-tay.md#chạy-lại-an-toàn).
+
+## D033 · Rà khoảng trống giữa từ khi bộ lọc giọng bỏ sót lời
+
+**2026-12-24 · `8c9c3e9` · bổ sung D005 và D032 · [kiểm thử nhận dạng](tests/test_pipeline_integrity.py) và [khoảng nghỉ](tests/test_segment.py)**
+
+Trên phim có dàn nhạc và hợp xướng dài 562,57 giây, hai từ cùng đoạn Whisper cách nhau hơn 210 giây. Khoảng này chứa cả đoạn hội thoại dài hơn một phút. Bỏ bộ lọc giọng cho toàn phim tạo ra nhiều tiếng gọi lặp và lời giả. Một khoảng VAD dài 210,576 giây còn bị gán cho hai câu chỉ cách nhau 72,5 giây.
+
+Khi có giọng đã tách, chỉ thử lại nếu Whisper không nhận được từ nào trong ít nhất 8 giây. Dùng độ lệch chuẩn tối thiểu 0,02 cho từng khung 100 ms, gom tín hiệu cách nhau tối đa hai giây, cần ít nhất 20 khung có tiếng. Chia cụm dài gần chỗ nghỉ và thêm đệm tối đa 0,55 giây mỗi phía trong khoảng trống. Ưu tiên cụm nhiều tiếng nhất trong số lượt thử còn lại. Mỗi đoạn chạy riêng không dùng ngữ cảnh trước và không lọc VAD.
+
+Chỉ ghép kết quả có mốc hợp lệ, không chồng, có ít nhất ba từ khác nhau, độ tin cậy trung bình từ 0,70, mật độ tối đa tám từ mỗi giây và không lặp cùng một cụm quá mức. Mốc gốc và từ nhận thêm được lưu riêng. Báo người biên tập nghe lại cả những đoạn không đủ căn cứ. Rà thêm mất thời gian và vẫn có thể bỏ sót câu ngắn hoặc nhầm nhạc thành lời. Giữ kiểm tra khoảng lặng bằng trung điểm nhưng chỉ nhận toàn bộ độ dài khi hai mép không vượt ranh giới từ quá 250 ms mỗi phía.
+
+Không đổi khóa cấu hình mặc định để tránh tự chia lại dự án đã làm. Dự án mới hoặc lần chủ động nhận dạng lại sẽ dùng cách rà này. Tệp cũ thiếu `gap_reviews` vẫn đọc được. Giữ nguyên các điều kiện dừng QC.

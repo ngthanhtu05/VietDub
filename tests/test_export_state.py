@@ -42,8 +42,8 @@ def snapshot(work):
 def test_preview_uses_export_measurement_and_rechecks_voice(tmp_path, monkeypatch):
     incoming = tmp_path / "incoming"
     bundle(incoming)
-    values = dict(input_i=-21., input_tp=-10., input_lra=2., input_thresh=-31., target_offset=0.)
-    saved = dict(settings=mix._loudnorm_settings({}), values=values)
+    values = {"input_i": -21., "input_tp": -10., "input_lra": 2., "input_thresh": -31., "target_offset": 0.}
+    saved = {"settings": mix._loudnorm_settings({}), "values": values}
     exports.publish(tmp_path, incoming, True, loudnorm=saved)
     calls = []
     monkeypatch.setattr(mix, "measure_loudnorm", lambda path, target: calls.append(target) or values)
@@ -93,10 +93,10 @@ def project(tmp_path, monkeypatch):
                 "-f", "lavfi", "-i", "sine=duration=4", "-c:v", "libx264", "-c:a", "aac", w / "video.mp4"])
     write_wav(w / "audio.wav", tone(4), 48000)
     write_json(w / "meta.json", {"duration": 4, "title": "Demo"})
-    rows = [dict(id=1, start=0, end=1.4, en="Hello Carbon.", vi="Chào Carbon."),
-            dict(id=2, start=2, end=3.4, en="Thank you.", vi="Cảm ơn bạn.")]
+    rows = [{"id": 1, "start": 0, "end": 1.4, "en": "Hello Carbon.", "vi": "Chào Carbon."},
+            {"id": 2, "start": 2, "end": 3.4, "en": "Thank you.", "vi": "Cảm ơn bạn."}]
     write_json(w / "asr.json", {})
-    write_json(w / "sentences.json", [dict(id=r["id"], start=r["start"], end=r["end"], text=r["en"]) for r in rows])
+    write_json(w / "sentences.json", [{"id": r["id"], "start": r["start"], "end": r["end"], "text": r["en"]} for r in rows])
     write_json(w / "translated.json", rows)
     stages = cli.build_stages(w.name, w, cli.load_config(cfg, None))
     write_json(w / "stages.json", {s.name: cli._stamp(s, w.parent) for s in stages[:4] if s.enabled})
@@ -132,7 +132,7 @@ def info(client):
 
 @pytest.mark.parametrize("dynamic", [False, True])
 def test_overflow_keeps_qc_visible_and_blocks_mix(project, monkeypatch, dynamic):
-    w, cfg, run, _, client = project
+    w, _cfg, run, _, client = project
     url = "/api/project/demo"
     before = (w / "out/dubbed.mp4").read_bytes()
 
@@ -258,7 +258,7 @@ def test_previous_index_checks_audio_replaced_after_qc(project):
 
 
 def test_old_timing_dependencies_reuse_verified_audio_only(project):
-    w, cfg, run, calls, client = project
+    w, _cfg, run, calls, client = project
     path = w / "stages.json"
     stamps = read_json(path)
     for name in ("sentences.json", "meta.json"):
@@ -273,7 +273,7 @@ def test_old_timing_dependencies_reuse_verified_audio_only(project):
 
 
 def test_legacy_tts_keys_and_new_dependencies_still_checked(project, monkeypatch):
-    w, cfg, run, calls, client = project
+    w, cfg, *_ = project
     settings = cli.load_config(cfg, None)
     settings["prosody"]["enabled"] = True
     stage = next(s for s in cli.build_stages(w.name, w, settings) if s.name == "tts")
@@ -366,6 +366,31 @@ def test_subtitle_upgrade_remixes_without_touching_speech_or_qc(project, monkeyp
     assert all((w / "out" / name).is_file() for name in exports.SRT)
 
 
+def test_render_plan_estimates_saved_work_without_changing_the_export(project):
+    w, _, run, calls, client = project
+    url = "/api/project/demo"
+
+    def check(tts_count, align_count, mix_only=False):
+        before = snapshot(w)
+        assert info(client)["render_plan"] == {"total": 2, "tts_count": tts_count, "align_count": align_count,
+                                               "mix_only": mix_only}
+        assert snapshot(w) == before and not calls
+
+    check(0, 0)
+    client.post(url + "/config", json={"original_volume": .23}).raise_for_status()
+    check(0, 0, True)
+    assert run() == 0 and not calls
+    client.post(url + "/config", json={"dynamic_timeline": True}).raise_for_status()
+    check(0, 2)
+    assert run() == 0 and not calls
+    client.post(url + "/sentences", json={"updates": {"1": "Xin chào mọi người."}}).raise_for_status()
+    check(1, 2)
+    assert run() == 0 and calls == ["0001.wav"]
+    calls.clear()
+    client.post(url + "/config", json={"voice": "Trúc Ly"}).raise_for_status()
+    check(2, 2)
+
+
 def test_single_line_and_spoken_variant_only_regenerate_affected(project):
     w, _, run, calls, client = project
     p = info(client)
@@ -381,7 +406,7 @@ def test_single_line_and_spoken_variant_only_regenerate_affected(project):
 
 
 def test_ipa_direct_or_unused(project):
-    w, _, run, calls, client = project
+    _w, _, run, calls, client = project
     url = "/api/project/demo/phonemes"
     assert client.post(url, json={"phonemes": {"Other": "ˈʌðɚ"}}).json()["affected_ids"] == []
     assert info(client)["flags"]["has_dubbed"]
@@ -477,7 +502,7 @@ def test_failed_launch_can_start_again(tmp_path, monkeypatch):
     ({"mode": "long_tieng"}, "separate"),
 ])
 def test_audio_toggles_report_actual_stage(project, change, expected):
-    w, _, run, calls, client = project
+    _w, _, run, calls, client = project
     assert client.post("/api/project/demo/config", json=change).is_success
     p = info(client)
     assert p["flags"]["next_stage"] == expected and p["flags"]["needs_export"]
@@ -490,7 +515,7 @@ def test_audio_toggles_report_actual_stage(project, change, expected):
 
 @pytest.mark.parametrize("method", ["manual", "qc", "shared"])
 def test_ipa_edit_scoped_to_one_id(project, method, monkeypatch, tmp_path):
-    w, cfg, run, calls, client = project
+    w, _cfg, run, calls, client = project
     ipa = {"Carbon": "kˈɑːbən"}
     if method == "manual":
         rows = read_json(w / "translated.json")
@@ -597,3 +622,56 @@ def test_changed_delivery_and_subtitle_embedding(project):
     before = snapshot(w)
     assert info(client)["flags"]["has_dubbed"]
     assert snapshot(w) == before
+
+
+def test_switch_thuyet_minh_to_long_tieng_preserves_asr_and_translation(project, monkeypatch):
+    w, cfg, run, calls, client = project
+    from dub import asr as asr_mod
+    from dub import segment as seg_mod
+    from dub import separate as sep_mod
+
+    write_json(w / "asr.json", {"language": "en", "duration": 4.0, "audio_source": "audio.wav", "segments": []})
+    write_json(w / "vad.json", {"enabled": True, "source": "audio.wav", "speech_segments": []})
+    cfg_tm = cli.apply_project_config(cli.load_config(cfg, None), w, persist=False)
+    stamps = read_json(w / "stages.json")
+    for st in cli.build_stages(w.name, w, cfg_tm):
+        if st.name in ("download", "asr", "segment"):
+            stamps[st.name] = cli._stamp(st, w.parent)
+    write_json(w / "stages.json", stamps)
+    sents_before = (w / "sentences.json").read_bytes()
+    trans_before = (w / "translated.json").read_bytes()
+
+    assert client.post("/api/project/demo/config", json={"mode": "long_tieng"}).is_success
+    assert info(client)["flags"]["next_stage"] == "separate"
+
+    ran = []
+
+    def fake_sep(work, _cfg):
+        ran.append("separate")
+        (work / "stems").mkdir(exist_ok=True)
+        for name in ("vocals.wav", "no_vocals.wav"):
+            (work / "stems" / name).write_bytes((work / "audio.wav").read_bytes())
+
+    monkeypatch.setattr(sep_mod, "run", fake_sep)
+    monkeypatch.setattr(asr_mod, "run", lambda *a, **k: pytest.fail("Không được chạy lại ASR khi chỉ đổi sang lồng tiếng"))
+    monkeypatch.setattr(seg_mod, "run", lambda *a, **k: pytest.fail("Không được chia lại câu khi chỉ đổi sang lồng tiếng"))
+
+    assert run("--redo", "mix") == 0
+    assert ran == ["separate"]
+    assert calls == []
+    assert (w / "sentences.json").read_bytes() == sents_before
+    assert (w / "translated.json").read_bytes() == trans_before
+    assert (w / "out/nhac_nen.m4a").is_file()
+    assert info(client)["flags"]["has_dubbed"]
+
+    # Khi người dùng chủ động --redo asr, khâu ASR dùng stems/vocals.wav và ghi đủ đầu vào vào stages.json.
+    def fake_asr(work, _cfg):
+        ran.append("asr")
+        write_json(work / "asr.json", {"language": "en", "duration": 4.0, "audio_source": "vocals.wav", "segments": []})
+        write_json(work / "vad.json", {"enabled": True, "source": "vocals.wav", "speech_segments": []})
+
+    monkeypatch.setattr(asr_mod, "run", fake_asr)
+    assert run("--redo", "asr", "--until", "asr") == 0
+    assert ran == ["separate", "asr"]
+    asr_inputs = read_json(w / "stages.json")["asr"]["inputs"]
+    assert any(Path(k).name == "vocals.wav" for k in asr_inputs)

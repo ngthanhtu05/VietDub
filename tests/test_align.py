@@ -1,3 +1,5 @@
+import itertools
+
 from dub.align import classify, max_syllables, place
 
 CFG = {"max_speed": 1.25, "hard_max_speed": 1.6, "max_drift": 1.0, "min_gap": 0.1}
@@ -28,7 +30,7 @@ def test_place_no_overlap_and_speed():
 def test_place_pushes_next_but_limits_drift():
     s = sents((0, 1), (1.1, 2), (2.1, 3))
     p = place(s, {1: 3.0, 2: 1.0, 3: 0.5}, total=10, cfg=CFG)
-    for a, b in zip(p, p[1:]):
+    for a, b in itertools.pairwise(p):
         assert b["start"] >= a["end"] + CFG["min_gap"] - 1e-6  # không chồng nhau
     assert all(x["drift"] <= CFG["max_drift"] + 1e-6 for x in p)
     assert p[0]["speed"] <= CFG["hard_max_speed"] + 1e-6
@@ -226,7 +228,9 @@ def test_syllable_ranges_floor_and_target_in_manual_prompt(tmp_path):
 def test_align_tts_fit_parallel_and_cache_reuses_unchanged(tmp_path, monkeypatch):
     import json
     from pathlib import Path
+
     import numpy as np
+
     from dub import align, tts
     from dub.utils import read_json, write_wav
 

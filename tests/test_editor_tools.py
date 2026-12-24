@@ -9,7 +9,17 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-from dub import cli, edit_history, mix, preview, sync, translate, translation_transaction, tts, web
+from dub import (
+    cli,
+    edit_history,
+    mix,
+    preview,
+    sync,
+    translate,
+    translation_transaction,
+    tts,
+    web,
+)
 from dub.utils import read_json, work_lock, write_json, write_wav
 
 URL = "/api/project/demo/"
@@ -28,11 +38,11 @@ def studio(tmp_path):
                    "prosody: {enabled: true}\nalign: {dynamic_timeline: true, scene_detect: false}\n"
                    "tts: {vieneu: {voice: Hải Đăng}, qc: {whisper: false}}\n"
                    "mix: {subtitle_max_chars: 22, subtitle_min_duration: 1.2}\n", encoding="utf8")
-    rows = [dict(id=sid, start=i * 2, end=i * 2 + 1.6, en=en, vi=vi)
+    rows = [{"id": sid, "start": i * 2, "end": i * 2 + 1.6, "en": en, "vi": vi}
             for i, (sid, en, vi) in enumerate([(9, "First.", "Câu đầu."),
                                                (20, "Only 1.234 seconds.", "Chỉ 1,234 giây."),
                                                (2, "Last.", "Câu cuối.")])]
-    write_json(w / "sentences.json", [dict(id=r["id"], start=r["start"], end=r["end"], text=r["en"]) for r in rows])
+    write_json(w / "sentences.json", [{"id": r["id"], "start": r["start"], "end": r["end"], "text": r["en"]} for r in rows])
     write_json(w / "translated.json", rows)
     write_json(w / "meta.json", {"duration": 6})
     write_json(w / "phonemes.json", {"Carbon": "kˈɑːbən"})
@@ -44,12 +54,12 @@ def studio(tmp_path):
         sid = row["id"]
         name = f"tts/{sid:04d}.wav"
         write_wav(w / name, np.ones(48000) * .1, 48000)
-        index[str(sid)] = dict(duration=1., key="saved", qc_key="done")
-        tl.append(dict(id=sid, start=row["start"]+.1, duration=1., file=name, orig_start=row["start"],
-                       orig_end=row["end"], spoken_digest=sync.digest("Mở bài." if sid == 9 else row["vi"])))
+        index[str(sid)] = {"duration": 1., "key": "saved", "qc_key": "done"}
+        tl.append({"id": sid, "start": row["start"]+.1, "duration": 1., "file": name, "orig_start": row["start"],
+                   "orig_end": row["end"], "spoken_digest": sync.digest("Mở bài." if sid == 9 else row["vi"])})
     write_json(w / "tts/index.json", index)
     write_json(w / "timeline.json", tl)
-    write_json(w / "qc_report.json", dict(total=3, failed=0, segments=[]))
+    write_json(w / "qc_report.json", {"total": 3, "failed": 0, "segments": []})
     (w / "out").mkdir()
     (w / "out/dubbed.mp4").write_bytes(b"original")
     with TestClient(web.create_app(cfg)) as c:
@@ -66,6 +76,20 @@ def test_missing_ipa_table_is_not_an_explicit_clear(studio):
     assert read_json(work / "phonemes.json") == {}
 
 
+@pytest.mark.parametrize("table", [
+    {"Tên": None}, {"Tên": False}, {"Tên": []}, {"Tên": 1}, {"Tên": "  "}, {"Tên": "/. /"},
+    {" ": "ipa"}, {"Carbon": "kˈɑːbən", " carbon ": "kˈɛbən"},
+])
+def test_invalid_ipa_entry_cannot_replace_or_preview_a_dictionary(studio, table):
+    work, client, rows = studio
+    before = snapshot(work)
+    for path, extra in [("phonemes", {}), ("phonemes", {"preview": True}),
+                        ("preview-line", {"kind": "text", "id": 9, "revision": sync.digest(rows)})]:
+        result = client.post(URL + path, json={"phonemes": table, **extra})
+        assert result.status_code == 400 and "phonemes" in result.text
+    assert snapshot(work) == before
+
+
 @pytest.mark.parametrize("field", ["source_revision", "draft_scope"])
 def test_editor_rejects_old_source_and_foreign_draft_before_writes(studio, field):
     work, client, _ = studio
@@ -75,8 +99,8 @@ def test_editor_rejects_old_source_and_foreign_draft_before_writes(studio, field
     guard[field] = "khác"
     before = snapshot(work)
     for path, body in [
-        ("sentences", dict(revision=project["translation_revision"], updates={"9": "Không được ghi."})),
-        ("phonemes", dict(revision=project["ipa_revision"], phonemes={})),
+        ("sentences", {"revision": project["translation_revision"], "updates": {"9": "Không được ghi."}}),
+        ("phonemes", {"revision": project["ipa_revision"], "phonemes": {}}),
     ]:
         assert client.post(URL + path, json={**guard, **body}).status_code == 409
         assert snapshot(work) == before
@@ -86,8 +110,8 @@ def test_editor_rejects_old_source_and_foreign_draft_before_writes(studio, field
 def test_text_is_actual_input_with_chronological_neighbors(studio, sid, expected):
     w, c, rows = studio
     before = snapshot(w)
-    body = dict(id=sid, revision=sync.digest(rows), kind="text", context=True, updates={"20": "AI chờ 60s."},
-                phonemes={"AI": "ˈeɪ ˈaɪ"})
+    body = {"id": sid, "revision": sync.digest(rows), "kind": "text", "context": True, "updates": {"20": "AI chờ 60s."},
+            "phonemes": {"AI": "ˈeɪ ˈaɪ"}}
     data = c.post(URL + "preview-line", json=body).json()
     assert [r["id"] for r in data["lines"]] == expected
     assert data["lines"][expected.index(20)]["tts"] == "A I chờ sáu mươi giây."
@@ -106,8 +130,8 @@ def test_draft_cache_ipa_tone_and_no_project_writes(studio, monkeypatch):
         return {j["id"]: np.ones(tts.SR // 2, dtype=np.float32) * .2 for j in jobs}
 
     monkeypatch.setattr(preview.VoicePreview, "_generate", generate)
-    body = dict(id=20, revision=sync.digest(rows), kind="draft", token="test", context=True,
-                updates={"20": "Carbon giảm -5%."}, deliveries={"20": "calm"})
+    body = {"id": 20, "revision": sync.digest(rows), "kind": "draft", "token": "test", "context": True,
+            "updates": {"20": "Carbon giảm -5%."}, "deliveries": {"20": "calm"}}
     for _ in range(2):
         res = c.post(URL + "preview-line", json=body)
         assert res.is_success and res.headers["content-type"] == "audio/wav"
@@ -129,20 +153,20 @@ def test_original_and_aligned_never_read_unsaved_text(studio):
     w, c, rows = studio
     before = snapshot(w)
     for kind, duration in [("aligned", 5), ("original", 5.6)]:
-        res = c.post(URL + "preview-line", json=dict(kind=kind, revision=sync.digest(rows),
-                     context=True, id=20, updates={"20": ""}))
+        res = c.post(URL + "preview-line", json={"kind": kind, "revision": sync.digest(rows),
+                     "context": True, "id": 20, "updates": {"20": ""}})
         assert res.is_success and sf.info(io.BytesIO(res.content)).duration == pytest.approx(duration)
     assert snapshot(w) == before
     sync.mark_edited(w, [20])
-    assert c.post(URL + "preview-line", json=dict(id=20, kind="aligned", revision=sync.digest(rows))).status_code == 400
+    assert c.post(URL + "preview-line", json={"id": 20, "kind": "aligned", "revision": sync.digest(rows)}).status_code == 400
 
 
-@pytest.mark.parametrize("bad", [dict(id=True), dict(id=1234), dict(revision="old"),
-                                  dict(deliveries={"20": "bad"}), dict(updates={"2": "  "})])
+@pytest.mark.parametrize("bad", [{"id": True}, {"id": 1234}, {"revision": "old"},
+                                  {"deliveries": {"20": "bad"}}, {"updates": {"2": "  "}}])
 def test_preview_rejects_invalid_edits(studio, bad):
     w, c, rows = studio
     before = snapshot(w)
-    res = c.post(URL + "preview-line", json={**dict(kind="draft", id=20, revision=sync.digest(rows), token="x"), **bad})
+    res = c.post(URL + "preview-line", json={"kind": "draft", "id": 20, "revision": sync.digest(rows), "token": "x", **bad})
     assert res.status_code == 400
     assert snapshot(w) == before
 
@@ -176,7 +200,7 @@ def test_cancel_only_stops_own_worker_and_leaves_no_audio(studio, monkeypatch):
     monkeypatch.setattr(preview.subprocess, "Popen", Worker)
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(c.post, URL + "preview-line",
-                             json=dict(id=20, revision=sync.digest(rows), kind="draft", token="first"))
+                             json={"id": 20, "revision": sync.digest(rows), "kind": "draft", "token": "first"})
         assert started.wait(12)
         assert not c.post("/api/preview-line/cancel", json={"token": "second"}).json()["stopped"]
         assert c.post("/api/preview-line/cancel", json={"token": "first"}).json()["stopped"]
@@ -187,12 +211,12 @@ def test_cancel_only_stops_own_worker_and_leaves_no_audio(studio, monkeypatch):
 def test_preview_matches_all_three_export_files_and_marks_drafts(studio, tmp_path):
     w, c, rows = studio
     before = snapshot(w)
-    body = dict(revision=sync.digest(rows))
+    body = {"revision": sync.digest(rows)}
     result = c.post(URL + "preview-subtitles", json=body).json()
     assert result["aligned"]
     by_id = {r["id"]: r for r in rows}
     subs = mix.subtitle_entries(read_json(w / "timeline.json"), by_id, {9: "Mở bài."})
-    mix.write_subtitle_files(tmp_path, subs, by_id, dict(subtitle_max_chars=22))
+    mix.write_subtitle_files(tmp_path, subs, by_id, {"subtitle_max_chars": 22})
     for track, frames in result["tracks"].items():
         expected = "\n".join(f"{i}\n{f['start']} --> {f['end']}\n{f['text']}\n" for i, f in enumerate(frames, 1))
         assert (tmp_path / f"{track}.srt").read_text(encoding="utf8") == expected
@@ -227,7 +251,7 @@ def test_subtitle_rates_use_display_time_and_preserve_draft(studio):
 
 @pytest.mark.parametrize("ms,fast", [(1001, []), (1000, []), (999, ["vi", "en"])])
 def test_subtitle_speed_strict_cutoff_and_wrapped_languages(tmp_path, ms, fast):
-    rows = [dict(id=71, start=0., end=ms/1000, en="one two three four x", vi="một hai ba bốn năm a")]
+    rows = [{"id": 71, "start": 0., "end": ms/1000, "en": "one two three four x", "vi": "một hai ba bốn năm a"}]
     write_json(tmp_path / "translated.json", rows)
     cfg = {"mix": {"subtitle_max_chars": 8, "subtitle_wrap_bilingual_overflow": True}}
     data = preview.subtitles(tmp_path, cfg, {"revision": sync.digest(rows)})
@@ -239,10 +263,10 @@ def test_subtitle_speed_strict_cutoff_and_wrapped_languages(tmp_path, ms, fast):
 
 @pytest.mark.parametrize("duration_ms,fast", [(3250, False), (3249, True)])
 def test_bilingual_preview_and_all_three_srt_share_exact_layout(tmp_path, duration_ms, fast):
-    rows = [dict(id=9, start=0., end=duration_ms/1000,
-                 vi="a"*8 + " " + "b"*32, en="x"*33 + " " + "y"*8),
-            dict(id=17, start=4., end=7.6, vi="Mình sẽ nhờ nhóm chạy hill climbing để tìm kết quả mới.",
-                 en="We will ask the team to run hill climbing to get a new result.")]
+    rows = [{"id": 9, "start": 0., "end": duration_ms/1000,
+             "vi": "a"*8 + " " + "b"*32, "en": "x"*33 + " " + "y"*8},
+            {"id": 17, "start": 4., "end": 7.6, "vi": "Mình sẽ nhờ nhóm chạy hill climbing để tìm kết quả mới.",
+             "en": "We will ask the team to run hill climbing to get a new result."}]
     write_json(tmp_path / "translated.json", rows)
     cfg = {"mix": {"subtitle_max_chars": 35}}
     before = snapshot(tmp_path)
@@ -263,9 +287,9 @@ def test_bilingual_preview_and_all_three_srt_share_exact_layout(tmp_path, durati
 
 
 def test_subtitle_preview_and_writer_keep_one_millisecond_frames_separate(tmp_path):
-    rows = [dict(id=1, start=.0005, end=.0045, vi="a b c d", en="x y z w")]
+    rows = [{"id": 1, "start": .0005, "end": .0045, "vi": "a b c d", "en": "x y z w"}]
     write_json(tmp_path / "translated.json", rows)
-    layout = dict(subtitle_max_chars=1, subtitle_max_lines=1, subtitle_min_duration=0)
+    layout = {"subtitle_max_chars": 1, "subtitle_max_lines": 1, "subtitle_min_duration": 0}
     result = preview.subtitles(tmp_path, {"mix": layout}, {"revision": sync.digest(rows)})
     mix.write_subtitle_files(tmp_path, [(.0005, .0045, "a b c d", "x y z w", .0045)], {1: rows[0]}, layout)
     for track, frames in result["tracks"].items():
@@ -278,7 +302,7 @@ def test_subtitle_preview_and_writer_keep_one_millisecond_frames_separate(tmp_pa
 
 
 def test_fast_english_only_is_independent_of_layout_warnings(tmp_path):
-    rows = [dict(id=3, start=1., end=2.5, en="The trip will take thirty minutes.", vi="Mất 30 phút.")]
+    rows = [{"id": 3, "start": 1., "end": 2.5, "en": "The trip will take thirty minutes.", "vi": "Mất 30 phút."}]
     write_json(tmp_path / "translated.json", rows)
     tracks = preview.subtitles(tmp_path, {"mix": {}}, {"revision": sync.digest(rows)})["tracks"]
     assert tracks["vi"][0]["fast_languages"] == []
@@ -288,8 +312,8 @@ def test_fast_english_only_is_independent_of_layout_warnings(tmp_path):
 
 
 def test_repeated_id_uses_each_cues_own_text_and_milliseconds(tmp_path):
-    rows = [dict(id=92, start=1.0004, end=5.2006, en="First part, next part, last part.",
-                 vi="Mở đầu, giải thích thật kỹ nội dung rồi kết thúc.")]
+    rows = [{"id": 92, "start": 1.0004, "end": 5.2006, "en": "First part, next part, last part.",
+             "vi": "Mở đầu, giải thích thật kỹ nội dung rồi kết thúc."}]
     write_json(tmp_path / "translated.json", rows)
     cfg = {"mix": {"subtitle_max_chars": 15, "subtitle_min_duration": 1.2}}
     result = preview.subtitles(tmp_path, cfg, {"revision": sync.digest(rows)})
@@ -314,17 +338,17 @@ def test_invalid_generated_cue_rejected_before_division(studio, monkeypatch, end
 
 @pytest.mark.parametrize("bad", [0., -1., float("nan"), float("inf")])
 def test_subtitle_invalid_time_does_not_produce_a_rate(tmp_path, bad):
-    rows = [dict(id=8, start=0., end=bad, en="Test.", vi="Thử.")]
+    rows = [{"id": 8, "start": 0., "end": bad, "en": "Test.", "vi": "Thử."}]
     write_json(tmp_path / "translated.json", rows)
     with pytest.raises(ValueError, match="Mốc thời gian"):
         preview.subtitles(tmp_path, {"mix": {}}, {"revision": sync.digest(rows)})
 
 
 def test_history_undo_and_redo_restores_spoken_text_and_ipa(studio):
-    w, c, rows = studio
+    w, c, _rows = studio
     url = URL + "edit-history"
     before = edit_history.current(w)
-    c.post(URL + "sentences", json=dict(updates={"9": "Mở đầu mới."}, deliveries={"9": "calm"})).raise_for_status()
+    c.post(URL + "sentences", json={"updates": {"9": "Mở đầu mới."}, "deliveries": {"9": "calm"}}).raise_for_status()
     c.post(URL + "phonemes", json={"phonemes": {"Carbon": "kˈɪbən"}}).raise_for_status()
     edited = edit_history.current(w)
     assert not edited["short"]
@@ -342,7 +366,7 @@ def test_history_undo_and_redo_restores_spoken_text_and_ipa(studio):
 
 
 def test_history_rejects_source_mismatch_conflicts_and_foreign_paths(studio):
-    w, c, rows = studio
+    w, c, _rows = studio
     url = URL + "edit-history"
     c.post(URL + "sentences", json={"updates": {"20": "Câu khác."}}).raise_for_status()
     old = c.get(url).json()
@@ -383,8 +407,8 @@ def test_failed_edit_restores_entire_project_and_allows_retry(studio, monkeypatc
     before = snapshot(w)
     old_ipa = read_json(w / "phonemes.json")
     endpoint = "phonemes" if failure == "audit" else "sentences"
-    body = (dict(phonemes={"Carbon": "kˈɪbən"}, revision=sync.digest(old_ipa)) if failure == "audit"
-            else dict(updates={"9": "Lời mới."}, revision=sync.digest(rows)))
+    body = ({"phonemes": {"Carbon": "kˈɪbən"}, "revision": sync.digest(old_ipa)} if failure == "audit"
+            else {"updates": {"9": "Lời mới."}, "revision": sync.digest(rows)})
 
     def fail_write(path, data):
         if path.name == "translated.json":
@@ -445,7 +469,7 @@ def test_interrupted_direct_edit_recovers_before_revision_check(studio, monkeypa
     reply = w / "manual/reply.txt"
     reply.write_text("Phản hồi mới", encoding="utf8")
     before[reply.relative_to(w)] = (reply.stat().st_mtime_ns, reply.read_bytes())
-    body = dict(updates={"9": "Không ghi đè."}, revision=sync.digest(updated))
+    body = {"updates": {"9": "Không ghi đè."}, "revision": sync.digest(updated)}
     assert c.post(URL + "sentences", json=body).status_code == 409
     assert snapshot(w) == before
     assert not list(w.glob(".translation-*"))
@@ -484,7 +508,7 @@ def test_failed_restore_rolls_back_rows_ipa_and_render_state(studio, monkeypatch
 
 def test_changed_voice_during_comparison_rejects_previous_text(studio):
     _, c, rows = studio
-    body = dict(id=9, kind="text", revision=sync.digest(rows))
+    body = {"id": 9, "kind": "text", "revision": sync.digest(rows)}
     url = URL + "preview-line"
     rev = c.post(url, json=body).json()["voice_revision"]
     c.post(URL + "config", json={"voice": "Trúc Ly"}).raise_for_status()
@@ -513,7 +537,7 @@ def test_voice_review_does_not_change_qc_or_pending_request(studio):
 def test_natural_preview_uses_same_job_as_render_without_saving(studio, monkeypatch):
     w, c, rows = studio
     rows[1].update(vi="Nếu máy bạn đã cài Docker phiên bản mới thì chỉ cần chạy lệnh này để thử.", end=7)
-    write_json(w / "sentences.json", [dict(id=r["id"], start=r["start"], end=r["end"], text=r["en"]) for r in rows])
+    write_json(w / "sentences.json", [{"id": r["id"], "start": r["start"], "end": r["end"], "text": r["en"]} for r in rows])
     write_json(w / "translated.json", rows)
     before = snapshot(w)
     sent = []
@@ -523,7 +547,7 @@ def test_natural_preview_uses_same_job_as_render_without_saving(studio, monkeypa
         return {j["id"]: np.ones(48000) * .1 for j in jobs}
 
     monkeypatch.setattr(preview.VoicePreview, "_generate", generate)
-    req = dict(kind="text", id=20, revision=sync.digest(rows))
+    req = {"kind": "text", "id": 20, "revision": sync.digest(rows)}
     first = c.post(URL + "preview-line", json=req).json()
     req["natural_reading"] = True
     second = c.post(URL + "preview-line", json=req).json()
@@ -542,9 +566,9 @@ def test_vad_budget_matches_preview_cache_and_render(studio, monkeypatch):
     w, c, rows = studio
     rows[0].update(end=3.5, vi="Nếu bạn đang làm việc trên máy thì hãy lưu lại tất cả thay đổi.")
     rows[1].update(start=3.6, end=3.9)
-    write_json(w / "sentences.json", [dict(id=r["id"], start=r["start"], end=r["end"], text=r["en"]) for r in rows])
+    write_json(w / "sentences.json", [{"id": r["id"], "start": r["start"], "end": r["end"], "text": r["en"]} for r in rows])
     write_json(w / "translated.json", rows)
-    req = dict(kind="text", id=9, revision=sync.digest(rows), natural_reading=True)
+    req = {"kind": "text", "id": 9, "revision": sync.digest(rows), "natural_reading": True}
     url = URL + "preview-line"
     initial = c.post(url, json=req).json()
     assert initial["lines"][0]["pauses"]
@@ -575,7 +599,7 @@ def test_vad_budget_matches_preview_cache_and_render(studio, monkeypatch):
 
 def test_focus_revision_history_and_reimport(studio):
     w, c, rows = studio
-    req = dict(revision=sync.digest(rows), focuses={"20": "1,234 giây"})
+    req = {"revision": sync.digest(rows), "focuses": {"20": "1,234 giây"}}
     for invalid in ["giâ", "không trùng", "Chỉ 1,234 giây", 2]:
         assert c.post(URL + "sentences", json={"focuses": {"20":invalid}}).status_code == 400
     c.post(URL + "sentences", json=req).raise_for_status()
@@ -583,8 +607,8 @@ def test_focus_revision_history_and_reimport(studio):
     diff = c.get(URL + "edit-history").json()
     assert diff["changes"][0]["focus"] == "1,234 giây"
     assert diff["changes"][0]["old_focus"] == ""
-    raw = dict(source_id=sync.digest(read_json(w / "sentences.json")),
-               sentences=[dict(id=r["id"],vi=r["vi"]) for r in rows])
+    raw = {"source_id": sync.digest(read_json(w / "sentences.json")),
+           "sentences": [{"id": r["id"],"vi": r["vi"]} for r in rows]}
     translate.import_manual_reply(w,cli.ROOT,raw_text=json.dumps(raw))
     row = read_json(w / "translated.json")[1]
     assert row["emphasis"] == "1,234 giây" and row["vi"] == rows[1]["vi"]
@@ -604,7 +628,7 @@ def test_draft_toggle_focus_applies_to_only_selected_audio(studio, monkeypatch):
         jobs[0]["words"] = [["Câu",.1,.3,.95],["cuối",.3,.6,.95]]
         return {j["id"]:np.sin(np.arange(48000)*.1).astype("float32")*.15 for j in jobs}
     monkeypatch.setattr(preview.VoicePreview, "_generate", generate)
-    body = dict(id=2, kind="draft", revision=sync.digest(rows), token="cache",focuses={"2":"cuối"})
+    body = {"id": 2, "kind": "draft", "revision": sync.digest(rows), "token": "cache","focuses": {"2":"cuối"}}
     url = URL + "preview-line"
     focused = c.post(url,json=body)
     assert json.loads(focused.headers["X-VietDub-Focus"]) == {"2":True}
@@ -635,7 +659,7 @@ def test_subtitle_review_identifies_short_overlapping_and_overrun(studio):
     rows[1]["end"] = 2.5
     rows[2]["end"] = 6.7
     write_json(w / "translated.json", rows)
-    write_json(w / "sentences.json", [dict(id=r["id"], start=r["start"], end=r["end"], text=r["en"]) for r in rows])
+    write_json(w / "sentences.json", [{"id": r["id"], "start": r["start"], "end": r["end"], "text": r["en"]} for r in rows])
     out = c.post(URL + "preview-subtitles", json={"revision": sync.digest(rows)}).json()
     assert not out["aligned"]
     frames = out["tracks"]["en"]
@@ -646,8 +670,8 @@ def test_subtitle_review_identifies_short_overlapping_and_overrun(studio):
 def test_translation_import_and_ipa_are_one_undo_step(studio):
     w, c, rows = studio
     before = edit_history.current(w)
-    raw = dict(source_id=sync.digest(read_json(w / "sentences.json")),
-               sentences=[dict(id=r["id"], vi="Câu thay thế.") for r in rows], phonemes={"Demo": "dˈɛmoʊ"})
+    raw = {"source_id": sync.digest(read_json(w / "sentences.json")),
+           "sentences": [{"id": r["id"], "vi": "Câu thay thế."} for r in rows], "phonemes": {"Demo": "dˈɛmoʊ"}}
     translate.import_manual_reply(w, cli.ROOT, raw_text=json.dumps(raw))
     assert len(edit_history.versions(w)) == 1
     url = URL + "edit-history"

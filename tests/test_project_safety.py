@@ -155,7 +155,7 @@ def test_audio_only_is_not_a_video(project, tmp_path):
 @pytest.mark.parametrize("lock", ["none", "temporary", "persistent"])
 def test_preserve_manual_source_then_backup_before_explicit_redo(project, monkeypatch, lock):
     w, cfg = project
-    rows = [dict(id=1, text="Original.", start=0, end=1)]
+    rows = [{"id": 1, "text": "Original.", "start": 0, "end": 1}]
     write_json(w / "sentences.json", rows)
     write_json(w / "asr.json", {"model": "human_subtitles", "segments": [
         {"words": [{"word": "Original.", "start": 0, "end": 1}]}]})
@@ -165,7 +165,7 @@ def test_preserve_manual_source_then_backup_before_explicit_redo(project, monkey
         assert result.is_success, result.text
     edited = read_json(w / "sentences.json")
     assert not source_review.current_review(w, edited)
-    write_json(w / "translated.json", [dict(id=1, en="Corrected.", vi="Đã sửa.", start=0, end=1)])
+    write_json(w / "translated.json", [{"id": 1, "en": "Corrected.", "vi": "Đã sửa.", "start": 0, "end": 1}])
     write_json(w / "phonemes.json", {"AI": "test"})
     cfg_obj = cli.load_config(cfg, None)
     stages = cli.build_stages("clip", w, cfg_obj)
@@ -267,7 +267,7 @@ with work_lock(w):
     incoming = tmp_path / "incoming"
     incoming.mkdir()
     (incoming / "video.mp4").write_bytes(b"another video")
-    result = subprocess.run([sys.executable, "-c", script, str(w), str(incoming)], timeout=30)
+    result = subprocess.run([sys.executable, "-c", script, str(w), str(incoming)], check=False, timeout=30)
     assert result.returncode == 72
     assert (w / download.PENDING_IMPORT).exists()
     assert web.list_projects(w.parent)[0]["error"]
@@ -337,7 +337,7 @@ def test_same_length_changed_mtime_is_not_reused(project, tmp_path):
 
 def test_manual_merge_after_review_keeps_previous_version(project):
     w, cfg = project
-    rows = [dict(id=i, text=text, start=i, end=i+1) for i, text in enumerate(("Open.", "Close."), 1)]
+    rows = [{"id": i, "text": text, "start": i, "end": i+1} for i, text in enumerate(("Open.", "Close."), 1)]
     write_json(w / "sentences.json", rows)
     write_json(w / "manual/source_review.json", {"source": sync.digest(rows), "context": {"topic": "Cửa"}})
     with TestClient(web.create_app(cfg)) as client:
@@ -355,7 +355,7 @@ def test_manual_merge_after_review_keeps_previous_version(project):
 
 def test_legacy_manual_source_without_marker(project):
     w, _ = project
-    rows = [dict(id=1, start=0, end=1, text="Edited.")]
+    rows = [{"id": 1, "start": 0, "end": 1, "text": "Edited."}]
     write_json(w / "sentences.prev.json", [])
     write_json(w / "manual/source.json", {"source": sync.digest(rows)})
     assert source_review.protected_source(w, rows)
@@ -364,8 +364,8 @@ def test_legacy_manual_source_without_marker(project):
 
 def test_recompute_does_not_replace_existing_qc_request(project):
     w, cfg = project
-    write_json(w / "translated.json", [dict(id=1, start=0, end=1, en="Hi.", vi="Xin chào.")])
-    write_json(w / "timeline.json", [dict(id=1, start=0, duration=1, speed=1, orig_start=0, orig_end=1)])
+    write_json(w / "translated.json", [{"id": 1, "start": 0, "end": 1, "en": "Hi.", "vi": "Xin chào."}])
+    write_json(w / "timeline.json", [{"id": 1, "start": 0, "duration": 1, "speed": 1, "orig_start": 0, "orig_end": 1}])
     write_json(w / "manual/qc_request.json", {"request_id": "pending"})
     assert cli.main(["qc-report", "clip", "--recompute", "--config", str(cfg)]) == 0
     assert (w / "qc_report.json").is_file()
@@ -405,7 +405,7 @@ def test_remote_failure_cannot_publish_incomplete_media(project, tmp_path, monke
 
 def test_failed_backup_stops_before_source_edit(project, monkeypatch):
     w, cfg = project
-    rows = [dict(id=i, text="Example.", start=i, end=i + 1) for i in (1, 2)]
+    rows = [{"id": i, "text": "Example.", "start": i, "end": i + 1} for i in (1, 2)]
     write_json(w / "sentences.json", rows)
     write_json(w / "translated.json", [{"vi": "Ví dụ."}])
     write_json(w / "phonemes.json", {"AI": "test"})
@@ -429,3 +429,95 @@ def test_damaged_config_is_not_overwritten_by_cli(project, tmp_path):
     assert run(cfg, video(tmp_path / "clip.mp4"), "--voice", "Hải Đăng") == 1
     assert path.read_bytes() == b"{"
     assert not (w / "video.mp4").exists()
+
+
+def test_local_short_and_dash_filenames_map_to_valid_project_ids(project, tmp_path):
+    from dub.utils import PROJECT_ID_RE, delete_project
+
+    _, cfg = project
+    for stem, expected in [("-demo", "demo"), ("1", "v_1"), ("a", "v_a"), ("--x", "v_x"), ("---", "video")]:
+        assert download.slug(stem) == expected
+        assert PROJECT_ID_RE.fullmatch(expected) and not expected.startswith(("_", "-"))
+
+    for filename, expected_id in [("1.mp4", "v_1"), ("-demo.mp4", "demo")]:
+        src = video(tmp_path / filename)
+        assert download.video_id(str(src)) == expected_id
+        assert run(cfg, src) == 0
+        cli.setup_logging(False)
+        ids = {p["id"] for p in web.list_projects(tmp_path / "work", cfg)}
+        assert expected_id in ids
+        assert delete_project(tmp_path / "work", expected_id)["ok"]
+
+
+def test_segment_auto_rerun_backs_up_existing_translation(project):
+    w, cfg = project
+    asr_data = {
+        "language": "en", "duration": 3.0, "audio_source": "audio.wav",
+        "segments": [{"start": 0.0, "end": 2.0, "text": "Hello world.",
+                      "words": [{"start": 0.0, "end": 1.0, "word": " Hello", "p": 0.99},
+                                {"start": 1.0, "end": 2.0, "word": " world.", "p": 0.99}]}],
+    }
+    old_sents = [{"id": 1, "start": 0.0, "end": 2.0, "text": "Old sentence."}]
+    old_trans = [{"id": 1, "start": 0.0, "end": 2.0, "en": "Old sentence.", "vi": "Câu cũ."}]
+    write_json(w / "asr.json", asr_data)
+    write_json(w / "sentences.json", old_sents)
+    write_json(w / "translated.json", old_trans)
+    for name in ("video.mp4", "audio.wav", "meta.json"):
+        (w / name).write_bytes(b"{}" if name.endswith(".json") else b"x")
+    stages = cli.build_stages("clip", w, cli.load_config(cfg, None))
+    write_json(w / "stages.json", {s.name: cli._stamp(s, w.parent) for s in stages[:4]})
+    with cfg.open("a", encoding="utf-8") as f:
+        f.write("segment:\n  max_words: 30\n")
+    assert cli.main(["clip", "--config", str(cfg), "--until", "segment"]) == 0
+    assert read_json(w / "sentences.json")[0]["text"] == "Hello world."
+    backup, = (w / "backups").iterdir()
+    assert read_json(backup / "sentences.json") == old_sents
+    assert read_json(backup / "translated.json") == old_trans
+
+
+def test_studio_recover_endpoint_restores_interrupted_journals(project, tmp_path):
+    from dub import translation_transaction
+
+    w, cfg = project
+    src = video(tmp_path / "clip.mp4")
+    assert run(cfg, src) == 0
+    cli.setup_logging(False)
+    rows = [{"id": 1, "start": 0.0, "end": 1.0, "text": "Hello."}]
+    trans = [{"id": 1, "start": 0.0, "end": 1.0, "en": "Hello.", "vi": "Xin chào."}]
+    write_json(w / "sentences.json", rows)
+    write_json(w / "translated.json", trans)
+    before = snapshot(w)
+
+    # 1) Giả lập dừng giữa giao dịch sửa lời (pending_translation_import.json)
+    script = """
+import os, sys
+from pathlib import Path
+from dub import translation_transaction
+from dub.utils import work_lock, write_json
+w = Path(sys.argv[1])
+with work_lock(w):
+    with translation_transaction.writing(w, group="edit"):
+        write_json(w / "translated.json", [{"id": 1, "start": 0.0, "end": 1.0, "en": "Hello.", "vi": "Dở dang."}])
+        os._exit(73)
+"""
+    res = subprocess.run([sys.executable, "-c", script, str(w)], check=False, timeout=30)
+    assert res.returncode == 73
+    assert (w / translation_transaction.JOURNAL).is_file()
+    items = web.list_projects(w.parent, cfg)
+    assert items[0]["error"] and items[0].get("can_recover") is True
+
+    with TestClient(web.create_app(cfg)) as client:
+        assert client.get("/api/project/clip").status_code == 400
+        with work_lock(w):
+            assert client.post("/api/project/clip/recover", json={}).status_code == 409
+        rec = client.post("/api/project/clip/recover", json={})
+        assert rec.status_code == 200 and rec.json() == {"ok": True, "recovered": True}
+        assert not (w / translation_transaction.JOURNAL).exists()
+        assert snapshot(w) == before
+        assert client.get("/api/project/clip").status_code == 200
+
+        # 2) Nhật ký hỏng trả 400 và giữ nguyên nhật ký để kiểm tra.
+        write_json(w / translation_transaction.JOURNAL, {"key": "bad", "previous": {}})
+        bad = client.post("/api/project/clip/recover", json={})
+        assert bad.status_code == 400
+        assert (w / translation_transaction.JOURNAL).is_file()

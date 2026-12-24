@@ -9,6 +9,12 @@ from statistics import median
 import numpy as np
 
 
+def timing_samples(index: dict) -> dict:
+    """Lọc cùng một nhóm mẫu khi đo giọng mới và đọc chỉ mục của dự án cũ."""
+    return {k: e for k, e in index.items() if not e.get("qc_warning") and e.get("syllables", 0) >= 5
+            and e.get("duration", 0) > 0}
+
+
 def measured_rate(index: dict, *, min_samples: int = 3) -> float | None:
     """Tốc độ trung vị đã bù hệ số đọc. TTS cần 5 mẫu, căn giờ cần 3."""
     rates = [

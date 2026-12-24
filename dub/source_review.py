@@ -7,9 +7,9 @@ import shutil
 import time
 from pathlib import Path
 
-from dub import segment, sync
+from dub import segment, sync, translation_transaction
 from dub.timeline import run_anchors
-from dub.utils import log, read_json, read_optional_json, write_json
+from dub.utils import log, read_json, read_optional_json, require_json_type, write_json
 from dub.vad import with_pauses
 
 
@@ -47,12 +47,13 @@ def save_source(work: Path, rows: list[dict], *, structural: bool) -> None:
     from dub.translation_parts import before_source_change
 
     path = work / "sentences.json"
-    before_source_change(work, rows)
-    if structural:
-        backup_edits(work)
-    shutil.copyfile(path, work / "sentences.prev.json")
-    write_json(work / "manual/source_edit.json", {"source": sync.digest(rows)})
-    write_json(path, rows)
+    with translation_transaction.writing(work, group="source"):
+        before_source_change(work, rows)
+        if structural:
+            backup_edits(work)
+        write_json(work / "sentences.prev.json", read_json(path))
+        write_json(work / "manual/source_edit.json", {"source": sync.digest(rows)})
+        write_json(path, rows)
 
 
 def protected_source(work: Path, rows: list[dict]) -> bool:
@@ -80,6 +81,8 @@ def _split_points(work: Path, rows: list[dict]) -> dict:
         group = [w for w in raw if w.get("word", "").strip()]
         words.extend(group)
         corrected.extend(segment.contextual_terms(group) if asr.get("language") == "en" else group)
+    words = segment.with_gap_words(words, asr)
+    corrected = segment.with_gap_words(corrected, asr)
     points = {}
     offset = 0
     for s in sorted(rows, key=lambda r: r["start"]):
@@ -170,17 +173,17 @@ Lời gốc theo thứ tự video
 
 
 def _parse(raw: str, request: str, rows: list[dict], points: dict) -> dict:
-    data = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I))
+    data = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE))
     if not isinstance(data, dict) or data.get("request_id") != request:
         raise ValueError("Sai mã yêu cầu hoặc lời gốc đã thay đổi. Hãy tạo lại prompt ①.")
-    context = data.get("context", {})
-    if not isinstance(context, dict) or not isinstance(data.get("edits"), list):
-        raise ValueError("Cần context dạng object và edits dạng danh sách.")
+    message = "Cần context dạng object và edits dạng danh sách."
+    context = require_json_type(data.get("context", {}), dict, message)
+    proposals = require_json_type(data.get("edits"), list, message)
     fields = ("topic", "style", "audience", "address")
     context = {k: " ".join(context[k].split()) for k in fields if isinstance(context.get(k), str)}
     by_id = {s["id"]: s for s in rows}
     edits = {}
-    for edit in data["edits"]:
+    for edit in proposals:
         if not isinstance(edit, dict) or type(edit.get("id")) is not int:
             raise ValueError("Thiếu ID số nguyên trong edits.")
         sid = edit["id"]
@@ -250,10 +253,11 @@ def review(work: Path, raw: str, *, apply=False, selected: list[int] | None = No
             proposed.append(row)
     updated = segment.apply_source_actions(proposed, actions, work) if selected else rows
     result.update(source=sync.digest(updated), selected=selected)
-    if updated != rows:
-        structural = any(candidates[i]["action"] in ("merge", "split", "drop") for i in selected)
-        save_source(work, updated, structural=structural)
-    write_json(work / "manual/source_review.json", result)
+    with translation_transaction.writing(work, group="source"):
+        if updated != rows:
+            structural = any(candidates[i]["action"] in ("merge", "split", "drop") for i in selected)
+            save_source(work, updated, structural=structural)
+        write_json(work / "manual/source_review.json", result)
     return result
 
 

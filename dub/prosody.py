@@ -12,6 +12,7 @@ và chuyển giao có kiểm soát sang giọng TTS tiếng Việt (an toàn tha
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 import subprocess
@@ -20,10 +21,19 @@ from pathlib import Path
 
 import numpy as np
 
-from dub.sync import digest
 from dub import rhythm
-from dub.utils import ffmpeg_exe, log, read_json, read_wav, run_ffmpeg, soft_limit, time_stretch, write_json, write_wav
-
+from dub.sync import digest
+from dub.utils import (
+    ffmpeg_exe,
+    log,
+    read_json,
+    read_wav,
+    run_ffmpeg,
+    soft_limit,
+    time_stretch,
+    write_json,
+    write_wav,
+)
 
 # ---------------------------------------------------------------- trích xuất F0 (FFT-YIN) & năng lượng thuần NumPy
 
@@ -185,11 +195,11 @@ def delivery_for(row: dict) -> str:
         return "question"
     if text.endswith((",", ";", ":", "—", "–")):
         return "continuation"
-    if re.match(r"(?:tiếp theo|chuyển sang|sang phần|cuối cùng|bây giờ hãy)\b", text, re.I):
+    if re.match(r"(?:tiếp theo|chuyển sang|sang phần|cuối cùng|bây giờ hãy)\b", text, re.IGNORECASE):
         return "transition"
-    if re.match(r"(?:điểm quan trọng|điều cốt lõi|hãy nhớ|lưu ý)\b", text, re.I):
+    if re.match(r"(?:điểm quan trọng|điều cốt lõi|hãy nhớ|lưu ý)\b", text, re.IGNORECASE):
         return "emphatic"
-    if re.match(r"(?:nghĩa là|tức là|nói cách khác|ví dụ)\b", text, re.I):
+    if re.match(r"(?:nghĩa là|tức là|nói cách khác|ví dụ)\b", text, re.IGNORECASE):
         return "explain"
     return "neutral"
 
@@ -200,7 +210,7 @@ CONTOUR_VERSION = 1
 def _smooth_continuations(sentences: list[dict], segments: dict, min_pitch: float) -> None:
     """Lấy một phần nhỏ mức âm và cao độ của câu kề, không truyền hiệu ứng qua nhiều câu."""
     original = {k: dict(v) for k, v in segments.items()}
-    for left, right in zip(sentences, sentences[1:]):
+    for left, right in itertools.pairwise(sentences):
         a, b = str(left["id"]), str(right["id"])
         if (original[a]["delivery"] != "continuation"
                 or original[b]["delivery"] not in ("neutral", "continuation", "explain")
@@ -276,8 +286,8 @@ def analyze_video_prosody(work: Path, sentences: list[dict], cfg_prosody: dict |
     if not features:
         wav, sr = read_wav(audio_path)
         for s in sentences:
-            a = max(0, int(round(float(s["start"]) * sr)))
-            b = min(wav.size, int(round(float(s["end"]) * sr)))
+            a = max(0, round(float(s["start"]) * sr))
+            b = min(wav.size, round(float(s["end"]) * sr))
             features[s["id"]] = extract_utterance_prosody(wav[a:b], sr) if b > a + 32 else {
                 "energy_db": -60.0, "energy_arc": [0.0, 0.0, 0.0],
                 "f0_hz": 0.0, "f0_std_st": 0.0, "end_slope_st": 0.0,
@@ -372,7 +382,7 @@ def has_rubberband() -> bool:
     """Kiểm tra bản FFmpeg hiện tại có hỗ trợ bộ lọc rubberband (bảo toàn formant) hay không."""
     try:
         res = subprocess.run([ffmpeg_exe(), "-hide_banner", "-filters"],
-                             capture_output=True, text=True, encoding="utf-8", errors="replace")
+                             check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         return res.returncode == 0 and "rubberband" in res.stdout
     except Exception:  # noqa: BLE001
         return False

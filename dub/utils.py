@@ -34,6 +34,13 @@ def read_json(path):
         raise ValueError(f"{Path(path).name} không phải tệp UTF-8 hợp lệ.") from exc
 
 
+def require_json_type(value, expected: type, message: str):
+    """Trả lại dữ liệu đúng dạng. JSON sai cấu trúc là lỗi dữ liệu đầu vào của CLI và Studio."""
+    if isinstance(value, expected):
+        return value
+    raise ValueError(message)
+
+
 def read_optional_json(path: Path, default):
     """Chỉ dùng giá trị mặc định khi thiếu tệp. JSON hỏng vẫn báo lỗi."""
     try:
@@ -108,7 +115,7 @@ def ffmpeg_exe() -> str:
 def run_ffmpeg(args: list, desc: str = "") -> None:
     cmd = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *map(str, args)]
     log.debug("ffmpeg %s", " ".join(cmd[1:]))
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise RuntimeError(f"ffmpeg lỗi{(' khi ' + desc) if desc else ''}:\n{res.stderr.strip()[-2000:]}")
 
@@ -122,7 +129,7 @@ def media_duration(path) -> float:
         return float(sf.info(str(path)).duration)
     res = subprocess.run(
         [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(path)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr)
     if not m:
@@ -140,7 +147,7 @@ def decode_audio(path, sr: int, mono: bool = True) -> np.ndarray:
     ch = 1 if mono else 2
     cmd = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(path),
            "-vn", "-ac", str(ch), "-ar", str(sr), "-f", "f32le", "-"]
-    res = subprocess.run(cmd, capture_output=True)
+    res = subprocess.run(cmd, check=False, capture_output=True)
     if res.returncode != 0:
         raise RuntimeError(f"Không giải mã được {path}: {res.stderr.decode('utf-8', 'replace')[-1000:]}")
     data = np.frombuffer(res.stdout, dtype=np.float32).copy()
@@ -152,9 +159,13 @@ def _wav_duration(path: Path, size: int, modified: int) -> float:
     return media_duration(path)
 
 
-def wav_stamp(path: Path) -> list[int]:
+def file_stamp(path: Path) -> list[int]:
+    """Dấu tệp dùng chung cho đầu vào từng khâu, WAV, mốc cảnh và bộ xuất."""
     st = path.stat()
     return [st.st_size, st.st_mtime_ns]
+
+
+wav_stamp = file_stamp
 
 
 def valid_wav(path: Path, duration: float, stamp: list[int] | None = None) -> bool:
@@ -300,7 +311,7 @@ def setup_cuda_dlls() -> None:
 
         dirs.append(str(Path(torch.__file__).parent / "lib"))
     except Exception:  # noqa: BLE001
-        pass
+        log.debug("Không tìm được thư mục DLL của PyTorch, tiếp tục tìm trong các gói NVIDIA.")
     for base in sys.path:
         dirs.extend(glob.glob(os.path.join(base, "nvidia", "*", "bin")))
     for d in dirs:
@@ -329,7 +340,7 @@ def free_gpu() -> None:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     except Exception:  # noqa: BLE001
-        pass
+        log.debug("Không dọn được bộ nhớ đệm CUDA.")
 
 
 def is_oom(exc: BaseException) -> bool:
@@ -339,7 +350,7 @@ def is_oom(exc: BaseException) -> bool:
 
 def fmt_time(sec: float) -> str:
     sec = max(0.0, sec)
-    m, s = divmod(int(round(sec)), 60)
+    m, s = divmod(round(sec), 60)
     h, m = divmod(m, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
@@ -364,48 +375,39 @@ def work_lock(work: Path):
     lock_path = work / ".lock"
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
     locked = False
+    windows = sys.platform == "win32"
     try:
-        if sys.platform == "win32":
+        if windows:
             import msvcrt
 
             os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
-            try:
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            except OSError as exc:
-                holder = _read_lock_holder(fd)
-                raise WorkLockError(
-                    f"Thư mục {work} đang được một tiến trình khác xử lý"
-                    + (f" ({holder})" if holder else "")
-                    + ". Hãy đợi chạy xong hoặc dừng tiến trình kia trước khi chạy lại."
-                ) from exc
         else:
             import fcntl
 
-            try:
+        try:
+            if windows:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                holder = _read_lock_holder(fd)
-                raise WorkLockError(
-                    f"Thư mục {work} đang được một tiến trình khác xử lý"
-                    + (f" ({holder})" if holder else "")
-                    + ". Hãy đợi chạy xong hoặc dừng tiến trình kia trước khi chạy lại."
-                ) from exc
+        except OSError as exc:
+            holder = _read_lock_holder(fd)
+            raise WorkLockError(
+                f"Thư mục {work} đang được một tiến trình khác xử lý"
+                + (f" ({holder})" if holder else "")
+                + ". Hãy đợi chạy xong hoặc dừng tiến trình kia trước khi chạy lại."
+            ) from exc
         locked = True
-        info = f"pid={os.getpid()}\n".encode("utf-8")
+        info = f"pid={os.getpid()}\n".encode()
         os.lseek(fd, 0, os.SEEK_SET)
         os.write(fd, info.ljust(64, b" "))
         yield lock_path
     finally:
         if locked:
             try:
-                if sys.platform == "win32":
-                    import msvcrt
-
+                if windows:
                     os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
                     msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
                 else:
-                    import fcntl
-
                     fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
                 pass
@@ -469,11 +471,8 @@ def project_disk_usage(work: Path) -> tuple[int, int]:
 
 def _on_rm_error(func, path, _exc_info) -> None:
     """Bỏ cờ chỉ đọc (read-only) trên Windows trước khi thử xóa lại."""
-    try:
-        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-        func(path)
-    except OSError:
-        raise
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    func(path)
 
 
 def delete_project(work_root: Path, vid: str) -> dict:

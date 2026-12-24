@@ -14,7 +14,7 @@ def corpus(tmp_path):
     cfg.write_text(f"work_dir: {tmp_path.as_posix()}/work\nmode: thuyet_minh\n"
                    "align: {dynamic_timeline: true, scene_detect: false}\n", encoding="utf8")
     w = tmp_path / "work/book"
-    rows = [dict(id=i, start=n*3, end=n*3+2, text=f"Line {i}.") for n, i in enumerate([8, 12, 3, 17, 9])]
+    rows = [{"id": i, "start": n*3, "end": n*3+2, "text": f"Line {i}."} for n, i in enumerate([8, 12, 3, 17, 9])]
     write_json(w / "sentences.json", rows)
     write_json(w / "meta.json", {"duration": 15})
     write_json(w / "manual/source_review.json", {"source": sync.digest(rows), "context": {"topic": "Bài học"}})
@@ -23,8 +23,8 @@ def corpus(tmp_path):
 
 
 def raw(rows, ids, ipa=None, **fields):
-    return json.dumps(dict(source_id=sync.digest(rows), phonemes=ipa or {},
-                           sentences=[dict(id=i, vi=f"Câu {i}.", **fields) for i in ids]))
+    return json.dumps({"source_id": sync.digest(rows), "phonemes": ipa or {},
+                       "sentences": [dict(id=i, vi=f"Câu {i}.", **fields) for i in ids]})
 
 
 def content(prompt):
@@ -42,6 +42,8 @@ URL = "/api/project/book"
     {"items": [{"id": 8.9, "vi": "Không phải câu tám."}]},
     {"id": "8", "vi": "Sai định dạng."},
     {"sentences": [{"id": 8, "vi": "Đã thay."}], "ipa": {"Demo": False}},
+    {"sentences": [{"id": 8, "vi": "Đã thay."}], "phonemes": {"Demo": "/. /"}},
+    {"sentences": [{"id": 8, "vi": "Đã thay."}], "phonemes": {"Demo": "dˈɛmoʊ", "DEMO": "dˈiːmoʊ"}},
 ])
 def test_versioned_reply_cannot_use_unchecked_legacy_fields(corpus, bad_block):
     w, _, rows = corpus
@@ -55,7 +57,7 @@ def test_versioned_reply_cannot_use_unchecked_legacy_fields(corpus, bad_block):
 
 @pytest.mark.parametrize("field,value", [("id", True), ("start", False), ("end", True), ("vi", ["Chào."])])
 def test_row_fields_must_keep_their_json_types(field, value):
-    row = dict(id=1, start=0, end=1, en="Hi.", vi="Chào.")
+    row = {"id": 1, "start": 0, "end": 1, "en": "Hi.", "vi": "Chào."}
     with pytest.raises(ValueError):
         sync.validate_rows([{**row, field: value}])
 
@@ -196,7 +198,7 @@ def test_first_import_ipa_failure_removes_new_files(corpus, monkeypatch):
 def test_interrupted_translation_is_recovered_before_next_write(corpus, monkeypatch, reopen):
     from dub import translation_transaction
 
-    w, cfg, rows = corpus
+    w, cfg, _rows = corpus
     before = files(w)
     with monkeypatch.context() as m:
         # Mô phỏng tiến trình dừng trước khi khối xử lý lỗi có thể phục hồi.
@@ -215,6 +217,27 @@ def test_interrupted_translation_is_recovered_before_next_write(corpus, monkeypa
             assert cli.main(["import-translate", w.name, "--config", str(cfg)]) == 1
         assert client.get(URL).is_success
     assert before == files(w)
+
+
+def test_sync_rolls_back_source_when_missing_prompt_fails(corpus, monkeypatch):
+    w, _, rows = corpus
+    write_json(w / "translated.json", translate._translated_rows(rows, {}, {r["id"]: "Đã dịch." for r in rows}))
+    rows[1]["text"] = "Changed."
+    write_json(w / "sentences.json", rows)
+    before = files(w)
+
+    def fail(*args, **kwargs):
+        raise OSError("Lỗi tạo prompt")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(translate, "build_manual_prompt", fail)
+        with pytest.raises(OSError, match="Lỗi tạo prompt"):
+            translate.sync_manual(w, cli.ROOT)
+    assert files(w) == before
+    with pytest.raises(ValueError, match="missing.txt"):
+        translate.sync_manual(w, cli.ROOT)
+    assert read_json(w / "manual/source.json")["pending"] == [12]
+    assert [r["id"] for r in content((w / "manual/missing.txt").read_text("utf8"))] == [12]
 
 
 def test_failure_preparing_missing_prompt_keeps_previous_part(corpus, monkeypatch):
@@ -247,7 +270,7 @@ def test_prompt_parts_preserve_order_neighbors_and_review_without_writes(corpus)
 
 
 def test_split_prefers_anchors_and_never_drops_tail():
-    items = [dict(id=i, en="Example", anchor=i==4) for i in range(8)]
+    items = [{"id": i, "en": "Example", "anchor": i==4} for i in range(8)]
     assert translation_parts.split_ids(items, 5) == [[0, 1, 2, 3], [4, 5, 6, 7]]
     assert translation_parts.split_ids(items, 1) == [[i] for i in range(8)]
 
@@ -382,11 +405,11 @@ def test_equivalent_relations(en,vi):
 
 def test_qc_group_preview_and_silence_do_not_change_request_or_stop(corpus):
     w,cfg,_ = corpus
-    rows = [dict(id=8,start=0,end=4,en="Revenue rose by 20%.",vi="Doanh thu giảm 20%.",source_tail_ms=400),
-            dict(id=12,start=4.4,end=6,en="Hello.",vi="Chào.")]
+    rows = [{"id": 8,"start": 0,"end": 4,"en": "Revenue rose by 20%.","vi": "Doanh thu giảm 20%.","source_tail_ms": 400},
+            {"id": 12,"start": 4.4,"end": 6,"en": "Hello.","vi": "Chào."}]
     write_json(w / "translated.json", rows)
-    write_json(w / "sentences.json", [dict(id=r["id"],text=r["en"],start=r["start"],end=r["end"]) for r in rows])
-    timeline = [dict(id=8,start=0,duration=2),dict(id=12,start=4.4,duration=1.6)]
+    write_json(w / "sentences.json", [{"id": r["id"],"text": r["en"],"start": r["start"],"end": r["end"]} for r in rows])
+    timeline = [{"id": 8,"start": 0,"duration": 2},{"id": 12,"start": 4.4,"duration": 1.6}]
     report = qc.evaluate_timeline(timeline, rows, video_duration=6)
     assert report["flagged_ids"] == [8]
     write_json(w / "timeline.json",timeline)
@@ -486,6 +509,40 @@ def test_source_change_preserves_manual_ipa_even_with_different_case(corpus, loc
         assert read_json(w / "phonemes.json") == local
 
 
+@pytest.mark.parametrize("action", ["edit", "cancel", "restore"])
+def test_session_failure_restores_prompt_and_revision(corpus, monkeypatch, action):
+    from pathlib import Path
+
+    w, cfg, rows = corpus
+    url = URL + "/translation-session"
+    with TestClient(web.create_app(cfg)) as client:
+        client.post(URL + "/import-reply", json={"reply_text": raw(rows, [8, 12])}).raise_for_status()
+        session = client.get(url).json()
+        if action == "restore":
+            client.post(url, json={"action": "cancel", "revision": session["revision"]}).raise_for_status()
+            session = client.get(url).json()
+        body = {"action": action, "revision": session["revision"], "reply_text": raw(rows, [8])}
+        if action == "restore":
+            body["key"] = session["history"][0]
+        before = files(w)
+        target = "prompt.txt" if action == "cancel" else "missing.txt"
+        write = Path.write_text
+
+        def fail(path, *a, **kw):
+            if path.name == target:
+                raise PermissionError("Đang khóa prompt")
+            return write(path, *a, **kw)
+
+        with monkeypatch.context() as m:
+            m.setattr(Path, "write_text", fail)
+            res = client.post(url, json=body)
+            assert res.status_code == 400 and "khóa prompt" in res.text
+        assert client.get(url).json()["revision"] == session["revision"]
+        assert {p: v for p, v in files(w).items() if "backups" not in p.parts} == {
+            p: v for p, v in before.items() if "backups" not in p.parts}
+        client.post(url, json=body).raise_for_status()
+
+
 def test_session_edit_cancel_restore_and_complete(corpus):
     w, cfg, rows = corpus
     url = URL + "/translation-session"
@@ -498,19 +555,19 @@ def test_session_edit_cancel_restore_and_complete(corpus):
         reply = session["reply"]
         reply["sentences"][0]["vi"] = "Đã sửa."
         reply["sentences"].pop()
-        edit = dict(action="edit", revision=session["revision"], reply_text=json.dumps(reply))
+        edit = {"action": "edit", "revision": session["revision"], "reply_text": json.dumps(reply)}
         c.post(url, json=edit).raise_for_status()
         assert c.get(URL).json()["pending_ids"] == [12, 3, 17, 9]
         assert c.post(url, json=edit).status_code == 400
         session = c.get(url).json()
         assert session["reply"] == reply
-        c.post(url, json=dict(action="cancel", revision=session["revision"])).raise_for_status()
+        c.post(url, json={"action": "cancel", "revision": session["revision"]}).raise_for_status()
         assert c.get(URL).json()["partial"] is None
         assert not (w / "manual/missing.txt").exists()
         current = c.get(url).json()
         assert len(current["history"]) == 2 and not current["active"]
         assert c.get(url, params={"key": "../manual/source"}).status_code == 400
-        restore = dict(action="restore", key=current["history"][0], revision=current["revision"])
+        restore = {"action": "restore", "key": current["history"][0], "revision": current["revision"]}
         c.post(url, json=restore).raise_for_status()
         assert c.get(url).json()["reply"] == reply
         assert not (w / "translated.json").exists() and not (w / "phonemes.json").exists()
@@ -520,7 +577,7 @@ def test_session_edit_cancel_restore_and_complete(corpus):
 
 
 def test_source_change_archives_and_only_restores_verified_lines(corpus):
-    w, cfg, rows = corpus
+    _w, cfg, rows = corpus
     url = URL + "/translation-session"
     with TestClient(web.create_app(cfg)) as c:
         first = raw(rows, [8, 12], {"Demo": "dˈɛmoʊ"}, delivery="calm")
@@ -533,7 +590,7 @@ def test_source_change_archives_and_only_restores_verified_lines(corpus):
         assert preview["reply"] == json.loads(first)
         assert [r["id"] for r in preview["restore"]["sentences"]] == [12]
         assert not preview["restore"]["phonemes"]
-        c.post(url, json=dict(action="restore", revision=current["revision"], key=key)).raise_for_status()
+        c.post(url, json={"action": "restore", "revision": current["revision"], "key": key}).raise_for_status()
         assert c.get(URL).json()["pending_ids"] == [8, 3, 17, 9]
         assert c.get(url).json()["reply"] == preview["restore"]
 
@@ -552,10 +609,10 @@ def test_fix_conflict_in_received_part_preserves_local_edits(corpus):
         old = read_json(w / "translated.json")
         session = c.get(url).json()
         for invalid in [raw(rows, [8, 8]), raw(rows, [90]), raw(rows, [8, 12, 3, 17, 9]), "{}"]:
-            r = c.post(url, json=dict(action="edit", revision=session["revision"], reply_text=invalid))
+            r = c.post(url, json={"action": "edit", "revision": session["revision"], "reply_text": invalid})
             assert r.status_code == 400
-        c.post(url, json=dict(action="edit", revision=session["revision"],
-                              reply_text=raw(rows, [8, 12]))).raise_for_status()
+        c.post(url, json={"action": "edit", "revision": session["revision"],
+                          "reply_text": raw(rows, [8, 12])}).raise_for_status()
         assert submit(last).json()["ok"]
         assert read_json(w / "translated.json") == old
 

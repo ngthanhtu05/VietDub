@@ -11,12 +11,12 @@ from dub.utils import read_json, write_json
 @pytest.fixture
 def project(tmp_path):
     work = tmp_path / "work" / "clip"
-    rows = [dict(id=1, start=0, end=2, text="Open Cloud MD."),
-            dict(id=2, start=2, end=6, text="Save it. Then exit."),
-            dict(id=3, start=6, end=8, text="Try DropBot.")]
+    rows = [{"id": 1, "start": 0, "end": 2, "text": "Open Cloud MD."},
+            {"id": 2, "start": 2, "end": 6, "text": "Save it. Then exit."},
+            {"id": 3, "start": 6, "end": 8, "text": "Try DropBot."}]
     write_json(work / "sentences.json", rows)
-    write_json(work / "meta.json", dict(title="Using CLAUDE.md", duration=8))
-    words = [dict(word=" " + word, start=start, end=end) for word, start, end in
+    write_json(work / "meta.json", {"title": "Using CLAUDE.md", "duration": 8})
+    words = [{"word": " " + word, "start": start, "end": end} for word, start, end in
              [("Save", 2, 2.6), ("it.", 2.6, 3.4), ("Then", 4.1, 5), ("exit.", 5, 6)]]
     write_json(work / "asr.json", {"segments": [{"words": words}]})
     write_json(work / "vad.json", {"speech_segments": [{"start": 0, "end": 3.4}, {"start": 4.1, "end": 8}]})
@@ -32,6 +32,66 @@ def source_reply(code):
                             "reason": "Tiêu đề", "start": 999, "end": 1000},
                            {"id": 2, "action": "split", "after": 2, "reason": "Hai mệnh đề"},
                            {"id": 3, "action": "replace", "text": "Try GrokBot.", "confidence": "low"}]})
+
+
+@pytest.mark.parametrize("name", ["sentences.prev.json", "source_edit.json", "sentences.json", "source_review.json", "prompt"])
+def test_source_failure_keeps_previous_edit_protected(project, monkeypatch, name):
+    w, cfg = project
+    url = "/api/project/clip"
+    with TestClient(web.create_app(cfg)) as client:
+        client.post(url + "/source", json={"updates": {"1": "First edit."}}).raise_for_status()
+        old = read_json(w / "sentences.json")
+        code = client.post(url + "/review-source", json={"action": "export"}).json()["request_id"]
+        body = {"action": "apply", "reply_text": source_reply(code), "ids": [1]}
+
+        def snapshot():
+            return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in w.rglob("*") if p.is_file() and p.name != ".lock"}
+
+        before = snapshot()
+
+        def fail(path, value):
+            if path.name == name:
+                raise PermissionError("Tệp đang bị khóa")
+            write_json(path, value)
+
+        with monkeypatch.context() as m:
+            m.setattr(source_review, "write_json", fail)
+            if name == "prompt":
+                def stop(*args, **kwargs):
+                    raise OSError("Tệp đang bị khóa")
+                m.setattr(translate, "build_manual_prompt", stop)
+            res = client.post(url + "/review-source", json=body)
+            assert res.status_code == 400 and "đang bị khóa" in res.text
+        assert snapshot() == before
+        assert source_review.protected_source(w, old)
+        client.post(url + "/review-source", json=body).raise_for_status()
+
+
+def test_source_interrupted_while_syncing_translation(project, monkeypatch):
+    from dub import translation_transaction
+    from dub.utils import work_lock
+
+    w, _ = project
+    rows = read_json(w / "sentences.json")
+    with work_lock(w):
+        source_review.save_source(w, rows, structural=False)
+        write_json(w / "translated.json", translate._translated_rows(rows, {}, {1: "Một.", 2: "Hai.", 3: "Ba."}))
+        before = read_json(w / "translated.json")
+        with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt):
+            m.setattr(translation_transaction, "recover", lambda work: None)
+            with translation_transaction.writing(w, group="source"):
+                source_review.save_source(w, rows[:2], structural=True)
+                translate.export_manual_prompt(w, cli.ROOT)
+                assert len(read_json(w / "translated.json")) == 2
+                raise KeyboardInterrupt
+        replies = [w / "manual" / name for name in ("reply.txt", "source_reply.txt", "qc_fix_reply.txt")]
+        for path in replies:
+            path.write_text("Phản hồi mới", encoding="utf8")
+        translation_transaction.recover(w)
+        assert all(path.read_text(encoding="utf8") == "Phản hồi mới" for path in replies)
+        assert read_json(w / "translated.json") == before
+        assert read_json(w / "sentences.json") == rows and source_review.protected_source(w, rows)
+        assert not list((w / "backups/edits").glob("*.json"))
 
 
 def test_review_preview_and_split_are_bound_to_whisper_words(project):
@@ -181,7 +241,7 @@ def test_append_keeps_local_dialogue_delivery_and_ipa(project):
 def real_report(w):
     rows = [{**s, "en": s["text"], "vi": "Câu số " + str(s["id"])} for s in read_json(w / "sentences.json")]
     write_json(w / "translated.json", rows)
-    idx = {str(i): dict(duration=d, syllables=int(5*d)) for i, d in enumerate([2.8, 4.1, 2], 1)}
+    idx = {str(i): {"duration": d, "syllables": int(5*d)} for i, d in enumerate([2.8, 4.1, 2], 1)}
     idx["1"].update(cer=.6, heard="Câu gì")
     write_json(w / "tts/index.json", idx)
     tl = [{"id": i, "start": s, "duration": d, "speed": v}
@@ -201,6 +261,7 @@ def test_no_edit_before_qc_and_combined_actions(project):
     real_report(w)
     result = translate.export_qc_fix_prompt(w, cli.ROOT, content_ids=[2], natural_ids=[2])
     assert result["flagged_ids"] == [1, 2]
+    assert "1 câu có cảnh báo QC và 1 câu do người biên tập chọn thêm" in result["prompt_text"]
     one, two = result["items"]
     assert one["actions"] == ["shorten", "rewrite_pronounce"] and one["tts_heard"] == "Câu gì"
     assert one["actual_sec"] == 2.8 and one["aligned_sec"] == 2 and one["target_sec"] == 2
@@ -271,7 +332,7 @@ def test_silence_due_to_timing_is_not_a_request_for_more_words(project):
 
 
 def test_small_tempo_adjustment_keeps_sql_within_borrow_limit():
-    rows = [dict(id=1, start=0, end=8.4), dict(id=2, start=8.6, end=17.1)]
+    rows = [{"id": 1, "start": 0, "end": 8.4}, {"id": 2, "start": 8.6, "end": 17.1}]
     placed = timeline.dynamic_place(rows, {1: 1.62, 2: 9.88}, 17.1, {"smart_pause": True})
     assert 1 < placed[1]["speed"] <= 1.03
     assert abs(placed[1]["borrowed_sec"]) <= 1.2
@@ -279,10 +340,10 @@ def test_small_tempo_adjustment_keeps_sql_within_borrow_limit():
 
 
 def test_last_line_qc_respects_video_boundary_and_source_tail():
-    row = dict(id=1, start=1, end=5, source_tail_ms=800)
+    row = {"id": 1, "start": 1, "end": 5, "source_tail_ms": 800}
 
     def check(duration):
-        tl = [dict(id=1, start=1, duration=duration)]
+        tl = [{"id": 1, "start": 1, "duration": duration}]
         return qc.evaluate_timeline(tl, [row], video_duration=5)["segments"][0]
 
     assert check(3.2)["passed"]
@@ -293,6 +354,7 @@ def test_last_line_qc_respects_video_boundary_and_source_tail():
 
 def test_restored_pause_only_fills_the_missing_part(tmp_path):
     import numpy as np
+
     from dub.align import extend_internal_pauses
     from dub.utils import write_wav
 

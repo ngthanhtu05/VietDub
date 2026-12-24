@@ -16,8 +16,8 @@ import soundfile as sf
 
 from dub import bilingual, emphasis, mix, prosody, sync, timeline, tts, visual_review
 from dub.subtitles import CPS_LIMIT, srt_span_ms, srt_time
-from dub.vad import with_pauses
 from dub.utils import ffmpeg_exe, read_json, read_optional_json, read_wav, wav_stamp
+from dub.vad import with_pauses
 
 
 def apply_edits(rows: list[dict], body: dict) -> int:
@@ -45,9 +45,9 @@ def apply_edits(rows: list[dict], body: dict) -> int:
                 row["emphasis"] = phrase
             else:
                 raise ValueError(f"Chọn 1–8 từ liền nhau, xuất hiện đúng một lần trong câu {key}.")
-        elif row.get("emphasis") and row["emphasis"] != emphasis.OFF:
-            if not emphasis.valid_phrase(row["vi"], row["emphasis"]):
-                row.pop("emphasis")
+        elif (row.get("emphasis") and row["emphasis"] != emphasis.OFF
+              and not emphasis.valid_phrase(row["vi"], row["emphasis"])):
+            row.pop("emphasis")
         if key in tones:
             tone = tones[key]
             if tone == "":
@@ -125,8 +125,8 @@ def subtitles(work: Path, cfg: dict, body: dict) -> dict:
             if a < last_end:
                 issues.append(f"Chồng {min(last_end, b) - a} ms")
             last_end = max(last_end, b)
-            frames.append(dict(id=sid, start=srt_time(a / 1000), end=srt_time(b / 1000),
-                               text=text, issues=issues, cps=cps, fast_languages=fast))
+            frames.append({"id": sid, "start": srt_time(a / 1000), "end": srt_time(b / 1000),
+                           "text": text, "issues": issues, "cps": cps, "fast_languages": fast})
         tracks[name] = frames
     return {"aligned": aligned, "tracks": tracks, "cps_limit": CPS_LIMIT}
 
@@ -230,7 +230,7 @@ def visual_clip(work: Path, cfg: dict, body: dict) -> tuple[bytes, int, int]:
             "-c:a", "aac", "-movflags", "+faststart", str(clip),
         ]
         try:
-            process = subprocess.run(cmd, input=_wav(voice, tts.SR), capture_output=True, timeout=45)
+            process = subprocess.run(cmd, check=False, input=_wav(voice, tts.SR), capture_output=True, timeout=45)
         except subprocess.TimeoutExpired as exc:
             raise ValueError("Tạo đoạn xem quá lâu. Hãy thử lại.") from exc
         if process.returncode or not clip.is_file() or not clip.stat().st_size:
@@ -278,7 +278,7 @@ class VoicePreview:
             for i, job in enumerate(jobs):
                 if "wave" in job:
                     write_wav(Path(tmp) / f"{i}.wav", job.pop("wave"), tts.SR)
-            payload = json.dumps(dict(cfg=cfg, dictionary=dictionary, jobs=jobs, tmp=tmp))
+            payload = json.dumps({"cfg": cfg, "dictionary": dictionary, "jobs": jobs, "tmp": tmp})
             with self._lock:
                 if self._cancelled:
                     raise ValueError("Đã hủy nghe thử.")
@@ -392,9 +392,8 @@ class VoicePreview:
             raise ValueError("Chọn bản gốc, bản thử hoặc bản đã căn.")
         if any(len(r["vi"]) > 2000 for r in section):
             raise ValueError("Câu nghe thử quá dài. Hãy kiểm tra lại lời dịch.")
-        ipa = body.get("phonemes")
-        if ipa is not None and (not isinstance(ipa, dict) or any(not isinstance(v, str) for v in ipa.values())):
-            raise ValueError("Bảng IPA không hợp lệ.")
+        from dub.textnorm import validate_ipa_table
+        ipa = validate_ipa_table(body["phonemes"]) if "phonemes" in body else None
         if type(body.get("natural_reading")) is bool:
             cfg = {**cfg, "tts": {**cfg["tts"], "natural_reading": body["natural_reading"]}}
         synth = tts.Synth(cfg["tts"], root, work, ipa=ipa)
@@ -410,11 +409,11 @@ class VoicePreview:
                 text = synth.normalize(spoken)
                 engine_text = tts.voice_text(text, synth.engine.phoneme_dict)
                 vi = tts.effective_text(row, short)
-                lines.append(dict(id=row["id"], en=row["en"], vi=vi,
-                                  tts=engine_text, pauses=notes,
-                                  emphasis=emphasis.choose(row, vi, cfg["tts"].get("natural_reading")),
-                                  ipa=bilingual.readings(engine_text, synth.engine.phoneme_dict)))
-            return dict(voice=synth.engine.voice, lines=lines, voice_revision=voice_revision)
+                lines.append({"id": row["id"], "en": row["en"], "vi": vi,
+                              "tts": engine_text, "pauses": notes,
+                              "emphasis": emphasis.choose(row, vi, cfg["tts"].get("natural_reading")),
+                              "ipa": bilingual.readings(engine_text, synth.engine.phoneme_dict)})
+            return {"voice": synth.engine.voice, "lines": lines, "voice_revision": voice_revision}
         return self._voice(work, cfg, synth, rows, section, short)
 
 

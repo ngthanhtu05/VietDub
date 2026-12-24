@@ -6,18 +6,26 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dub import preview, sync, timeline, visual_review, web
-from dub.utils import (decode_audio, media_duration, read_json, run_ffmpeg, wav_stamp,
-                       work_lock, write_json, write_wav)
+from dub.utils import (
+    decode_audio,
+    media_duration,
+    read_json,
+    run_ffmpeg,
+    wav_stamp,
+    work_lock,
+    write_json,
+    write_wav,
+)
 
 
 def samples(offsets):
     rows, aligned = [], []
     for sid, delta in zip([9, 21, 4, 3], offsets):
         start = len(rows) + 2
-        rows.append(dict(id=sid, start=start, end=start + .95, en=f"{sid}.", vi=f"{sid}."))
-        aligned.append(dict(id=sid, start=start + delta / 1000, duration=.3,
-                            orig_start=start, orig_end=start + .95, file=f"tts_fit/{sid:04}.wav",
-                            spoken_digest=sync.digest(f"{sid}.")))
+        rows.append({"id": sid, "start": start, "end": start + .95, "en": f"{sid}.", "vi": f"{sid}."})
+        aligned.append({"id": sid, "start": start + delta / 1000, "duration": .3,
+                        "orig_start": start, "orig_end": start + .95, "file": f"tts_fit/{sid:04}.wav",
+                        "spoken_digest": sync.digest(f"{sid}.")})
     return rows, aligned
 
 
@@ -29,7 +37,7 @@ def test_sequence_uses_signed_starts_and_chronology(sign):
     assert [v["offset_ms"] for v in info.values()] == [sign * i for i in (136, 454, 713)]
     for v in info.values():
         assert v["flagged"]
-        assert v["sequence"] == dict(first_id=9, last_id=4, first_ms=sign*136, last_ms=sign*713, count=3)
+        assert v["sequence"] == {"first_id": 9, "last_id": 4, "first_ms": sign*136, "last_ms": sign*713, "count": 3}
 
 
 @pytest.mark.parametrize("why", ["speaker", "scene", "anchor", "pause", "gap", "sign", "head", "short", "text"])
@@ -98,11 +106,11 @@ def project(tmp_path):
     cfg.write_text("work_dir: work\nmode: thuyet_minh\n", encoding="utf8")
     rows, aligned = samples([0, 450, 400])
     write_json(work / "meta.json", {"duration": 5})
-    write_json(work / "sentences.json", [dict(id=r["id"], start=r["start"], end=r["end"], text=r["en"])
+    write_json(work / "sentences.json", [{"id": r["id"], "start": r["start"], "end": r["end"], "text": r["en"]}
                                          for r in rows])
     write_json(work / "translated.json", rows)
     write_json(work / "manual/qc_request.json", {"request_id": "bảo toàn"})
-    write_json(work / "qc_report.json", dict(total=3, failed=0, segments=[]))
+    write_json(work / "qc_report.json", {"total": 3, "failed": 0, "segments": []})
     for t in aligned:
         write_wav(work / t["file"], .1 * np.sin(np.arange(4800) * .17), 16000)
     write_json(work / "timeline.json", aligned)
@@ -150,17 +158,17 @@ def test_only_current_scene_cache_and_effective_speech_are_used(project):
     timing = read_json(work / "timeline.json")
     timing[0]["start"] = 2.25
     timing[0]["spoken_digest"] = sync.digest("Nhấn Enter.")
-    write_json(work / "shortened.json", {"9": dict(src=text_hash("9."), vi="Nhấn Enter.")})
+    write_json(work / "shortened.json", {"9": {"src": text_hash("9."), "vi": "Nhấn Enter."}})
     write_json(work / "timeline.json", timing)
     write_json(work / "vad.json", {"speech_segments": [{"start": 3.3, "end": 4}]})
-    cache = dict(video_sig=wav_stamp(work / "video.mp4"), scene_cfg=timeline.scene_config({}),
-                 scene_times=[-1, 2.1, 5, "hỏng"])
+    cache = {"video_sig": wav_stamp(work / "video.mp4"), "scene_cfg": timeline.scene_config({}),
+             "scene_times": [-1, 2.1, 5, "hỏng"]}
     write_json(work / "anchors.json", cache)
     data = details(client)
     first, second, _ = (r["visual_review"] for r in data["rows"])
     assert first["flagged"] and first["scene_ms"] == 2100 and first["kind"] == "action"
     assert not second["flagged"] and second["head_ms"] == 300
-    for stale in (dict(video_sig=[1, 2]), dict(scene_cfg={})):
+    for stale in ({"video_sig": [1, 2]}, {"scene_cfg": {}}):
         write_json(work / "anchors.json", {**cache, **stale})
         first = details(client)["rows"][0]["visual_review"]
         assert first["scene_ms"] is None and not first["flagged"]

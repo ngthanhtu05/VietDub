@@ -10,7 +10,6 @@ from dub import asr, cli
 from dub.utils import read_json, write_wav
 from dub.web import JobManager, create_app, list_projects
 
-
 # ---------------------------------------------------------------- Phần A.1: separate trước asr + vocals.wav
 
 def test_separate_runs_before_asr_and_asr_prefers_vocals(tmp_path, monkeypatch):
@@ -66,7 +65,7 @@ def test_web_ui_endpoints_and_preview_mix(tmp_path):
 
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text(
-        f"work_dir: work\nmode: thuyet_minh\ntts:\n  vieneu:\n    voice: Hải Đăng\nmix:\n  original_volume: 0.25\n",
+        "work_dir: work\nmode: thuyet_minh\ntts:\n  vieneu:\n    voice: Hải Đăng\nmix:\n  original_volume: 0.25\n",
         encoding="utf-8",
     )
 
@@ -128,6 +127,54 @@ def test_invalid_audio_settings_leave_defaults_and_project_untouched(tmp_path, p
             assert (cfg.read_bytes(), project.read_bytes()) == before
 
 
+def test_configuration_version_and_scope_protect_saved_values(tmp_path):
+    from fastapi.testclient import TestClient
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("work_dir: work\nmix:\n  original_volume: 0.12\n", encoding="utf8")
+    w = tmp_path / "work/demo"
+    w.mkdir(parents=True)
+    url = "/api/project/demo"
+    with TestClient(create_app(cfg, tmp_path)) as client:
+        data = client.get(url).json()
+        guard = {"revision": data["config_revision"], "draft_scope": data["draft_scope"]}
+        res = client.post(url + "/config", json={**guard, "natural_reading": True})
+        assert res.is_success and res.json()["revision"] != guard["revision"]
+        assert client.post(url + "/config", json={**guard, "original_volume": .2}).status_code == 409
+        assert client.post(url + "/config", json={"draft_scope": "foreign", "original_volume": .2}).status_code == 409
+        assert read_json(w / "project.json") == {"natural_reading": True}
+        before = client.get(url).json()["config_revision"]
+        defaults = client.get("/api/bootstrap").json()["config_revision"]
+        client.post("/api/config", json={"original_volume": .36}).raise_for_status()
+        assert client.post("/api/config", json={"revision": defaults, "original_volume": .1}).status_code == 409
+        assert client.get("/api/bootstrap").json()["config"]["original_volume"] == .36
+        assert client.post(url + "/config", json={"revision": before, "original_volume": .2}).status_code == 409
+
+
+def test_short_mix_validates_decoded_audio_before_replacement(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from dub import web
+    from dub.utils import write_json
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("work_dir: work\nmode: thuyet_minh\n", encoding="utf8")
+    w = tmp_path / "work/demo"
+    write_json(w / "meta.json", {"duration": 4})
+    for name in ("audio.wav", "vi_voice.wav"):
+        write_wav(w / name, .1 * np.sin(.13 * np.arange(16000 * 4)), 16000)
+    with TestClient(create_app(cfg, tmp_path)) as client:
+        url = "/api/project/demo/preview-mix"
+        for start, length in [(0, 4), (3, 1)]:
+            res = client.post(url, json={"start": start, "duration": 15})
+            assert res.is_success and res.json()["duration"] == pytest.approx(length, abs=.02)
+        clip = w / "out/preview_mix.mp3"
+        saved = clip.read_bytes(), clip.stat().st_mtime_ns
+        for start in (-1, 4, 15, "NaN"):
+            assert client.post(url, json={"start": start}).status_code == 400
+        monkeypatch.setattr(web, "decode_audio", lambda *a: np.empty(0))
+        assert client.post(url, json={"start": 1}).status_code == 400
+        assert saved == (clip.read_bytes(), clip.stat().st_mtime_ns)
+
+
 def test_web_save_config_keeps_comments(tmp_path):
     from fastapi.testclient import TestClient
 
@@ -177,8 +224,9 @@ def test_update_yaml_text_only_touches_key_at_the_right_level():
 
 
 def test_web_security_media_lock_flag_injection_play_file_and_favicon(tmp_path):
-    from fastapi.testclient import TestClient
     import sys
+
+    from fastapi.testclient import TestClient
 
     work_root = tmp_path / "work"
     vid = "proj_abc"
@@ -223,9 +271,9 @@ def test_web_security_media_lock_flag_injection_play_file_and_favicon(tmp_path):
     # 5. work_lock chặn ghi translated.json khi có tiến trình khác đang giữ khóa -> trả 409
     holder = subprocess.Popen(
         [sys.executable, "-c",
-         "import sys, time; from pathlib import Path; from dub.utils import work_lock\n"
+         ("import sys, time; from pathlib import Path; from dub.utils import work_lock\n"
          "with work_lock(Path(sys.argv[1])):\n"
-         "    print('LOCKED', flush=True); time.sleep(10)",
+         "    print('LOCKED', flush=True); time.sleep(10)"),
          str(w)],
         stdout=subprocess.PIPE, text=True,
     )
@@ -293,6 +341,7 @@ def test_web_qc_fix_prompt_and_apply_partial_endpoints(tmp_path):
 
 def test_per_project_config_cli_web_and_speaker_gender_detection(tmp_path):
     from fastapi.testclient import TestClient
+
     from dub.prosody import infer_speaker_gender
     from dub.tts import list_vieneu_voices_meta
 
@@ -350,7 +399,9 @@ def test_per_project_config_cli_web_and_speaker_gender_detection(tmp_path):
 def test_delete_project_clean_isolated_lock_safe_cli_and_web(tmp_path, monkeypatch):
     import stat
     import sys
+
     from fastapi.testclient import TestClient
+
     from dub.utils import WorkLockError, delete_project
 
     work_root = tmp_path / "work"
@@ -396,9 +447,9 @@ def test_delete_project_clean_isolated_lock_safe_cli_and_web(tmp_path, monkeypat
     # 2. Khi tiến trình khác đang giữ work_lock trên vid_del -> trả 409, KHÔNG xóa bất kỳ file nào
     holder = subprocess.Popen(
         [sys.executable, "-c",
-         "import sys, time; from pathlib import Path; from dub.utils import work_lock\n"
+         ("import sys, time; from pathlib import Path; from dub.utils import work_lock\n"
          "with work_lock(Path(sys.argv[1])):\n"
-         "    print('LOCKED', flush=True); time.sleep(10)",
+         "    print('LOCKED', flush=True); time.sleep(10)"),
          str(work_root / vid_del)],
         stdout=subprocess.PIPE, text=True,
     )
@@ -442,6 +493,63 @@ def test_delete_project_clean_isolated_lock_safe_cli_and_web(tmp_path, monkeypat
     assert external_src.exists()
 
 
+def test_bootstrap_reads_defaults_once_and_isolates_each_video(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from dub import sync
+    from dub.utils import write_json
+
+    path = tmp_path / "config.yaml"
+    write_json(tmp_path / "work/first/project.json", {"voice": "Trúc Ly", "background_volume": 0})
+    write_json(tmp_path / "work/second/project.json", {})
+    reads, settings = [], {}
+    read_config = cli.read_config
+
+    def read_defaults(path):
+        reads.append(path)
+        return read_config(path)
+
+    def capture(work, *, cfg, mismatch):
+        settings[work.name] = cfg
+        return {"stale": False}
+
+    monkeypatch.setattr(cli, "read_config", read_defaults)
+    monkeypatch.setattr(sync, "render_state", capture)
+    with TestClient(create_app(path, tmp_path)) as client:
+        for volume in (0.8, 1.2):
+            path.write_text(f"tts:\n  vieneu:\n    voice: An\nmix:\n  background_volume: {volume}\n", encoding="utf8")
+            reads.clear()
+            settings.clear()
+            data = client.get("/api/bootstrap").json()
+            assert reads == [path]
+            assert data["config"]["background_volume"] == volume
+            assert data["config_revision"] == sync.digest(data["config"])
+            assert settings["first"]["tts"]["vieneu"]["voice"] == "Trúc Ly"
+            assert settings["first"]["mix"]["background_volume"] == 0
+            assert settings["second"]["tts"]["vieneu"]["voice"] == "An"
+            assert settings["second"]["mix"]["background_volume"] == volume
+
+
+def test_text_edits_remain_available_with_incomplete_settings(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from dub import sync
+    from dub.utils import write_json
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"work_dir: {tmp_path.as_posix()}/work\ntranslate:\n", encoding="utf8")
+    work = tmp_path / "work/demo"
+    rows = [{"id": 1, "start": 0, "end": 2, "en": "Hello.", "vi": "Xin chào."}]
+    write_json(work / "sentences.json", [{"id": 1, "start": 0, "end": 2, "text": "Hello."}])
+    write_json(work / "translated.json", rows)
+    with TestClient(create_app(cfg, cli.ROOT)) as client:
+        assert client.post("/api/project/demo/regenerate-prompt", json={}).json()["style"] == "auto"
+        write_json(work / "project.json", {"original_volume": "lỗi"})
+        body = {"updates": {"1": "Chào bạn."}, "revision": sync.digest(rows)}
+        assert client.post("/api/project/demo/sentences", json=body).json()["changed"] == 1
+        assert read_json(work / "project.json") == {"original_volume": "lỗi"}
+
+
 def test_project_audio_toggles_are_independent_of_defaults(tmp_path):
     from fastapi.testclient import TestClient
 
@@ -451,7 +559,7 @@ def test_project_audio_toggles_are_independent_of_defaults(tmp_path):
     for name in ("first", "second"):
         (tmp_path / "work" / name).mkdir(parents=True)
     client = TestClient(create_app(cfg, tmp_path))
-    updates = dict(voice="Trúc Ly", dynamic_timeline=False, prosody_enabled=False, original_volume=0)
+    updates = {"voice": "Trúc Ly", "dynamic_timeline": False, "prosody_enabled": False, "original_volume": 0}
     assert client.post("/api/project/first/config", json=updates).status_code == 200
     first = client.get("/api/project/first").json()["project_config"]
     second = client.get("/api/project/second").json()["project_config"]
@@ -509,3 +617,38 @@ def test_studio_local_video_protects_existing_projects(tmp_path, monkeypatch):
     picked = client.post("/api/pick-video", headers={"sec-fetch-site": "same-origin"})
     assert picked.json() == {"path": str(source)}
     assert len(calls) == 1
+    picker_code = calls[0][0][-1]
+    assert "root.withdraw()" in picker_code and "-topmost" in picker_code
+
+
+def test_regenerate_prompt_rolls_back_on_write_failure(tmp_path, monkeypatch):
+    from pathlib import Path as _Path
+
+    from fastapi.testclient import TestClient
+
+    from dub.utils import write_json
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("work_dir: work\nmode: thuyet_minh\n", encoding="utf-8")
+    w = tmp_path / "work" / "Demo"
+    (w / "manual").mkdir(parents=True)
+    write_json(w / "meta.json", {"id": "Demo", "title": "Demo", "duration": 5.0})
+    write_json(w / "sentences.json", [{"id": 1, "start": 0.0, "end": 2.0, "text": "Hello."}])
+    write_json(w / "project.json", {"style": "auto"})
+    write_json(w / "manual/source.json", {"source": "old"})
+    (w / "manual/prompt.txt").write_text("PROMPT CU", encoding="utf-8")
+
+    real_write = _Path.write_text
+
+    def fail_prompt(self, *args, **kwargs):
+        if self == w / "manual/prompt.txt":
+            raise PermissionError("Khóa prompt.txt")
+        return real_write(self, *args, **kwargs)
+
+    monkeypatch.setattr(_Path, "write_text", fail_prompt)
+    client = TestClient(create_app(config_path=cfg, root=tmp_path))
+    resp = client.post("/api/project/Demo/regenerate-prompt", json={"style": "tutorial"})
+    assert resp.status_code == 400
+    assert read_json(w / "project.json") == {"style": "auto"}
+    assert read_json(w / "manual/source.json") == {"source": "old"}
+    assert (w / "manual/prompt.txt").read_text(encoding="utf-8") == "PROMPT CU"

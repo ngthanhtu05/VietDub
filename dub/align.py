@@ -10,22 +10,30 @@ Xử lý theo thứ tự, dừng ở bước đầu tiên vừa:
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
 from dub.timing import measured_rate
+from dub.utils import (
+    fmt_time,
+    log,
+    read_json,
+    read_optional_json,
+    read_wav,
+    time_stretch,
+    valid_wav,
+    write_json,
+    write_wav,
+)
 from dub.vad import speech_slot, with_pauses
-
-from dub.utils import fmt_time, log, read_json, read_optional_json, read_wav, time_stretch, valid_wav, write_json, write_wav
-
 
 # ---------------------------------------------------------------- logic thuần (có test)
 
@@ -185,8 +193,8 @@ def find_internal_pause_valleys(wav: np.ndarray, sr: int, min_valley_ms: float =
     dur = wav.size / sr
     if dur < 1.5 or sr <= 0:
         return []
-    frame = max(1, int(round(0.02 * sr)))
-    hop = max(1, int(round(0.01 * sr)))
+    frame = max(1, round(0.02 * sr))
+    hop = max(1, round(0.01 * sr))
     if wav.size < frame * 4:
         return []
 
@@ -201,7 +209,7 @@ def find_internal_pause_valleys(wav: np.ndarray, sr: int, min_valley_ms: float =
     if ref_rms < 1e-4:
         return []
     thresh = ref_rms * 0.05  # ~ -26 dB so với phần thoại chính: chỉ bắt khoảng ngắt thật sự
-    min_frames = max(2, int(math.ceil(min_valley_ms / 10.0)))
+    min_frames = max(2, math.ceil(min_valley_ms / 10.0))
     lo_sec = max(0.35, dur * 0.12)
     hi_sec = min(dur - 0.35, dur * 0.88)
     if hi_sec <= lo_sec:
@@ -232,7 +240,7 @@ def find_internal_pause_valleys(wav: np.ndarray, sr: int, min_valley_ms: float =
         return []
     candidates.sort(key=lambda x: x[0], reverse=True)
     chosen: list[tuple[int, float]] = []
-    min_sep_samples = int(round(min_sep_sec * sr))
+    min_sep_samples = round(min_sep_sec * sr)
     for _, pos, v_dur in candidates:
         if all(abs(pos - c_pos) >= min_sep_samples for c_pos, _ in chosen):
             chosen.append((pos, v_dur))
@@ -310,12 +318,12 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
     if total_added < 0.04:
         return 0.0
 
-    fade_n = max(1, int(round(0.008 * sr)))
+    fade_n = max(1, round(0.008 * sr))
     parts: list[np.ndarray] = []
     prev = 0
     shift_samples = 0
     for (pos, _), add_sec in zip(valleys, adds):
-        pad_n = int(round(add_sec * sr))
+        pad_n = round(add_sec * sr)
         if pad_n <= 0 or pos <= prev:
             continue
         seg = wav[prev:pos].astype(np.float32, copy=True)
@@ -349,9 +357,9 @@ def extend_internal_pauses(src_wav: Path, dst_wav: Path, target_add: float,
 def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         cfg_prosody: dict | None = None) -> dict:
     from dub.sync import validate_translation
-    from dub.utils import wav_stamp
     from dub.timeline import balance_pauses, dynamic_place, prepare_timing_rows
     from dub.tts import Synth, build_jobs, effective_text
+    from dub.utils import wav_stamp
 
     translated = read_json(work / "translated.json")
     validate_translation(work, translated)
@@ -442,7 +450,7 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         # Bảo đảm 0 ms chồng lấn nếu rubberband/atempo làm dôi nhẹ mép cuối (STFT padding)
         if max_dur_allowed is not None and max_dur_allowed > 0.1 and cur_dur > max_dur_allowed + 0.002:
             wav_c, sr_c = read_wav(src)
-            keep_n = max(1, int(math.floor(max_dur_allowed * sr_c)))
+            keep_n = max(1, math.floor(max_dur_allowed * sr_c))
             if keep_n < wav_c.size:
                 trimmed_c = wav_c[:keep_n].copy()
                 fn_c = min(int(0.008 * sr_c), trimmed_c.size // 4)
@@ -535,9 +543,8 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
                 "cfg": pause_dsp_sig,
             }
 
-        st_b = base.stat()
         dsp_key = _make_dsp_key({
-            "base": [st_b.st_size, st_b.st_mtime_ns],
+            "base": wav_stamp(base),
             **({"focus": focus_status[sid]} if sid in focused else {}),
             "raw_dur": round(float(durations[sid]), 4),
             "speed": round(float(p["speed"]), 4),
@@ -595,17 +602,13 @@ def run(work: Path, cfg_align: dict, cfg_tts: dict, root: Path,
         log.info("Đã dàn thêm khoảng nghỉ giữa câu tự nhiên cho %d câu đọc ngắn hơn khung.", paused_count)
 
     # Giai đoạn 5: Kiểm soát chất lượng tự động (Automatic Quality Control)
-    from dub.qc import evaluate_timeline, format_qc_summary
+    from dub.qc import build_report, format_qc_summary
 
-    qc_cfg = cfg_align.get("qc", {}) if isinstance(cfg_align.get("qc"), dict) else {}
     spoken_rows = [{**r, "vi": effective_text(r, shortened)} for r in rows]
     scenes = (read_optional_json(work / "anchors.json", {}).get("scene_times", [])
               if cfg_align.get("dynamic_timeline") and cfg_align.get("scene_detect", True) else [])
     balance_pauses(timeline, spoken_rows, cfg_align, scenes)
-    qc_report = evaluate_timeline(timeline, spoken_rows, tts_index=index, cfg_qc=qc_cfg,
-                                  cfg_tts_qc=cfg_tts.get("qc"), cfg_pause=pause_cfg, video_duration=total)
-    from dub.voice_review import review
-    qc_report["voice_review"] = review(work, timeline, spoken_rows, index, cfg_prosody)
+    qc_report = build_report(work, timeline, spoken_rows, index, total, cfg_align, cfg_tts, cfg_prosody)
     qc_by_id = {seg["id"]: seg for seg in qc_report["segments"]}
     from dub.sync import digest
 

@@ -10,12 +10,21 @@ Cho phép các câu trong cùng một khối (giữa hai mốc quan trọng) t�
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 import subprocess
 from pathlib import Path
 
-from dub.utils import ffmpeg_exe, log, media_duration, read_json, read_optional_json, write_json
+from dub.utils import (
+    ffmpeg_exe,
+    file_stamp,
+    log,
+    media_duration,
+    read_json,
+    read_optional_json,
+    write_json,
+)
 from dub.vad import classify_pause, source_gap, speech_slot
 
 PAUSE_VERSION = 1
@@ -81,7 +90,7 @@ def detect_scene_changes(video_path: Path, cfg: dict | None = None) -> list[floa
     try:
         res = subprocess.run(
             [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(video_path), "-vf", vf, "-f", "null", "-"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
     except Exception as exc:  # noqa: BLE001
         log.warning("Không phát hiện chuyển cảnh được (%s); dùng mốc khoảng nghỉ.", exc)
@@ -164,10 +173,7 @@ def run_anchors(work: Path, sentences: list[dict], cfg: dict | None = None, *, s
     c = cfg or {}
     video_path = work / "video.mp4"
     cache_path = work / "anchors.json"
-    vid_sig = None
-    if video_path.exists():
-        st = video_path.stat()
-        vid_sig = [st.st_size, st.st_mtime_ns]
+    vid_sig = file_stamp(video_path) if video_path.exists() else None
     scene_cfg_sig = scene_config(c)
     scene_times: list[float] | None = None
     old = None
@@ -229,14 +235,11 @@ def _pava_isotonic(targets: list[float], lo: list[float], hi: list[float]) -> li
     eff_lo = list(lo)
     eff_hi = list(hi)
     for k in range(1, n):
-        if eff_lo[k] < eff_lo[k - 1]:
-            eff_lo[k] = eff_lo[k - 1]
+        eff_lo[k] = max(eff_lo[k], eff_lo[k - 1])
     for k in range(n - 2, -1, -1):
-        if eff_hi[k] > eff_hi[k + 1]:
-            eff_hi[k] = eff_hi[k + 1]
+        eff_hi[k] = min(eff_hi[k], eff_hi[k + 1])
     for k in range(n):
-        if eff_lo[k] > eff_hi[k]:
-            eff_lo[k] = eff_hi[k]
+        eff_lo[k] = min(eff_lo[k], eff_hi[k])
 
     # Bước 2: PAVA cổ điển trên các khối [l..r] với giá trị bị kẹp vào [max(eff_lo[l..r]), min(eff_hi[l..r])]
     blocks: list[list[float | int]] = []  # [start_idx, end_idx, sum_y, count, block_lo, block_hi, val]
@@ -571,7 +574,7 @@ def balance_pauses(timeline: list[dict], rows: list[dict], cfg: dict, scenes: li
         entry.update(borrowed_sec=borrowed, drift=max(0., borrowed))
         entry["notes"].append(f"Cân khoảng nghỉ {offset:+.2f}s")
 
-    for i, (left, right) in enumerate(zip(rows, rows[1:])):
+    for i, (left, right) in enumerate(itertools.pairwise(rows)):
         if gap(i) < .75 or not timeline[i]["file"] or not timeline[i+1]["file"]:
             continue
         if left.get("speaker") != right.get("speaker"):
@@ -600,9 +603,17 @@ def plan_speed_fixes(rows: list[dict], placed: list[dict], index: dict,
             or any(s["id"] != t["id"] or "is_anchor" not in t for s, t in zip(rows, placed))):
         return {}
     limit = min(float(cfg.get("max_speed", 1.15)), float((cfg.get("qc") or {}).get("max_speed", 1.15)))
+
+    def fits(a: int, b: int, durs: dict[int, float]) -> bool:
+        # Kèm mốc kế tiếp để bộ căn giữ đúng giới hạn cuối khối và khoảng nghỉ.
+        anchors = {rows[b]["id"]} if b < len(rows) else set()
+        start = float(placed[a].get("start", rows[a]["start"]))
+        trial = dynamic_place(rows[a:b+1], durs, total, cfg, anchors, initial_cursor=start)
+        return all(t["speed"] <= limit for t in trial[:b-a])
+
     starts = [i for i, t in enumerate(placed) if i == 0 or t["is_anchor"]] + [len(rows)]
     plan = {}
-    for a, b in zip(starts, starts[1:]):
+    for a, b in itertools.pairwise(starts):
         block = rows[a:b]
         if len(block) < 2 or not all(t.get("speed", 1) > limit + .0005 for t in placed[a:b]):
             continue
@@ -610,15 +621,7 @@ def plan_speed_fixes(rows: list[dict], placed: list[dict], index: dict,
         durs = {sid: e.get("duration", 0) for sid, e in entries.items()}
         if not all(durs.values()):
             continue
-        # Kèm mốc kế tiếp để bộ căn giữ đúng giới hạn cuối khối và khoảng nghỉ.
-        anchors = {rows[b]["id"]} if b < len(rows) else set()
-        start = float(placed[a].get("start", block[0]["start"]))
-
-        def fits():
-            trial = dynamic_place(rows[a:b+1], durs, total, cfg, anchors, initial_cursor=start)
-            return all(t["speed"] <= limit for t in trial[:b-a])
-
-        if fits():
+        if fits(a, b, durs):
             continue  # Báo cáo cũ không tái hiện được với thiết lập hiện tại.
 
         # Thử giảm theo từng âm tiết, ưu tiên câu vượt khung nhiều nhất.
@@ -634,14 +637,14 @@ def plan_speed_fixes(rows: list[dict], placed: list[dict], index: dict,
             if hi < 1:
                 continue
             durs[sid] = original - hi / rate
-            if not fits():
+            if not fits(a, b, durs):
                 edits[sid] = durs[sid]
                 continue
             lo = 1
             while lo < hi:
                 mid = (lo + hi) // 2
                 durs[sid] = original - mid / rate
-                if fits():
+                if fits(a, b, durs):
                     hi = mid
                 else:
                     lo = mid + 1

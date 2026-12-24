@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from dub.utils import log, read_optional_json, write_json
+from dub.utils import file_stamp, log, read_optional_json, require_json_type, write_json
 
 SRT = ("vi.srt", "song_ngu.srt", "en.srt")
 VIDEO = "dubbed.mp4"
@@ -34,8 +34,10 @@ def record(work: Path) -> dict:
     data = read_optional_json(work / MANIFEST, {})
     if not data:
         return {}
-    if not isinstance(data, dict) or not isinstance(data.get("signatures"), dict) or not isinstance(data.get("srt"), dict):
-        raise ValueError("Thông tin trong export.json không hợp lệ.")
+    message = "Thông tin trong export.json không hợp lệ."
+    require_json_type(data, dict, message)
+    for key in ("signatures", "srt"):
+        require_json_type(data.get(key), dict, message)
     files = data.get("files")
     if not isinstance(files, dict) or any(key not in files for key in (VIDEO, *SRT)):
         raise ValueError("Danh sách tệp trong export.json không hợp lệ.")
@@ -68,11 +70,6 @@ def commit_media(tmp_path: Path, final_path: Path, replace=None) -> Path:
         return alt
 
 
-def _signature(path: Path) -> list[int]:
-    st = path.stat()
-    return [st.st_size, st.st_mtime_ns]
-
-
 def _srt_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -83,7 +80,7 @@ def current(work: Path, paths: list[Path]) -> bool:
         return True  # Các bản cũ vẫn phải qua đối chiếu stages.json và timeline.
     if (work / JOURNAL).exists() or {p.name for p in paths} != set(data["files"].values()):
         return False
-    return all(p.is_file() and _signature(p) == data["signatures"].get(p.name) and
+    return all(p.is_file() and file_stamp(p) == data["signatures"].get(p.name) and
                (p.name not in SRT or _srt_hash(p) == data["srt"].get(p.name)) for p in paths)
 
 
@@ -92,8 +89,10 @@ def voice_current(work: Path) -> bool:
     if not voice.is_file() or (work / JOURNAL).exists():
         return False
     data = record(work)
-    return (not data or _signature(voice) == data["signatures"].get(VOICE)) and (
-        not (work / "timeline.json").is_file() or voice.stat().st_mtime_ns >= (work / "timeline.json").stat().st_mtime_ns)
+    stamp = file_stamp(voice)
+    timeline = work / "timeline.json"
+    return (not data or stamp == data["signatures"].get(VOICE)) and (
+        not timeline.is_file() or stamp[1] >= timeline.stat().st_mtime_ns)
 
 
 def recover(work: Path) -> None:
@@ -174,7 +173,7 @@ def publish(work: Path, incoming: Path, background: bool, *, loudnorm: dict | No
             if key != VOICE:
                 files[key] = dst.name
         data = {"generation": generation, "files": files, "srt": hashes,
-                "signatures": {n: _signature(_target(work, n)) for n in (*files.values(), VOICE)}}
+                "signatures": {n: file_stamp(_target(work, n)) for n in (*files.values(), VOICE)}}
         if loudnorm is not None:
             data["loudnorm"] = loudnorm
         write_json(work / MANIFEST, data)

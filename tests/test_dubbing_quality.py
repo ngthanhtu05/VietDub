@@ -5,12 +5,39 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from dub import align, cli, prosody, qc, sync, translate, tts, vad, web
-from dub.utils import read_json, write_json, write_wav
+from dub import align, cli, prosody, qc, separate, sync, translate, tts, vad, web
+from dub.utils import decode_audio, read_json, work_lock, write_json, write_wav
 
 
 def row(en, vi, **extra):
     return {"id": 1, "start": 0, "end": 4, "en": en, "vi": vi, **extra}
+
+
+@pytest.mark.parametrize("offset", [-0.125, 0.0, 0.125])
+def test_demucs_does_not_copy_input_dc_into_each_stem(tmp_path, monkeypatch, offset):
+    import torch
+
+    class Model:
+        samplerate = 44100
+        sources = ("drums", "vocals", "bass", "other")
+
+        def eval(self):
+            pass
+
+    def split(model, mix, device, segment, shifts):
+        # Bốn nguồn cộng lại đúng bằng tín hiệu đã chuẩn hóa.
+        weights = np.array([0.5, 0.25, 0.125, 0.125], dtype=np.float32)
+        return torch.from_numpy(weights[:, None, None] * mix.numpy())
+
+    monkeypatch.setattr("demucs.pretrained.get_model", lambda name: Model())
+    monkeypatch.setattr(separate, "_separate", split)
+    signal = np.tile([[0.125, 0.25], [-0.125, -0.25]], (1024, 1))
+    with work_lock(tmp_path):
+        write_wav(tmp_path / "audio.wav", signal + offset, Model.samplerate)
+        separate.run(tmp_path, {"device": "cpu"})
+    for name, weight in (("vocals.wav", 0.25), ("no_vocals.wav", 0.75)):
+        samples = decode_audio(tmp_path / "stems" / name, Model.samplerate, mono=False)
+        np.testing.assert_allclose(samples, signal * weight, atol=1 / 32768)
 
 
 @pytest.mark.parametrize("en,vi,kind", [
@@ -53,21 +80,21 @@ def test_fidelity_allows_equivalent_localization(en, vi):
 
 
 def test_manual_delivery_roundtrip_and_incremental_edit(tmp_path):
-    write_json(tmp_path / "sentences.json", [dict(id=1, start=0, end=3, text="Is that all?"),
-                                            dict(id=2, start=3, end=5, text="Exactly.")])
+    write_json(tmp_path / "sentences.json", [{"id": 1, "start": 0, "end": 3, "text": "Is that all?"},
+                                            {"id": 2, "start": 3, "end": 5, "text": "Exactly."}])
     prompt, reply = translate.export_manual_prompt(tmp_path, cli.ROOT)
     assert "delivery" in prompt.read_text(encoding="utf8")
     write_json(reply, {"source_id": read_json(tmp_path / "manual/source.json")["source"], "sentences": [
-        dict(id=1, vi="Chỉ thế thôi sao?", delivery="rhetorical"),
-        dict(id=2, vi="Chính xác.", delivery="unsupported")]})
+        {"id": 1, "vi": "Chỉ thế thôi sao?", "delivery": "rhetorical"},
+        {"id": 2, "vi": "Chính xác.", "delivery": "unsupported"}]})
     assert translate.import_manual_reply(tmp_path, cli.ROOT)["ok"]
     rows = read_json(tmp_path / "translated.json")
     assert rows[0]["delivery"] == "rhetorical" and "delivery" not in rows[1]
-    write_json(tmp_path / "sentences.json", [dict(id=1, start=0, end=3, text="Is that all?"),
-                                            dict(id=2, start=3, end=5, text="No.")])
+    write_json(tmp_path / "sentences.json", [{"id": 1, "start": 0, "end": 3, "text": "Is that all?"},
+                                            {"id": 2, "start": 3, "end": 5, "text": "No."}])
     translate.export_manual_prompt(tmp_path, cli.ROOT)
     write_json(reply, {"source_id": read_json(tmp_path / "manual/source.json")["source"],
-                       "sentences": [dict(id=2, vi="Không.", delivery="calm")]})
+                       "sentences": [{"id": 2, "vi": "Không.", "delivery": "calm"}]})
     translate.import_manual_reply(tmp_path, cli.ROOT)
     assert [r["delivery"] for r in read_json(tmp_path / "translated.json")] == ["rhetorical", "calm"]
     assert json.loads(reply.read_text(encoding="utf8"))["sentences"][0]["delivery"] == "rhetorical"
@@ -117,9 +144,9 @@ def test_connected_speech_smooths_levels_but_resets_at_speaker_or_anchor(tmp_pat
 
 def test_qc_only_credits_real_tail_silence(tmp_path):
     rows = [row("Thank you.", "Cảm ơn."), row("Next.", "Tiếp.", id=2, start=4.4, end=6)]
-    tl = [dict(id=1, start=0, duration=3.1), dict(id=2, start=4.4, duration=1.4)]
+    tl = [{"id": 1, "start": 0, "duration": 3.1}, {"id": 2, "start": 4.4, "duration": 1.4}]
     def run(spans):
-        write_json(tmp_path / "vad.json", {"speech_segments": [dict(start=a, end=b) for a,b in spans]})
+        write_json(tmp_path / "vad.json", {"speech_segments": [{"start": a, "end": b} for a,b in spans]})
         return qc.evaluate_timeline(tl, vad.with_pauses(tmp_path, rows))["segments"][0]
     actual = run([(0, 3.2), (4.4, 6)])
     assert actual["passed"] and actual["raw_excess_silence_ms"] == 900
@@ -132,7 +159,7 @@ def test_qc_only_credits_real_tail_silence(tmp_path):
 
 def test_pause_changes_spoken_target_without_increasing_maximum(tmp_path):
     rows = [row("This is a deliberate pause in a long explanation.", "Nghỉ một lát.")]
-    write_json(tmp_path / "vad.json", {"speech_segments": [dict(start=0, end=1.6),dict(start=2.4, end=4)]})
+    write_json(tmp_path / "vad.json", {"speech_segments": [{"start": 0, "end": 1.6},{"start": 2.4, "end": 4}]})
     prepared = vad.with_pauses(tmp_path, rows)
     assert prepared[0]["source_break_ms"] == 800
     assert align.classify(rows, {1:2.8}, 4, {})[0]["action"] == "expand"
@@ -174,9 +201,9 @@ def test_editor_separates_meaning_from_qc_and_edits_delivery(tmp_path):
     cfg.write_text("work_dir: work", encoding="utf8")
     line = row("Down 15%.", "Chi phí giảm 15%.")
     write_json(w / "translated.json", [line])
-    write_json(w / "shortened.json", {"1": dict(vi="Giảm 50%.", src=tts.text_hash(line["vi"]))})
+    write_json(w / "shortened.json", {"1": {"vi": "Giảm 50%.", "src": tts.text_hash(line["vi"])}})
     write_json(w / "timeline.json", [])
-    write_json(w / "qc_report.json", {"segments": [dict(id=1, passed=True, source_tail_ms=240)]})
+    write_json(w / "qc_report.json", {"segments": [{"id": 1, "passed": True, "source_tail_ms": 240}]})
     client = TestClient(web.create_app(config_path=cfg, root=tmp_path))
     url = "/api/project/demo"
     before = client.get(url).json()["rows"][0]
@@ -222,7 +249,7 @@ def test_specific_commands_and_quantity_changes_are_not_silent():
 def test_qc_report_keeps_content_warnings_separate_and_does_not_double_credit_the_pause():
     rows = [row("Save 15%.", "Tiết kiệm 50%.", source_tail_ms=300),
             row("Next.", "Tiếp.", id=2, start=4, end=6)]
-    tl = [dict(id=1, start=0, duration=3.1), dict(id=2, start=4, duration=1.4)]
+    tl = [{"id": 1, "start": 0, "duration": 3.1}, {"id": 2, "start": 4, "duration": 1.4}]
     report = qc.evaluate_timeline(tl, rows)
     assert report["segments"][0]["excess_silence_ms"] == 600
     assert report["fidelity_issues"][0]["id"] == 1
@@ -235,7 +262,7 @@ def test_qc_report_keeps_content_warnings_separate_and_does_not_double_credit_th
 def test_early_next_sentence_limits_silence_credit_to_actual_intersection():
     rows = [row("Thanks.", "Cảm ơn.", source_tail_ms=600),
             row("Next.", "Tiếp.", id=2, start=4, end=6)]
-    tl = [dict(id=1, start=0, duration=2.2), dict(id=2, start=3.3, duration=1.4)]
+    tl = [{"id": 1, "start": 0, "duration": 2.2}, {"id": 2, "start": 3.3, "duration": 1.4}]
     seg = qc.evaluate_timeline(tl, rows)["segments"][0]
     assert seg["excess_silence_ms"] == seg["raw_excess_silence_ms"] > 0
     tl[1]["start"] = 3.8
@@ -254,10 +281,10 @@ def test_audit_uses_actual_context_without_counting_vietnamese_ai(tmp_path):
 
 
 def test_manual_reimport_preserves_voice_direction_if_reply_has_no_label(tmp_path):
-    write_json(tmp_path / "sentences.json", [dict(id=1,start=0,end=4,text="Example.")])
+    write_json(tmp_path / "sentences.json", [{"id": 1,"start": 0,"end": 4,"text": "Example."}])
     write_json(tmp_path / "translated.json", [row("Example.", "Ví dụ.", delivery="explain")])
     write_json(tmp_path / "manual/reply.txt", {"source_id": sync.digest(read_json(tmp_path / "sentences.json")),
-                                               "sentences": [dict(id=1, vi="Ví dụ.")]})
+                                               "sentences": [{"id": 1, "vi": "Ví dụ."}]})
     translate.import_manual_reply(tmp_path, cli.ROOT)
     assert read_json(tmp_path / "translated.json")[0]["delivery"] == "explain"
 

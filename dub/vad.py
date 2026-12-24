@@ -6,6 +6,7 @@ trên CPU, không chiếm VRAM GPU) để lấy timestamp lời nói thực tế
 
 from __future__ import annotations
 
+import itertools
 from bisect import bisect_left
 from pathlib import Path
 
@@ -108,7 +109,9 @@ def vad_silence_between(t1: float, t2: float, speech_spans: list[dict] | None) -
             if g_end <= g_start:
                 continue
             mid = (g_start + g_end) * 0.5
-            if lo <= mid <= hi:
+            # Khi Silero bỏ sót nhiều câu, một khoảng trống dài có thể bao trùm
+            # cả hai từ. Chỉ dùng trọn khoảng nếu hai mép còn gần mốc từ.
+            if lo <= mid <= hi and g_start >= min(t1, t2) - .25 and g_end <= max(t1, t2) + .25:
                 return round(g_end - g_start, 3)
     if t2 <= t1:
         return 0.0
@@ -156,7 +159,7 @@ def with_pauses(work: Path, rows: list[dict]) -> list[dict]:
         if slot < 1.5:
             result.append({**row, **edges})
             continue
-        breaks = [(b, c) for (a, b), (c, d) in zip(parts, parts[1:])
+        breaks = [(b, c) for (a, b), (c, d) in itertools.pairwise(parts)
                   if c-b >= .30 and min(b-a, d-c) >= .16]
         internal = sum(c-b for b, c in breaks)
         result.append({**row, **edges,

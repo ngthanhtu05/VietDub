@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import tempfile
 import time
+from itertools import pairwise
 from pathlib import Path
 
 from dub.subtitles import cues_to_asr, parse_vtt
-from dub.utils import cuda_available, free_gpu, log, media_duration, read_json, run_ffmpeg, setup_cuda_dlls, write_json
+from dub.utils import (
+    cuda_available,
+    free_gpu,
+    log,
+    media_duration,
+    read_json,
+    run_ffmpeg,
+    setup_cuda_dlls,
+    write_json,
+)
 
 
 def load_whisper(model: str, device: str = "cuda", compute_type: str = "int8_float16"):
@@ -124,25 +134,122 @@ def suspect_segments(segments: list[dict], spans: list[dict]) -> dict[int, dict]
     return suspects
 
 
+def _retry_clip(model, audio: Path, cfg: dict, start: float, end: float) -> list[dict]:
+    """Nhận dạng độc lập một đoạn rồi trả mốc từ về thời gian của video."""
+    with tempfile.TemporaryDirectory() as tmp:
+        clip = Path(tmp) / "retry.wav"
+        run_ffmpeg(["-ss", str(start), "-i", audio, "-t", str(end - start),
+                    "-ar", "16000", "-ac", "1", clip], "cắt đoạn nhận dạng lại")
+        retry = _transcribe(model, clip, {**cfg, "condition_on_previous_text": False})
+    return [{**word, "start": round(start + word["start"], 3), "end": round(start + word["end"], 3)}
+            for seg in retry["segments"] for word in seg["words"]]
+
+
+def _gap_windows(audio: Path, result: dict) -> list[tuple[int, float, float]]:
+    """Tìm khoảng chưa có từ nhưng còn tín hiệu rõ trên giọng đã tách."""
+    import numpy as np
+    import soundfile as sf
+
+    # Một đoạn Whisper có thể chứa hai từ cách nhau hàng phút sau khi lọc VAD.
+    occupied = []
+    for i, seg in enumerate(result["segments"]):
+        words = result.get("retry_words", {}).get(str(i)) or seg.get("words") or [seg]
+        occupied.extend((word["start"], word["end"]) for word in words)
+    cursor = 0.0
+    windows = []
+    with sf.SoundFile(str(audio)) as src:
+        sr = src.samplerate
+        frame = max(1, sr // 10)
+        total = min(result["duration"], len(src) / sr)
+        for start, end in [*sorted(occupied), (total, total)]:
+            left, right = cursor, min(start, total)
+            cursor = max(cursor, end)
+            if right - left < 8:
+                continue
+            # Đọc tối đa 25 giây mỗi lượt. Trừ DC bằng độ lệch chuẩn từng khung 100 ms.
+            src.seek(round(left * sr))
+            levels = []
+            remaining = int((right - left) * sr) // frame
+            while remaining:
+                count = min(remaining, 250)
+                block = src.read(count * frame, dtype="float32")
+                if block.ndim > 1:
+                    block = block.mean(axis=1)
+                levels.extend(block.reshape(count, frame).std(axis=1))
+                remaining -= count
+            active = np.flatnonzero(np.asarray(levels) >= 0.02)
+            # Không nối qua 2 giây yên lặng. Ưu tiên khoảng có nhiều tiếng nhất.
+            for group in np.split(active, np.flatnonzero(np.diff(active) > 21) + 1):
+                lower = left
+                while len(group) >= 20:
+                    cut = len(group)
+                    upper = right
+                    if group[-1] - group[0] >= 250:
+                        # Ưu tiên cắt ở khoảng nghỉ thay vì giữa từ.
+                        dist = group[:-1] - group[0]
+                        cut = 1 + int(np.argmax(np.where((dist >= 120) & (dist < 250), np.diff(group), -1)))
+                        upper = left + (int(group[cut - 1]) + 1 + int(group[cut])) * frame / (2 * sr)
+                    a = max(lower, left + int(group[0]) * frame / sr - .55)
+                    b = min(upper, left + (int(group[cut - 1]) + 1) * frame / sr + .55)
+                    windows.append((cut, round(a, 3), round(b, 3)))
+                    group, lower = group[cut:], upper
+    return sorted(windows, key=lambda item: -item[0])
+
+
+def _reliable_gap(words: list[dict], start: float, end: float) -> bool:
+    """Loại kết quả tràn mốc, quá dày hoặc lặp cùng một cụm trên nền nhạc."""
+    tokens = [w["word"].strip(" .,!?…").casefold() for w in words]
+    if len(set(tokens) - {""}) < 3:
+        return False
+    for size in range(1, min(8, len(tokens) // 3) + 1):
+        # Một vài từ lặp để nhấn trong câu dài vẫn có thể là lời nói thật.
+        repeats = max(3, (len(tokens) + 2 * size - 1) // (2 * size))
+        width = size * repeats
+        if any(tokens[i:i + width] == tokens[i:i + size] * repeats for i in range(len(tokens) - width + 1)):
+            return False
+    return (all(start <= w["start"] < w["end"] <= end for w in words)
+            and all(a["end"] <= b["start"] for a, b in pairwise(words))
+            and words[-1]["end"] - words[0]["start"] >= len(words) / 8
+            and sum(w.get("p", 0) for w in words) / len(words) >= .70)
+
+
+def _recover_gaps(model, audio: Path, cfg: dict, result: dict, limit: int) -> None:
+    """Chỉ bỏ lọc VAD trên các đoạn cần đối chiếu. Không thay từ của lượt đầu."""
+    if limit <= 0 or audio.name != "vocals.wav" or not cfg.get("vad_filter", True):
+        return
+    try:
+        windows = _gap_windows(audio, result)
+    except (OSError, RuntimeError, ValueError) as exc:
+        log.warning("Không đo được khoảng trống trên giọng đã tách. %s", exc)
+        return
+    for _, start, end in sorted(windows[:limit], key=lambda item: item[1]):
+        try:
+            words = _retry_clip(model, audio, {**cfg, "vad_filter": False}, start, end)
+        except (OSError, RuntimeError, ValueError) as exc:
+            log.warning("Chưa nhận dạng được khoảng %.2f–%.2f giây. %s", start, end, exc)
+            words = []
+        result.setdefault("gap_reviews", []).append({
+            "start": start, "end": end, "words": words if _reliable_gap(words, start, end) else [],
+        })
+    if result.get("gap_reviews"):
+        count = sum(len(g["words"]) for g in result["gap_reviews"])
+        log.info("Đã rà %d khoảng trống, bổ sung %d từ. Hãy nghe lại ở lượt ①.", len(result["gap_reviews"]), count)
+
+
 def _retry_suspects(model, audio: Path, cfg: dict, result: dict, spans: list[dict]) -> None:
     """Nhận dạng lại cục bộ, bỏ ngữ cảnh cũ. Giữ nguyên segments gốc để có thể phục hồi."""
     segments = result["segments"]
     suspects = suspect_segments(segments, spans)
     candidates = [i for i, item in suspects.items() if item["retry"]]
-    for i in candidates[:max(0, int(cfg.get("review_retries", 8)))]:
+    limit = max(0, int(cfg.get("review_retries", 8)))
+    for i in candidates[:limit]:
         s = segments[i]
         start = max(s["start"] - 0.6, segments[i - 1]["end"] if i else 0)
         end = min(s["end"] + 0.6, segments[i + 1]["start"] if i + 1 < len(segments) else result["duration"])
         if not 0.5 <= end - start <= 15:
             continue
         try:
-            with tempfile.TemporaryDirectory() as tmp:
-                clip = Path(tmp) / "retry.wav"
-                run_ffmpeg(["-ss", str(start), "-i", audio, "-t", str(end - start),
-                            "-ar", "16000", "-ac", "1", clip], "cắt đoạn nhận dạng lại")
-                retry = _transcribe(model, clip, {**cfg, "condition_on_previous_text": False})
-            words = [{**w, "start": round(start + w["start"], 3), "end": round(start + w["end"], 3)}
-                     for seg in retry["segments"] for w in seg["words"]]
+            words = _retry_clip(model, audio, cfg, start, end)
             if not words or words[-1]["end"] > end + 0.001 or words[0]["start"] < start - 0.001:
                 continue
             if words[-1]["end"] - words[0]["start"] < max(0.15, len(words) / 8):
@@ -154,6 +261,7 @@ def _retry_suspects(model, audio: Path, cfg: dict, result: dict, spans: list[dic
             result.setdefault("retry_words", {})[str(i)] = words
         except (RuntimeError, OSError, ValueError) as exc:
             log.warning("Không nhận dạng lại được đoạn %.2fs (%s), giữ kết quả kiểm tra ban đầu.", start, exc)
+    _recover_gaps(model, audio, cfg, result, limit - len(candidates))
 
 
 def run(work: Path, cfg: dict) -> None:
@@ -205,4 +313,4 @@ def run(work: Path, cfg: dict) -> None:
     result["audio_source"] = asr_audio.name
     write_json(work / "asr.json", result)
     n_words = sum(len(s["words"]) for s in result["segments"])
-    log.info("Nhận dạng xong: %d đoạn, %d từ.", len(result["segments"]), n_words)
+    log.info("Nhận dạng xong. Lượt đầu có %d đoạn, %d từ.", len(result["segments"]), n_words)

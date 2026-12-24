@@ -22,7 +22,7 @@ def test_old_provider_cannot_replace_manual_translation(tmp_path):
     cfg = cli.load_config(cli.ROOT / "config.yaml", SimpleNamespace())
     cfg["translate"]["provider"] = "gemini"
     rows = [{"id": 1, "start": 0.0, "end": 2.0, "en": "Hello.", "vi": "Chào bạn."}]
-    write_json(tmp_path / "sentences.json", [dict(id=1, start=0.0, end=2.0, text="Hello.")])
+    write_json(tmp_path / "sentences.json", [{"id": 1, "start": 0.0, "end": 2.0, "text": "Hello."}])
     write_json(tmp_path / "translated.json", rows)
     stages = cli.build_stages("example", tmp_path, cfg)
     assert "profile" not in [stage.name for stage in stages]

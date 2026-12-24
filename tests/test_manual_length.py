@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 
 from dub import cli, sync
-
 from dub.translate import _syllable_plan, export_manual_prompt, import_manual_reply
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,15 +17,17 @@ def test_forecast_warns_when_sparse_long_sentence_would_finish_early():
     from dub.translate import _length_forecast
 
     ac = cli.read_config(ROOT / "config.yaml")["align"]
+
+    def forecast(item, n, duration):
+        return _length_forecast([item], {2: "Lời thử."}, {2: n}, ac, {2: duration}, {})["short"]
+
     for sec, n in ((7.52, 28), (9.095, 30)):
-        item = dict(id=2, start=0, sec=sec, anchor=True, min_syllables=22, target_syllables=round(4.3 * sec),
-                    max_syllables=46, en="They have really, really, really long trunks and that's cool.")
-        def forecast(duration):
-            return _length_forecast([item], {2: "Lời thử."}, {2: n}, ac, {2: duration}, {})["short"]
-        assert forecast(n / 4.7) == [2]
-        assert not forecast(sec * .95)
+        item = {"id": 2, "start": 0, "sec": sec, "anchor": True, "min_syllables": 22, "target_syllables": round(4.3 * sec),
+                "max_syllables": 46, "en": "They have really, really, really long trunks and that's cool."}
+        assert forecast(item, n, n / 4.7) == [2]
+        assert not forecast(item, n, sec * .95)
         item.update(sec=5.0, frame_sec=sec)
-        assert not forecast(n / 4.7)
+        assert not forecast(item, n, n / 4.7)
 
 
 def test_config_uses_calibrated_length_ratios():
@@ -398,7 +399,7 @@ def test_import_collects_metadata_once_and_ignores_old_counts(tmp_path, monkeypa
         yield from original(raw)
 
     monkeypatch.setattr(translate, "_json_blocks", counted)
-    rows = [dict(id=i, vi="Xin chào.", delivery="calm") for i in (1, 2, 3)]
+    rows = [{"id": i, "vi": "Xin chào.", "delivery": "calm"} for i in (1, 2, 3)]
     for old in (False, True):
         source = json.loads((tmp_path / "sentences.json").read_text(encoding="utf8"))
         raw = json.dumps({"source_id": sync.digest(source),

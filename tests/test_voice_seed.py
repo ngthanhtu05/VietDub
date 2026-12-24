@@ -33,7 +33,7 @@ JOBS = [{"id": 9, "text": "Câu đầu."}, {"id": 2, "text": "Câu sau."}]
 @pytest.mark.parametrize("seed", [None, 42])
 def test_engine_switch_rebuilds_and_reuses_only_matching_wavs(tmp_path, calls, seed):
     cfg = synth(tmp_path, seed).cfg
-    rows = [dict(id=j["id"], vi=j["text"]) for j in JOBS]
+    rows = [{"id": j["id"], "vi": j["text"]} for j in JOBS]
     keys = set()
     for backend, precision in [("pytorch", "fp32"), ("onnx", "fp32"), ("onnx", "int8")]:
         cfg["vieneu"].update(backend=backend, precision=precision)
@@ -59,7 +59,7 @@ def test_legacy_ipa_migration_and_preview_do_not_cross_backends(tmp_path, calls,
     calls.clear()
     cfg["vieneu"]["backend"] = "onnx"
     new = tts.Synth(cfg, cli.ROOT, tmp_path)
-    row = dict(id=9, start=0., end=2., vi=job["text"], en="First.")
+    row = {"id": 9, "start": 0., "end": 2., "vi": job["text"], "en": "First."}
     generated = []
 
     def generate(cfg, dictionary, jobs):

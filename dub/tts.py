@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import shutil
@@ -18,13 +19,32 @@ from functools import lru_cache
 from pathlib import Path
 
 from dub import bilingual
-from dub.textnorm import (NUMBER_WITH_UNIT, count_syllables_bilingual, expand_numbers, localize_numbers,
-                          normalize_bilingual, sanitize_ipa)
+from dub.textnorm import (
+    NUMBER_WITH_UNIT,
+    count_syllables_bilingual,
+    expand_numbers,
+    localize_numbers,
+    normalize_bilingual,
+    sanitize_ipa,
+)
 from dub.timing import measured_rate
+from dub.utils import (
+    cuda_available,
+    fmt_time,
+    free_gpu,
+    is_oom,
+    max_internal_silence,
+    read_json,
+    read_optional_json,
+    trim_silence,
+    valid_wav,
+    wav_stamp,
+    write_json,
+    write_wav,
+)
 from dub.vad import with_pauses
-from dub.utils import (cuda_available, fmt_time, free_gpu, is_oom, log, max_internal_silence, read_json,
-                       read_optional_json, trim_silence, valid_wav, wav_stamp, write_json, write_wav)
 
+log = logging.getLogger("dub")
 SR = 48000
 SEED_VERSION = 1
 
@@ -93,7 +113,7 @@ def expand_phoneme_keys(raw: dict[str, str]) -> dict[str, str]:
                     if m_end:
                         _add(derived, m_end.group(1), ipa)
                 except Exception:  # noqa: BLE001
-                    continue
+                    log.debug("Bỏ qua biến thể IPA không chuẩn hóa được.")
 
     # Khóa người dùng ghi tường minh luôn thắng khóa tự suy ra
     return {**derived, **explicit}
@@ -125,7 +145,7 @@ def voice_text(text: str, dictionary: dict[str, str]) -> str:
         return text
     if "a i" in dictionary:
         text = re.sub(r"\bAI\b", "A I", text)
-    if text == "Go" or re.search(r"\b(?:ngôn ngữ|lập trình|viết bằng|dùng|mã nguồn|compiler|backend|python|rust|java|golang)\b", text, re.I):
+    if text == "Go" or re.search(r"\b(?:ngôn ngữ|lập trình|viết bằng|dùng|mã nguồn|compiler|backend|python|rust|java|golang)\b", text, re.IGNORECASE):
         text = re.sub(r"\bGo\b", "G O", text)
     return re.sub(r"\b[Gg]o(?= (?:build|run|test|mod|get|fmt|install)\b)", "G O", text)
 
@@ -143,6 +163,7 @@ def relevant_ipa(text: str, dictionary: dict[str, str]) -> dict[str, str]:
         variants.update(norm.normalize(prepared[0], punc_norm=pn) for pn in (False, True))
     except Exception:
         # Không xác định được dạng thật mà engine đọc, ưu tiên đọc lại an toàn.
+        log.debug("Không xác định được cách chuẩn hóa lời, dùng toàn bộ bảng IPA để kiểm tra WAV.", exc_info=True)
         return dictionary
     alts = "|".join(re.escape(k) for k in sorted(dictionary, key=len, reverse=True))
     pattern = re.compile(r"(?<!\w)(?<!\w['’])(?:" + alts + r")(?!['’]?\w)")
@@ -246,7 +267,7 @@ class VieNeuEngine:
             try:
                 self.tts.close()
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("Không đóng được bộ tạo giọng VieNeu.")
         self.tts = None
         free_gpu()
 
@@ -701,6 +722,35 @@ class Synth:
             log.info("Whisper kiểm tra xong %d câu sau %s (CER trung bình %.3f, %d câu vượt %.2f).",
                      len(cers), fmt_time(time.perf_counter() - t0), sum(cers) / len(cers), over, self.max_cer)
 
+    def _retry_candidates(self, bad: list[dict], index: dict, folder: Path, seed: int) -> tuple[dict, dict]:
+        """Tạo các WAV thử lại và chỉ mục riêng cho một lượt QC."""
+        cand_paths, cand_entries = {}, {}
+
+        def record_retry(job, tmp, duration, gap):
+            sid = job["id"]
+            entry = {**index[str(sid)], "duration": round(duration, 3), "seed": seed}
+            if gap >= 0.4:
+                entry["max_gap"] = round(gap, 3)
+            else:
+                entry.pop("max_gap", None)
+            cand_paths[sid], cand_entries[str(sid)] = tmp, entry
+
+        if getattr(self.engine, "batch_size", 1) > 1 and len(bad) > 1 and hasattr(self.engine, "synth_many"):
+            def on_retry(job: dict, wav) -> None:
+                tmp = folder / f"{job['id']:04d}.retry.wav"
+                trimmed = trim_silence(wav, SR)
+                write_wav(tmp, trimmed, SR)
+                gap = round(max_internal_silence(trimmed, SR), 3)
+                record_retry(job, tmp, trimmed.size / SR, gap)
+
+            self.engine.synth_many(bad, on_retry, seed=seed)
+        else:
+            for job in bad:
+                tmp = folder / f"{job['id']:04d}.retry.wav"
+                dur, gap = self._gen(job["text"], seed, tmp, temperature=job.get("temperature"))
+                record_retry(job, tmp, dur, gap)
+        return cand_paths, cand_entries
+
     def _quality_control(self, todo: list[dict], index: dict, folder: Path) -> None:
         if not (self.qc_duration or self.qc_whisper):
             return
@@ -712,32 +762,8 @@ class Synth:
             if not bad:
                 break
             log.info("Đọc lại %d câu nghi lỗi (lần %d)...", len(bad), attempt)
-            cand_paths, cand_entries = {}, {}
             seed = ((self.seed or 0) + attempt * 1000) % (2**64)
-
-            def record_retry(job, tmp, duration, gap):
-                sid = job["id"]
-                entry = {**index[str(sid)], "duration": round(duration, 3), "seed": seed}
-                if gap >= 0.4:
-                    entry["max_gap"] = round(gap, 3)
-                else:
-                    entry.pop("max_gap", None)
-                cand_paths[sid], cand_entries[str(sid)] = tmp, entry
-
-            if getattr(self.engine, "batch_size", 1) > 1 and len(bad) > 1 and hasattr(self.engine, "synth_many"):
-                def on_retry(job: dict, wav) -> None:
-                    tmp = folder / f"{job['id']:04d}.retry.wav"
-                    trimmed = trim_silence(wav, SR)
-                    write_wav(tmp, trimmed, SR)
-                    gap = round(max_internal_silence(trimmed, SR), 3)
-                    record_retry(job, tmp, trimmed.size / SR, gap)
-
-                self.engine.synth_many(bad, on_retry, seed=seed)
-            else:
-                for job in bad:
-                    tmp = folder / f"{job['id']:04d}.retry.wav"
-                    dur, gap = self._gen(job["text"], seed, tmp, temperature=job.get("temperature"))
-                    record_retry(job, tmp, dur, gap)
+            cand_paths, cand_entries = self._retry_candidates(bad, index, folder, seed)
             self._listen(bad, cand_entries, cand_paths)
             still = []
             for job in bad:
@@ -830,7 +856,7 @@ def build_jobs(synth: Synth, rows: list[dict], shortened: dict, prosody_segs: di
 def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None,
         cfg_align: dict | None = None) -> None:
     from dub import sync
-    from dub.timing import fit_timing
+    from dub.timing import fit_timing, timing_samples
 
     rows = read_json(work / "translated.json")
     sync.validate_translation(work, rows)
@@ -852,8 +878,7 @@ def run(work: Path, cfg: dict, root: Path, cfg_prosody: dict | None = None,
             index.pop(k, None)
         write_json(work / "tts" / "index.json", index)
     total = sum(e.get("duration", 0) for e in index.values())
-    sample = {k: e for k, e in index.items() if not e.get("qc_warning") and e.get("syllables", 0) >= 5
-              and e.get("duration", 0) > 0}
+    sample = timing_samples(index)
     rate = measured_rate(sample, min_samples=5)
     rate_path = work / "tts" / "rate.json"
     if rate and len(sample) >= 10:
@@ -926,16 +951,12 @@ def _is_english_term(tok: str, known_lower: set[str]) -> bool:
     if not re.search(r"[A-Za-z]", tok) or len(tok) < 2:
         return False
     # Viết hoa toàn bộ (API, URL, HTTP) hoặc có hoa ở giữa (YouTube, TensorFlow, OpenCV, useEffect)
-    if tok.isupper() and len(tok) >= 2:
-        return True
-    if any(ch.isupper() for ch in tok[1:]):
+    if tok.isupper() or any(ch.isupper() for ch in tok[1:]):
         return True
     if "." in tok or "'" in tok:
         return True
     # Không khớp âm tiết tiếng Việt không dấu (chứa f/j/w/z, cụm phụ âm Anh, đuôi -r/-l/-s/-k/-d...)
-    if not _VN_SYL_RE.match(low):
-        return True
-    return False
+    return not _VN_SYL_RE.match(low)
 
 
 def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) -> dict:
@@ -954,7 +975,10 @@ def audit_terms(work: Path, root: Path, cfg_tts: dict, preview: bool = False) ->
     known_lower = raw_ipa_lower | set(expanded_ipa)
 
     try:
-        from vieneu_utils.phonemize_text import _get_normalizer, phonemize_text_with_emotions
+        from vieneu_utils.phonemize_text import (
+            _get_normalizer,
+            phonemize_text_with_emotions,
+        )
 
         norm = _get_normalizer()
         has_g2p = True

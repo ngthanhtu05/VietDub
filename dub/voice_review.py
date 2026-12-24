@@ -62,7 +62,7 @@ def _pauses(wav, sr):
         breath = _possible_breath(db[a:b], airy[a:b], quiet[a:b], crossings[a:b])
         intervals = [(a, b)] if breath else [(a + i, a + j) for i, j in _runs(quiet[a:b]) if j - i >= 10]
         for i, j in intervals:
-            gaps.append(dict(start_ms=round(i * size * 1000 / sr), end_ms=round(j * size * 1000 / sr), breath=breath))
+            gaps.append({"start_ms": round(i * size * 1000 / sr), "end_ms": round(j * size * 1000 / sr), "breath": breath})
     return gaps
 
 
@@ -110,9 +110,9 @@ def measure(wav, sr: int, item: dict, entry: dict, cfg: dict) -> dict:
     tail = rms_db(wav[-max(1, int(sr * .025)):]) - level
     syllables = entry.get("syllables") or 0
     secs = max(.1, duration - item.get("internal_pause_ms", 0) / 1000)
-    return dict(duration=round(duration, 3), pause_ms=gap_ms, pauses=pauses, pitch_hz=f0, pitch_spread=spread,
-                tail_db=round(tail, 1), level_db=round(level + 20 * math.log10(gain), 1),
-                rate=round(syllables / secs, 2) if syllables >= 6 else None, issues=[])
+    return {"duration": round(duration, 3), "pause_ms": gap_ms, "pauses": pauses, "pitch_hz": f0, "pitch_spread": spread,
+            "tail_db": round(tail, 1), "level_db": round(level + 20 * math.log10(gain), 1),
+            "rate": round(syllables / secs, 2) if syllables >= 6 else None, "issues": []}
 
 
 def review(work: Path, timeline: list, rows: list, index: dict, cfg: dict | None = None) -> dict:

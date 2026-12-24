@@ -8,16 +8,25 @@ from pathlib import Path
 import numpy as np
 
 from dub.textnorm import normalize_bilingual
-from dub.utils import atomic_output, log, read_optional_json, read_wav, valid_wav, wav_stamp, write_json, write_wav
+from dub.utils import (
+    atomic_output,
+    log,
+    read_optional_json,
+    read_wav,
+    valid_wav,
+    wav_stamp,
+    write_json,
+    write_wav,
+)
 
 VERSION = 1
 OFF = "-"
 _RULES = [
     re.compile(r"\b(?:không cần phải|không cần|không được|không bao giờ|không thể|không phải|"
-               r"chưa bao giờ|bắt buộc phải|chỉ cần|duy nhất)\b", re.I),
-    re.compile(r"(?<![\w.])[-−]?\d+(?:[.,]\d+)?\s?(?:%|GB|MB|TB|GHz|MHz|giây|phút|lần|đô la)(?!\w)", re.I),
+               r"chưa bao giờ|bắt buộc phải|chỉ cần|duy nhất)\b", re.IGNORECASE),
+    re.compile(r"(?<![\w.])[-−]?\d+(?:[.,]\d+)?\s?(?:%|GB|MB|TB|GHz|MHz|giây|phút|lần|đô la)(?!\w)", re.IGNORECASE),
     re.compile(r"\b(?:điều quan trọng nhất|điểm mấu chốt|điều cốt lõi|quan trọng nhất|"
-               r"khác biệt lớn nhất|đặc biệt quan trọng|lợi ích lớn nhất)\b", re.I),
+               r"khác biệt lớn nhất|đặc biệt quan trọng|lợi ích lớn nhất)\b", re.IGNORECASE),
     re.compile(r"\b(?:gọi là|chính là|đó là|ví dụ như) ([A-Z][A-Za-z0-9.+-]*\w(?: [A-Z][A-Za-z0-9.+-]*\w){0,2})(?!\w)"),
 ]
 
@@ -27,7 +36,7 @@ def valid_phrase(text: str, phrase: str) -> bool:
         return False
     if not re.search(r"\w", phrase) or re.search(r"[\n;!?]|[.,](?!\d|\w)", phrase):
         return False
-    matches = list(re.finditer(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text, re.I))
+    matches = list(re.finditer(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text, re.IGNORECASE))
     return len(matches) == 1 and matches[0][0] == phrase and phrase != text.strip(" .?!…")
 
 

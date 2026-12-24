@@ -144,6 +144,16 @@ def test_vad_guided_split_and_pause_metadata():
     assert s2[0]["pause_after"] >= 0.8
 
 
+def test_vad_missed_speech_cannot_turn_a_short_pause_into_minutes():
+    from dub.vad import vad_silence_between
+
+    spans = [{"start": 51, "end": 52}, {"start": 263, "end": 264}]
+    assert vad_silence_between(105.49, 177.99, spans) == 72.5
+    assert vad_silence_between(157.45, 157.55, spans) == 0.1
+    assert vad_silence_between(157.5, 157.5, spans) == 0
+    assert vad_silence_between(52, 263, spans) == 211
+
+
 def test_micro_one_word_sentence_merges_only_when_tightly_attached_and_vad_bisect():
     from dub.vad import vad_silence_between
 

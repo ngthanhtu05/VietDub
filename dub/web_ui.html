@@ -213,6 +213,16 @@
   #previewAudio {width:100%;height:38px;margin-top:10px}
   .mix-actions {display:flex;align-items:center;gap:10px}
   .mix-actions .btn {height:42px}
+  .render-note {font-size:12.5px;line-height:1.5;color:var(--text-secondary);overflow-wrap:anywhere}
+  .render-note strong {color:var(--warn-text);font-weight:600}
+  #mixPlan {margin:0 0 10px}
+  #editorPlan {padding:9px 15px;background:var(--bg-input);border-bottom:1px solid var(--border-subtle)}
+  #configConflicts .row {flex-wrap:wrap}
+  #renderDialog {width:min(480px,94%)}
+  #renderDialog p {line-height:1.55;margin-top:12px}
+  #renderDialog .row {justify-content:flex-end;flex-wrap:wrap;margin-top:20px}
+  #renderPending {color:var(--warn-text)}
+  #ipaImpact {overflow-wrap:anywhere}
   .stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:19px 0;margin-top:20px}
   .stat {min-width:0;text-align:left;padding:2px clamp(14px,1.5vw,25px);display:flex;gap:13px;align-items:flex-start}
   .stat+.stat {border-left:1px solid var(--border)}
@@ -698,15 +708,15 @@
               <div class="levels">
                 <div class="slider-group" id="grpOrigVol">
                   <label for="cfgOrigVol">Âm thanh gốc <span id="lblOrigVol"></span></label>
-                  <input type="range" id="cfgOrigVol" min="0" max="100" step="1" oninput="onSliderInput('cfgOrigVol','lblOrigVol')">
+                  <input type="range" id="cfgOrigVol" min="0" max="150" step="1" oninput="onSliderInput('cfgOrigVol','lblOrigVol')">
                 </div>
                 <div class="slider-group" id="grpBgVol">
                   <label for="cfgBgVol">Nhạc nền <span id="lblBgVol"></span></label>
-                  <input type="range" id="cfgBgVol" min="0" max="150" step="5" oninput="onSliderInput('cfgBgVol','lblBgVol')">
+                  <input type="range" id="cfgBgVol" min="0" max="200" step="1" oninput="onSliderInput('cfgBgVol','lblBgVol')">
                 </div>
                 <div class="slider-group" id="grpWeakVol">
                   <label for="cfgWeakVol">Nền phòng hội thảo <span id="lblWeakVol"></span></label>
-                  <input type="range" id="cfgWeakVol" min="0" max="100" step="5" oninput="onSliderInput('cfgWeakVol','lblWeakVol')">
+                  <input type="range" id="cfgWeakVol" min="0" max="150" step="1" oninput="onSliderInput('cfgWeakVol','lblWeakVol')">
                 </div>
               </div>
               <div class="toggles">
@@ -716,7 +726,7 @@
               </div>
               <div class="preview-strip">
                 <div class="row-between">
-                  <label for="prevStart">Bắt đầu từ <input id="prevStart" type="number" min="0" step="1" value="15"> giây</label>
+                  <label for="prevStart">Bắt đầu từ <input id="prevStart" type="number" min="0" step="0.1" value="0"> giây</label>
                   <button class="btn btn-accent-soft btn-sm" id="btnPreviewMix" onclick="previewMix()">
                     <svg class="ic" viewBox="0 0 24 24"><path d="M3 16v-4a9 9 0 0 1 18 0v4"/><rect x="3" y="13" width="5" height="7" rx="2"/><rect x="16" y="13" width="5" height="7" rx="2"/></svg>
                     Nghe thử 15s
@@ -725,6 +735,8 @@
                 <audio id="previewAudio" controls style="display:none"></audio>
                 <small class="dim" id="mixApprox" hidden>Âm lượng nghe thử có thể chênh nhẹ so với bản xuất cả video.</small>
               </div>
+              <div class="merge-review" id="configConflicts" role="alert" hidden></div>
+              <div class="render-note" id="mixPlan" role="status" hidden></div>
               <div class="mix-actions">
                 <button class="btn btn-secondary" onclick="saveConfig()" title="Chỉ lưu cho dự án này (Ctrl+S)"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg> Lưu</button>
                 <button id="btnExportMix" class="btn btn-primary grow" onclick="saveConfig('mix')" title="Lưu riêng cho dự án này và trộn lại MP4">
@@ -791,6 +803,7 @@
             </div>
           </div>
 
+          <div class="render-note" id="editorPlan" role="status" hidden></div>
           <div class="edit-tools">
             <span class="dim">Bôi đen lời Việt rồi chọn Nhấn cụm. Có thể nghe thử trước khi lưu.</span>
             <button class="btn btn-ghost btn-xs" id="scanVoice" onclick="scanVoice()">Rà giọng</button>
@@ -1037,6 +1050,16 @@
   </main>
 </div>
 
+<dialog class="modal-box" id="renderDialog" aria-labelledby="renderTitle">
+  <h2 id="renderTitle" class="modal-title">Trước khi dựng video</h2>
+  <p id="renderSummary"></p>
+  <p id="renderPending" hidden></p>
+  <div class="row">
+    <button class="btn btn-ghost btn-sm" onclick="byId('renderDialog').close()">Quay lại</button>
+    <button class="btn btn-secondary btn-sm" id="renderSaveIpa" onclick="continueRender(true)">Lưu IPA và xem lại</button>
+    <button class="btn btn-primary btn-sm" id="renderProceed" onclick="continueRender(false)">Dựng video</button>
+  </div>
+</dialog>
 <dialog class="modal-box" id="newModal" aria-labelledby="newHeading">
   <div class="modal-head">
     <h2 class="modal-title" id="newHeading"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg> Dự án mới</h2>
@@ -1198,14 +1221,21 @@
 
 <script>
 const byId = id => document.getElementById(id);
+function emptyDrafts(){
+  return {
+    conflicts: [], configEdits: {}, edits: {}, deliveryEdits: {}, focusEdits: {},
+    sourceEdits: {}, sourceActions: {},
+    sessionDirty: false, replyDirty: false, phonemesDirty: false, qcFixDirty: false,
+  };
+}
 const state = {
+  ...emptyDrafts(),
   selection: null,
   visit: 0,
-  conflicts: [],
   savingLines: null,
   savingIpa: false,
+  savingConfig: null,
   savingSource: null,
-  sessionDirty: false,
   sessionRequest: 0,
   session: null,
   parts: [],
@@ -1217,14 +1247,6 @@ const state = {
   tab: 'overview',
   filter: 'all',
   ipaFilter: 'all',
-  edits: {},
-  deliveryEdits: {},
-  focusEdits: {},
-  sourceEdits: {},
-  sourceActions: {},
-  replyDirty: false,
-  phonemesDirty: false,
-  qcFixDirty: false,
   playingLineId: null,
   deleteTargetId: null,
   ipaItems: [],
@@ -1253,12 +1275,91 @@ async function api(url, opts={}){
   return data;
 }
 
-async function startJob(action, source, withAudio=false){
-  const body = {action, source};
-  if(withAudio){
-    const {voice, mode} = readAudioCfg();
-    Object.assign(body, {voice, mode});
+const projectURL = (path, id=state.curId) => '/api/project/'+encodeURIComponent(id)+(path ? '/'+path : '');
+const postProject = (path, body, id) => api(projectURL(path,id), {method:'POST', body:JSON.stringify(body)});
+
+function pendingFields(){
+  const fields = [];
+  const count = editedCount();
+  if(count) fields.push(count+' câu');
+  if(state.phonemesDirty) fields.push('IPA');
+  if(settingsDirty()) fields.push('thiết lập Phòng thu');
+  if(hasSourceChanges()) fields.push('lời gốc');
+  if(state.replyDirty || state.qcFixDirty || state.sessionDirty || byId('reviewReply').value.trim())
+    fields.push('phản hồi thủ công');
+  return fields;
+}
+function renderEstimate(action){
+  const p = state.proj, plan = p?.render_plan;
+  if(!plan?.total) return '';
+  if(plan.tts_count==null) return p.flags.reason || 'Cần kiểm tra dữ liệu đầu vào trước khi tính số câu.';
+  if(p.flags.export_blocked && action!=='redo-tts-mix') return p.flags.reason;
+  const align = action==='redo-tts-mix' ? plan.total : plan.align_count;
+  if(!align && !plan.tts_count){
+    if(action==='mix' || plan.mix_only) return 'Chỉ trộn lại MP4. Giữ giọng và mốc đã căn.';
+    if(p.flags.has_dubbed && !p.flags.unverified) return 'Bản xuất đang khớp dữ liệu đã lưu.';
+    return 'Kiểm tra lại dữ liệu dựng trước khi xuất.';
   }
+  return 'Dự kiến đọc hoặc kiểm tra lại '+plan.tts_count+'/'+plan.total+' câu, căn giờ '+align+' câu.';
+}
+function updateRenderNotes(){
+  if(!state.proj) return;
+  const pending = pendingFields();
+  for(const [id,action] of [['mixPlan','mix'],['editorPlan','redo-tts-mix']]){
+    const box = byId(id), note = renderEstimate(action);
+    box.hidden = !note && !pending.length;
+    box.textContent = note;
+    if(pending.length){
+      const warning = document.createElement('strong');
+      warning.textContent = 'Chưa lưu '+pending.join(', ')+'. ';
+      box.prepend(warning);
+      if(note) warning.append('Ước tính theo bản đã lưu. ');
+    }
+  }
+}
+let pendingRender = null;
+function showRenderPlan(action,source){
+  const dialog = byId('renderDialog'), pending = pendingFields();
+  pendingRender = {action,source,project:state.proj,visit:state.visit};
+  byId('renderSummary').textContent = renderEstimate(action);
+  byId('renderPending').hidden = !pending.length;
+  byId('renderPending').textContent = 'Chưa lưu '+pending.join(', ')+'. Nếu tiếp tục, Studio dùng dữ liệu đã lưu và giữ nguyên nháp.';
+  byId('renderSaveIpa').hidden = !state.phonemesDirty;
+  byId('renderProceed').textContent = state.phonemesDirty ? 'Dùng IPA đã lưu' :
+    pending.length ? 'Dùng bản đã lưu' : 'Tiếp tục dựng';
+  dialog.showModal();
+}
+async function continueRender(saveIpa){
+  const job = pendingRender;
+  byId('renderDialog').close();
+  if(!job || job.project!==state.proj || job.visit!==state.visit) return;
+  pendingRender = null;
+  if(saveIpa){
+    if(!validatePhonemesJson(false) || state.conflicts.some(c=>c.field==='ipa')){
+      jumpToIpa();
+      return toast('Hãy kiểm tra bảng IPA và xử lý xung đột trước khi dựng.',false);
+    }
+    await savePhonemes();
+    if(job.visit!==state.visit || state.phonemesDirty) return;
+    return showRenderPlan(job.action,job.source);
+  }
+  try{ await dispatchJob(job.action,job.source); }
+  catch(e){ toast(e.message,false); }
+}
+async function startJob(action,source,reviewChanges=false){
+  if(['mix','run','redo-tts-mix','review-qc'].includes(action)){
+    if(source!==state.curId) return false;
+    if(reviewChanges || pendingFields().length){
+      showRenderPlan(action,source);
+      return false;
+    }
+  }
+  await dispatchJob(action,source);
+  return true;
+}
+async function dispatchJob(action,source){
+  // Cấu hình đã được lưu theo video. Không truyền cờ CLI từ điều khiển đang có nháp.
+  const body = {action, source};
   const job = await api('/api/jobs/run', {method:'POST', body:JSON.stringify(body)});
   if(job.project_id === state.curId) releaseMediaHandles();
   activeJob = job.job_id;
@@ -1273,6 +1374,7 @@ function fmtT(s){
 }
 
 function switchTab(name){
+  updateRenderNotes();
   if(name !== 'overview'){
     video.pause();
     byId('previewAudio').pause();
@@ -1314,7 +1416,7 @@ function onSliderInput(inputId, labelId){
   byId(labelId).textContent = el.value + '%';
   syncSliderTrack(el);
 }
-function setMixMode(mode){
+function setMixMode(mode, editing=true){
   byId('cfgMode').value = mode;
   const isThuyet = (mode === 'thuyet_minh');
   byId('modeBtnLong').classList.toggle('active', !isThuyet);
@@ -1331,6 +1433,40 @@ function setMixMode(mode){
   grpBg.classList.toggle('is-dimmed', isThuyet);
   grpWeak.classList.toggle('is-active-mode', !isThuyet);
   grpWeak.classList.toggle('is-dimmed', isThuyet);
+  if(editing) editSetting('mode');
+}
+
+const settingFields = {
+  mode:['cfgMode','Chế độ'], voice:['cfgVoice','Giọng đọc'],
+  original_volume:['cfgOrigVol','Âm gốc'], background_volume:['cfgBgVol','Nhạc nền'],
+  weak_background_volume:['cfgWeakVol','Nền phòng'], dynamic_timeline:['cfgDyn','Mượn thời gian'],
+  prosody_enabled:['cfgProsody','Giữ ngữ điệu gốc'], natural_reading:['cfgNatural','Nhịp tự nhiên']
+};
+const settingsDirty = ()=>Object.keys(state.configEdits).length>0;
+const storedDraft = ()=>editingDraft() || settingsDirty();
+function settingText(value){
+  if(typeof value==='boolean') return value ? 'Bật' : 'Tắt';
+  if(typeof value==='number') return (value*100).toLocaleString('vi-VN')+'%';
+  return value==='long_tieng' ? 'Lồng tiếng' : value==='thuyet_minh' ? 'Thuyết minh' : value;
+}
+function editSetting(key){
+  if(!state.proj) return;
+  const value = readAudioCfg()[key];
+  if(value===state.proj.project_config[key] && !Object.hasOwn(state.savingConfig || {},key)){
+    delete state.configEdits[key];
+    state.conflicts = state.conflicts.filter(c=>c.field!=='config' || c.key!==key);
+  }else{
+    state.configEdits[key]=value;
+    const conflict = state.conflicts.find(c=>c.field==='config' && c.key===key);
+    if(conflict) conflict.mine=value;
+  }
+  if(!byId('configConflicts').hidden) showConflicts();
+  saveLocalDraft();
+}
+for(const [key,[id]] of Object.entries(settingFields)){
+  if(key==='mode') continue;
+  byId(id).addEventListener('input',()=>editSetting(key));
+  byId(id).addEventListener('change',()=>editSetting(key));
 }
 
 /* ================= BOOTSTRAP & SIDEBAR ================= */
@@ -1339,8 +1475,7 @@ function hasSourceChanges(){
 }
 
 function hasUnsavedDrafts(){
-  return state.sessionDirty || editedCount() > 0 || hasSourceChanges() ||
-    state.replyDirty || state.phonemesDirty || state.qcFixDirty || !!byId('reviewReply').value.trim();
+  return pendingFields().length > 0;
 }
 
 async function refreshAll(){
@@ -1349,6 +1484,7 @@ async function refreshAll(){
   state.voices = b.voices || [];
   state.stylePresets = b.style_presets || [];
   state.config = b.config || {};
+  state.defaultsRevision = b.config_revision;
   renderConfig();
   renderProjects();
   updateJobUI(b.job || {});
@@ -1394,13 +1530,15 @@ function showEmptyProject(){
 function renderConfig(){
   const sel = byId('cfgVoice');
   sel.innerHTML = state.voices.map(v => `<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.desc?.replace("Phong cách ",""))}</option>`).join('');
-  applyProjectAudioCfg(state.config);
+  applyProjectAudioCfg(state.proj ? {...state.proj.project_config,...state.configEdits} : state.config);
 }
 
 function applyProjectAudioCfg(c){
+  if(c.voice && !Array.from(byId('cfgVoice').options).some(o=>o.value===c.voice))
+    byId('cfgVoice').add(new Option(c.voice,c.voice));
   byId('cfgVoice').value = c.voice || 'Hải Đăng';
 
-  setMixMode(c.mode || 'long_tieng');
+  setMixMode(c.mode || 'long_tieng',false);
 
   const ov = Math.round((c.original_volume ?? 0.12) * 100);
   const bv = Math.round((c.background_volume ?? 1.0) * 100);
@@ -1527,7 +1665,7 @@ function renderProjects(){
   }
   box.innerHTML = list.map(p => {
     const current = p.id === state.curId;
-    const caption = p.error ? 'Cần kiểm tra · ' + p.error
+    const caption = p.error ? (p.can_recover ? 'Cần phục hồi · ' : 'Cần kiểm tra · ') + p.error
       : p.export_blocked ? 'Cần sửa câu vượt cuối video'
       : p.needs_export ? (p.next_stage === 'mix' ? 'Cần xuất lại MP4' : 'Cần ' + (stageNames[p.next_stage] || 'xuất lại').toLowerCase())
       : p.unverified ? 'Bản cũ · Cần kiểm tra'
@@ -1553,8 +1691,21 @@ function renderProjects(){
 }
 
 async function chooseProject(id){
-  const error = state.projects.find(p => p.id === id)?.error;
-  if(error) return toast(error, false, 7000);
+  const item = state.projects.find(p => p.id === id);
+  if(item?.error){
+    if(!item.can_recover) return toast(item.error, false, 7000);
+    if(!confirm(item.error + '\n\nPhục hồi dự án về trạng thái trước lần ghi bị gián đoạn?')) return;
+    try {
+      await postProject('recover', {}, id);
+      await refreshAll();
+      const updated = state.projects.find(p => p.id === id);
+      if(updated?.error) return toast(updated.error, false, 7000);
+      if(compactView.matches) toggleLibrary(false);
+      if(state.curId !== id) await selectProject(id);
+      toast('Đã phục hồi dự án về trạng thái trước lần ghi bị gián đoạn.');
+    } catch(e) { toast(e.message, false, 7000); }
+    return;
+  }
   if(compactView.matches) toggleLibrary(false);
   if(id === state.curId){
     // Chọn lại video đang mở hủy yêu cầu chuyển video, vẫn cho phép làm mới cùng video.
@@ -1608,9 +1759,13 @@ async function fullVideo(){
     else video.webkitEnterFullscreen();
   } catch { toast('Trình duyệt không hỗ trợ toàn màn hình.',false); }
 }
+let manualPreviewStart = false;
+byId('prevStart').addEventListener('input',()=>{ manualPreviewStart=byId('prevStart').value!==''; });
 function syncTime(){
   const duration = Number(byId('seek').max);
   const now = video.currentTime || 0;
+  if(!manualPreviewStart && document.activeElement!==byId('prevStart'))
+    byId('prevStart').value = now<duration ? Math.floor(now*10)/10 : 0;
   byId('seek').value = now;
   byId('seek').setAttribute('aria-valuetext', fmtT(now));
   byId('currentTime').textContent = fmtT(now);
@@ -1813,6 +1968,7 @@ function draftRecord(){
     id:p.id, draft_scope:p.draft_scope, saved:Date.now(), rows,
     source_revision:p.source_revision, translation_revision:p.translation_revision, ipa_revision:p.ipa_revision,
     edits:state.edits, deliveryEdits:state.deliveryEdits, focusEdits:state.focusEdits,
+    configEdits:state.configEdits, project_config:p.project_config, config_revision:p.config_revision,
     raw:state.phonemesDirty ? byId('phonemesBox').value : null,
     phonemes:state.phonemesDirty ? p.phonemes : null,
     conflicts:state.conflicts
@@ -1854,10 +2010,11 @@ function leaveDraft(){
   byId('draftBar').hidden = true;
 }
 function saveLocalDraft(){
+  updateRenderNotes();
   if(!state.proj || state.proj.id!==state.curId) return false;
   const oldKey = activeDraft, failed = draftFailed;
   try{
-    if(editingDraft()){
+    if(storedDraft()){
       const key = activeDraft || draftScope(state.proj) + crypto.getRandomValues(new Uint32Array(4)).join('-');
       localStorage.setItem(key,JSON.stringify(draftRecord()));
       activeDraft = key;
@@ -1873,13 +2030,14 @@ function saveLocalDraft(){
 window.addEventListener('storage',event=>{
   if(event.key && !event.key.startsWith(draftPrefix)) return;
   // Cửa sổ khác có thể đã nhận bản sao trong lúc cửa sổ này vẫn đang gõ.
-  if(event.key===activeDraft && event.newValue===null && editingDraft()) saveLocalDraft();
+  if(event.key===activeDraft && event.newValue===null && storedDraft()) saveLocalDraft();
   refreshDraftBar();
 });
 
 function draftDescription(d){
   const count = d.rows.length;
-  return [new Date(d.saved).toLocaleString('vi-VN'), count ? count+' câu' : '', d.raw!==null ? 'IPA' : '']
+  return [new Date(d.saved).toLocaleString('vi-VN'), count ? count+' câu' : '', d.raw!==null ? 'IPA' : '',
+          Object.keys(d.configEdits || {}).length ? 'Phòng thu' : '']
     .filter(Boolean).join(' · ');
 }
 function draftContents(d){
@@ -1893,6 +2051,8 @@ function draftContents(d){
     lines.push('');
   }
   if(d.raw!==null) lines.push('Bảng IPA',d.raw);
+  for(const [key,value] of Object.entries(d.configEdits || {}))
+    lines.push((settingFields[key]?.[1] || key)+' · '+settingText(value));
   return lines.join('\n');
 }
 function openDrafts(){
@@ -1925,7 +2085,7 @@ function recoveryPlan(d,p){
   const invalid = new Error('Không thể đối chiếu bản nháp. Hãy sao chép phần cần giữ.');
   const map = v=>v && typeof v==='object' && !Array.isArray(v);
   if(!Array.isArray(d.rows) || !Array.isArray(d.conflicts) || !Number.isFinite(d.saved) ||
-     d.conflicts.some(c=>!map(c) || !['ipa','vi','delivery','emphasis'].includes(c.field) || typeof c.key!=='string') ||
+     d.conflicts.some(c=>!map(c) || !['ipa','vi','delivery','emphasis','config'].includes(c.field) || typeof c.key!=='string') ||
      typeof d.translation_revision!=='string' || typeof d.ipa_revision!=='string' ||
      (d.raw!==null && (typeof d.raw!=='string' || !map(d.phonemes)))) throw invalid;
   const ids = new Set(d.rows.map(r=>String(r.id)));
@@ -1933,6 +2093,15 @@ function recoveryPlan(d,p){
     Object.values(draftFields).some(field=>typeof r[field]!=='string'))) throw invalid;
   for(const field of Object.keys(draftFields)){
     if(!map(d[field]) || Object.entries(d[field]).some(([id,v])=>!ids.has(id) || typeof v!=='string')) throw invalid;
+  }
+  d.configEdits ??= {};
+  if(!map(d.configEdits)) throw invalid;
+  for(const [key,value] of Object.entries(d.configEdits)){
+    if(!Object.hasOwn(settingFields,key) || typeof value!==typeof p.project_config[key] ||
+       typeof d.project_config?.[key]!==typeof value) throw invalid;
+    if(typeof value==='number' && (!Number.isFinite(value) || value<0 || value>Number(byId(settingFields[key][0]).max)/100)) throw invalid;
+    if(key==='mode' && !['long_tieng','thuyet_minh'].includes(value)) throw invalid;
+    if(key==='voice' && !state.voices.some(v=>v.name===value)) throw invalid;
   }
   let ipa = mergeDrafts(p,d.raw,d,d);
   if(ipa===JSON.stringify(p.phonemes,null,2)) ipa = null;
@@ -1952,23 +2121,24 @@ function previewDraft(){
     const raw = localStorage.getItem(key);
     if(raw===null) throw new Error();
     viewedDraft = {key,raw};
-    byId('discardDraft').disabled = !!(state.savingLines || state.savingIpa || (current && draftFailed));
+    byId('discardDraft').disabled = !!(state.savingLines || state.savingIpa || state.savingConfig || (current && draftFailed));
     text.value = raw;
     const d = JSON.parse(raw);
     text.value = draftContents(d);
     text.rows = Math.min(14, Math.max(6,text.value.split('\n').length));
     if(current){
       hint.textContent = draftFailed ? 'Đây là lần lưu nháp thành công gần nhất. Phần mới gõ có thể chưa có ở đây.'
-        : 'Bạn đang sửa bản nháp này. Lưu lời và IPA riêng để cập nhật dự án.';
+        : 'Bạn đang sửa bản nháp này. Lưu từng phần trong tab tương ứng để cập nhật dự án.';
       return;
     }
-    if(hasUnsavedDrafts() || state.savingLines || state.savingIpa || state.savingSource){
+    if(hasUnsavedDrafts() || state.savingLines || state.savingIpa || state.savingSource || state.savingConfig){
       hint.textContent = 'Hãy lưu hoặc bỏ phần đang sửa trước khi khôi phục bản khác.';
       return;
     }
     const p = state.proj;
     try{ recoveryPlan(d,p); }catch(e){ hint.textContent = e.message; return; }
-    const changed = d.translation_revision!==p.translation_revision || d.ipa_revision!==p.ipa_revision;
+    const changed = d.translation_revision!==p.translation_revision || d.ipa_revision!==p.ipa_revision ||
+      (d.config_revision && d.config_revision!==p.config_revision);
     hint.textContent = (changed || d.conflicts.length ? 'Dữ liệu đã thay đổi. Hãy đối chiếu các mục khác nhau. ' : '') +
       'Khôi phục chỉ đưa nháp vào ô sửa. Bạn quyết định khi nào lưu vào dự án.';
     byId('restoreDraft').disabled = false;
@@ -1985,7 +2155,7 @@ function draftError(error){
 }
 async function restoreDraft(){
   const record = viewedDraft, visit = state.visit;
-  if(!record || hasUnsavedDrafts() || state.savingLines || state.savingIpa || state.savingSource) return;
+  if(!record || hasUnsavedDrafts() || state.savingLines || state.savingIpa || state.savingSource || state.savingConfig) return;
   byId('draftPicker').disabled = byId('discardDraft').disabled = byId('restoreDraft').disabled = true;
   try{
     // Đọc lại dữ liệu đã duyệt trước khi ghép. Không gửi nội dung nháp lên máy chủ.
@@ -1994,6 +2164,8 @@ async function restoreDraft(){
     checkViewedDraft(record);
     const {draft,ipa} = recoveryPlan(JSON.parse(record.raw),p);
     for(const field of Object.keys(draftFields)) state[field] = draft[field];
+    state.configEdits = draft.configEdits;
+    applyProjectAudioCfg({...p.project_config,...state.configEdits});
     state.conflicts = draft.conflicts;
     if(ipa!==null){
       byId('phonemesBox').value = ipa;
@@ -2005,9 +2177,10 @@ async function restoreDraft(){
     showConflicts();
     if(editedCount()) jumpToSentences('all');
     else if(state.phonemesDirty) jumpToIpa();
+    else if(settingsDirty()) switchTab('overview');
     if(saveLocalDraft() && localStorage.getItem(record.key)===record.raw)
       localStorage.removeItem(record.key);
-    toast(!editingDraft() ? 'Dự án đã có các thay đổi này.' :
+    toast(!storedDraft() ? 'Dự án đã có các thay đổi này.' :
       state.conflicts.length ? 'Hãy đối chiếu các mục xung đột trước khi lưu.' : 'Đã khôi phục nháp. Dự án chưa thay đổi.');
   }catch(e){ draftError(e); }
   finally{
@@ -2017,7 +2190,7 @@ async function restoreDraft(){
 }
 function discardDraft(){
   const record = viewedDraft;
-  if(!record || state.savingLines || state.savingIpa || (record.key===activeDraft && draftFailed)) return;
+  if(!record || state.savingLines || state.savingIpa || state.savingConfig || (record.key===activeDraft && draftFailed)) return;
   if(!confirm('Bỏ bản nháp này? Dữ liệu đã lưu trong dự án sẽ được giữ nguyên.')) return;
   try{
     checkViewedDraft(record);
@@ -2025,6 +2198,9 @@ function discardDraft(){
     if(record.key===activeDraft){
       activeDraft = '';
       for(const field of Object.keys(draftFields)) state[field] = {};
+      state.configEdits = {};
+      applyProjectAudioCfg(state.proj.project_config);
+      updateRenderNotes();
       state.phonemesDirty = draftFailed = false;
       state.conflicts = [];
       byId('phonemesBox').value = JSON.stringify(state.proj.phonemes,null,2);
@@ -2045,7 +2221,8 @@ function mergeDrafts(p, ipaText, prior=state.proj, draft=state){
   const conflicts = [];
   function compare(field,key,base,mine,theirs){
     if(mine === theirs) return;
-    if(base !== theirs || draft.conflicts.some(c=>c.field === field && c.key === key)){
+    if(base !== theirs || draft.conflicts.some(c=>c.field === field &&
+       (field==='ipa' ? ipaName(c.key)===ipaName(key) : c.key===key))){
       conflicts.push({field,key,mine,theirs});
     }
   }
@@ -2068,18 +2245,24 @@ function mergeDrafts(p, ipaText, prior=state.proj, draft=state){
     if(!local){
       if(prior.ipa_revision !== p.ipa_revision) throw new Error('Bảng IPA đã thay đổi. Hãy sửa cú pháp JSON trước khi đối chiếu.');
       conflicts.push(...draft.conflicts.filter(c=>c.field==='ipa'));
-    } else {
-      const merged = new Map(Object.entries(remote));
-      for(const key of new Set([...Object.keys(base),...Object.keys(local)])){
-        const mine = Object.hasOwn(local,key) ? local[key] : undefined;
-        const old = Object.hasOwn(base,key) ? base[key] : undefined;
+    } else if(prior.ipa_revision!==p.ipa_revision || draft.conflicts.some(c=>c.field==='ipa')){
+      const original = ipaEntries(base), mineByName = ipaEntries(local), merged = ipaEntries(remote);
+      for(const name of new Set([...original.keys(),...mineByName.keys()])){
+        const mine = mineByName.get(name)?.value, old = original.get(name)?.value;
         if(mine === old) continue;
-        compare('ipa',key,old,mine,merged.get(key));
-        if(mine === undefined) merged.delete(key);
-        else merged.set(key,mine);
+        const key = merged.get(name)?.key ?? mineByName.get(name)?.key ?? original.get(name).key;
+        compare('ipa',key,old,mine,merged.get(name)?.value);
+        if(mine === undefined) merged.delete(name);
+        else merged.set(name,{key,value:mine});
       }
-      if(prior.ipa_revision !== p.ipa_revision) ipaText = JSON.stringify(Object.fromEntries(merged),null,2);
+      if(prior.ipa_revision !== p.ipa_revision)
+        ipaText = JSON.stringify(Object.fromEntries([...merged.values()].map(v=>[v.key,v.value])),null,2);
     }
+  }
+  for(const [key,mine] of Object.entries(draft.configEdits || {})){
+    const saved = p.project_config[key];
+    if(mine===saved) delete draft.configEdits[key];
+    else compare('config',key,prior.project_config[key],mine,saved);
   }
   draft.conflicts = conflicts;
   return ipaText;
@@ -2094,13 +2277,14 @@ function pruneSaved(p,draft){
 }
 
 function showConflicts(){
-  for(const [id,ipa] of [['ipaConflicts',true],['lineConflicts',false]]){
+  for(const [id,group] of [['ipaConflicts','ipa'],['lineConflicts','line'],['configConflicts','config']]){
     const box = byId(id);
+    const ipa = group==='ipa', config = group==='config';
     box.replaceChildren();
-    for(const conflict of state.conflicts.filter(c=>(c.field==='ipa')===ipa)){
+    for(const conflict of state.conflicts.filter(c=>conflictGroup(c)===group)){
       const {field,key,mine,theirs} = conflict;
-      const label = ipa ? 'IPA · ' + key : (field==='delivery' ? 'Ngữ điệu #' : field==='emphasis' ? 'Cụm nhấn #' : 'Lời Việt #') + key;
-      const display = v=>field==='delivery' ? deliveryLabels[v] || 'Tự động' : field==='emphasis' ? focusLabel(v) : v ?? '(đã xóa)';
+      const label = config ? settingFields[key][1] : ipa ? 'IPA · ' + key : (field==='delivery' ? 'Ngữ điệu #' : field==='emphasis' ? 'Cụm nhấn #' : 'Lời Việt #') + key;
+      const display = v=>config ? settingText(v) : field==='delivery' ? deliveryLabels[v] || 'Tự động' : field==='emphasis' ? focusLabel(v) : v ?? '(đã xóa)';
       const item = document.createElement('div');
       item.className = 'banner';
       item.innerHTML = '<b>' + esc(label) + ' đã thay đổi ở cửa sổ khác</b><div>Nháp · ' +
@@ -2108,12 +2292,21 @@ function showConflicts(){
         '</div><div class="row"><button class="btn btn-secondary btn-sm">Giữ bản nháp</button>' +
         '<button class="btn btn-secondary btn-sm">Dùng bản đã lưu</button></div>';
       item.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>{
-        if(i===1 && ipa){
+        if(i===1 && config){
+          delete state.configEdits[key];
+          applyProjectAudioCfg({...state.proj.project_config,...state.configEdits});
+        }else if(i===1 && ipa){
           if(!validatePhonemesJson()) return toast('Cần sửa cú pháp JSON trước.',false);
           const values = new Map(Object.entries(parsePhonemes(byId('phonemesBox').value)));
-          if(theirs===undefined) values.delete(key);
-          else values.set(key,theirs);
-          byId('phonemesBox').value = JSON.stringify(Object.fromEntries(values),null,2);
+          for(const k of values.keys()){
+            if(ipaName(k)===ipaName(key) && (k!==key || theirs===undefined)) values.delete(k);
+          }
+          if(theirs!==undefined) values.set(key,theirs);
+          // Khôi phục một mục từng bị xóa có thể làm đổi thứ tự các khóa.
+          const saved = state.proj.phonemes;
+          const resolved = values.size===Object.keys(saved).length &&
+            Object.entries(saved).every(([k,v])=>values.get(k)===v);
+          byId('phonemesBox').value = JSON.stringify(resolved ? saved : Object.fromEntries(values),null,2);
           validatePhonemesJson();
         } else if(i===1){
           delete (field==='delivery' ? state.deliveryEdits : field==='emphasis' ? state.focusEdits : state.edits)[key];
@@ -2133,9 +2326,13 @@ function showConflicts(){
   }
 }
 
+function conflictGroup(c){
+  return ['config','ipa'].includes(c.field) ? c.field : 'line';
+}
 function unresolved(ipa){
-  if(!state.conflicts.some(c=>(c.field==='ipa')===ipa)) return false;
-  byId(ipa ? 'ipaConflicts' : 'lineConflicts').scrollIntoView({block:'center'});
+  const group = ipa==='config' ? 'config' : ipa ? 'ipa' : 'line';
+  if(!state.conflicts.some(c=>conflictGroup(c)===group)) return false;
+  byId(group+'Conflicts').scrollIntoView({block:'center'});
   toast('Hãy chọn giá trị cần giữ trước khi lưu.',false);
   return true;
 }
@@ -2144,7 +2341,7 @@ async function selectProject(vid,restoring=null){
   const request = {vid};
   state.selection = request;
   let p;
-  try { p = await api('/api/project/' + encodeURIComponent(vid)); }
+  try { p = await api(projectURL('',vid)); }
   catch(e){
     if(request !== state.selection) return;
     throw e;
@@ -2155,15 +2352,15 @@ async function selectProject(vid,restoring=null){
   const sameProject = (vid === state.curId);
   const preserveDrafts = sameProject && !!state.proj;
   if(!sameProject && state.curId && hasUnsavedDrafts()){
-    const message = editingDraft() && saveLocalDraft()
-      ? 'Lời Việt, ngữ điệu, cụm nhấn và IPA được giữ trên trình duyệt. Các phần khác chưa lưu sẽ mất. Chuyển video?'
+    const message = storedDraft() && saveLocalDraft()
+      ? 'Lời Việt, ngữ điệu, cụm nhấn, IPA và thiết lập Phòng thu được giữ trên trình duyệt. Các phần khác chưa lưu sẽ mất. Chuyển video?'
       : 'Chuyển video sẽ bỏ các thay đổi chưa lưu. Bạn có muốn tiếp tục?';
     if(!confirm(message)) return;
   }
-  if(preserveDrafts && editingDraft() &&
-      (p.draft_scope!==state.proj.draft_scope || p.source_revision!==state.proj.source_revision))
+  if(preserveDrafts && storedDraft() &&
+      (p.draft_scope!==state.proj.draft_scope || (editingDraft() && p.source_revision!==state.proj.source_revision)))
     throw new Error('Dự án hoặc lời gốc đã thay đổi. Nháp vẫn được giữ. Hãy sao chép trước khi tải lại.');
-  document.querySelectorAll('.review-dialog[open]').forEach(dialog=>dialog.close());
+  document.querySelectorAll('.review-dialog[open],#renderDialog[open]').forEach(dialog=>dialog.close());
   if(preserveDrafts && hasSourceChanges() && p.source_revision !== state.proj?.source_revision){
     toast('Lời gốc đã thay đổi. Hãy sao chép bản nháp trước khi tải lại dự án.', false);
     return;
@@ -2179,14 +2376,15 @@ async function selectProject(vid,restoring=null){
     leaveDraft();
     state.visit++;
     state.sessionRequest++;
-    state.sessionDirty = false;
     state.session = null;
     byId('sessionPanel').open = false;
     byId('sessionBox').value = '';
     state.parts = [];
-    state.conflicts = [];
     state.savingLines = null;
     state.savingIpa = false;
+    state.savingConfig = null;
+    manualPreviewStart = false;
+    byId('prevStart').value = '0';
     state.savingSource = null;
     byId('partSize').value = '0';
     byId('sentSearch').value = '';
@@ -2199,21 +2397,12 @@ async function selectProject(vid,restoring=null){
   state.curId = vid;
   if(latestJob) setJobLink(latestJob);
   if(!preserveDrafts){
-    state.edits = {};
-    state.deliveryEdits = {};
-    state.focusEdits = {};
-    state.sourceEdits = {};
-    state.sourceActions = {};
+    Object.assign(state,emptyDrafts());
     byId('sourcePanel').open = byId('sourceReview').open = byId('llmReview').open = false;
     byId('reviewResult').hidden = true;
     byId('reviewPrompt').value = byId('reviewReply').value = '';
     for(const input of document.querySelectorAll('.review-options input')) input.value = '';
-    state.replyDirty = false;
-    state.phonemesDirty = false;
-    state.qcFixDirty = false;
-    const qfp = byId('qcFixPromptBox'); if(qfp) qfp.value = '';
-    const qfr = byId('qcFixReplyBox'); if(qfr) qfr.value = '';
-    const qfs = byId('qcFixStats'); if(qfs) qfs.textContent = '';
+    byId('qcFixPromptBox').value = byId('qcFixReplyBox').value = byId('qcFixStats').textContent = '';
   }
   stopLineAudio();
   updateUnsavedPill();
@@ -2233,7 +2422,7 @@ async function selectProject(vid,restoring=null){
   renderProjects();
 
   state.proj = p;
-  applyProjectAudioCfg(p.project_config || state.config);
+  applyProjectAudioCfg({...p.project_config,...state.configEdits});
   showVoiceAdvice(p);
   if(preserveDrafts){
     pruneSaved(p,state);
@@ -2294,7 +2483,8 @@ async function selectProject(vid,restoring=null){
   renderSentences();
   renderManual({savedReply, savedPhonemes});
   showConflicts();
-  if(preserveDrafts && (activeDraft || editingDraft())) saveLocalDraft();
+  if(preserveDrafts && (activeDraft || storedDraft())) saveLocalDraft();
+  updateRenderNotes();
   refreshDraftBar();
   if(preserveDrafts && state.tab==='sentences') requestAnimationFrame(()=>{
     if(state.proj!==p) return;
@@ -2455,7 +2645,7 @@ async function scanVoice(){
   btn.disabled = true;
   btn.textContent = 'Đang đo giọng…';
   try{
-    await api(projectURL('voice-review'),{method:'POST',body:JSON.stringify({revision:p.translation_revision})});
+    await postProject('voice-review', {revision:p.translation_revision});
     if(state.proj!==p) return;
     await selectProject(p.id);
     if(state.curId===p.id) jumpToSentences('voice');
@@ -2661,7 +2851,6 @@ function undoLine(id){
   saveLocalDraft();
 }
 
-const projectURL = path => '/api/project/'+encodeURIComponent(state.curId)+'/'+path;
 function draftBody(){
   return {revision:state.proj.translation_revision,updates:state.edits,
           deliveries:state.deliveryEdits,focuses:state.focusEdits,ipa_dirty:state.phonemesDirty};
@@ -2722,10 +2911,8 @@ async function loadReading(context){
     if(state.phonemesDirty){
       try { body.phonemes = parsePhonemes(byId('phonemesBox').value); }
       catch(_){ throw new Error('Hãy sửa cú pháp JSON trong bảng IPA trước khi nghe thử.'); }
-      if(!body.phonemes || typeof body.phonemes!=='object' || Array.isArray(body.phonemes))
-        throw new Error('Bảng IPA cần chứa tên và cách đọc theo dạng từ điển.');
     }
-    const data = await api(projectURL('preview-line'),{method:'POST',body:JSON.stringify(body)});
+    const data = await postProject('preview-line', body);
     if(listening!==current) return;
     current.body = {...body,voice_revision:data.voice_revision};
     current.focus = data.lines.find(r=>r.id===current.id)?.emphasis;
@@ -2906,7 +3093,7 @@ async function showSubtitles(){
   byId('cueFilter').value = 'all';
   byId('cueStatus').textContent = 'Đang chia khung phụ đề…';
   try{
-    const data = await api(projectURL('preview-subtitles'),{method:'POST',body:JSON.stringify(draftBody())});
+    const data = await postProject('preview-subtitles', draftBody());
     if(request!==cueRequest || p!==state.proj || !byId('subtitleDialog').open) return;
     cueData = data;
     renderCues();
@@ -3006,7 +3193,7 @@ async function restoreEdit(){
   if(!confirm('Thay lời Việt, ngữ điệu và IPA bằng phiên bản đã chọn? Bạn có thể hoàn tác trong lịch sử.')) return;
   byId('restoreEdit').disabled = byId('historyPicker').disabled = true;
   try{
-    await api(projectURL('edit-history'),{method:'POST',body:JSON.stringify({key:diff.key,revision:diff.revision})});
+    await postProject('edit-history', {key:diff.key,revision:diff.revision});
     if(state.proj!==p) return;
     byId('historyDialog').close();
     await selectProject(p.id);
@@ -3024,10 +3211,24 @@ function setIpaFilter(f){
 }
 
 let ipaTimer, ipaRequest = 0, ipaEditVersion = 0;
+const ipaName = key=>key.trim().toLowerCase();
+function ipaEntries(table){
+  const entries = new Map();
+  for(const [term,value] of Object.entries(table)){
+    const name = ipaName(term);
+    if(!name) throw new Error('Tên trong bảng IPA không được để trống.');
+    if(typeof value!=='string' || !value.trim().replace(/^[/\[\]"'“”]+|[/\[\]"'“”]+$/gu,'').replace(/[/\[\].\u0361\u035c]/gu,'').trim())
+      throw new Error('Phiên âm của “'+term+'” phải là văn bản không trống.');
+    if(entries.has(name)) throw new Error('Trùng tên IPA “'+entries.get(name).key+'” và “'+term+'”.');
+    entries.set(name,{key:term.trim(),value});
+  }
+  return entries;
+}
 function parsePhonemes(raw){
   // Ô trống có thể là bản nháp đang gõ dở. Chỉ {} mới là bảng rỗng hợp lệ.
   const table = JSON.parse(raw);
   if(!table || Array.isArray(table) || typeof table!=='object') throw new Error('Bảng IPA phải là một đối tượng JSON.');
+  ipaEntries(table);
   return table;
 }
 function editPhonemes(){
@@ -3053,9 +3254,7 @@ function validatePhonemesJson(preview=true){
       const id = state.curId;
       ipaTimer = setTimeout(async () => {
         try{
-          const data = await api('/api/project/' + encodeURIComponent(id) + '/phonemes', {
-            method:'POST', body:JSON.stringify({phonemes,preview:true})
-          });
+          const data = await postProject('phonemes', {phonemes,preview:true}, id);
           if(request === ipaRequest && id === state.curId)
             label.textContent = 'Thay đổi IPA ảnh hưởng ' + data.affected_ids.length + ' / ' + state.proj.rows.length + ' câu';
         }catch(e){ if(request === ipaRequest) label.textContent = e.message; }
@@ -3064,9 +3263,10 @@ function validatePhonemesJson(preview=true){
     badge.className = 'pill pill-ok';
     badge.textContent = 'JSON hợp lệ';
     return true;
-  }catch(_){
+  }catch(e){
     badge.className = 'pill pill-err';
-    badge.textContent = 'Lỗi cú pháp JSON';
+    badge.textContent = e instanceof SyntaxError ? 'Lỗi cú pháp JSON' : 'IPA chưa hợp lệ';
+    label.textContent = e instanceof SyntaxError ? 'Kiểm tra dấu ngoặc và dấu phẩy trong JSON.' : e.message;
     return false;
   }
 }
@@ -3078,16 +3278,20 @@ function insertIpaTerm(idx){
   const currentIpa = (it.ipas && it.ipas[0]) ? it.ipas[0] : '';
   const box = byId('phonemesBox');
   try{
-    const obj = parsePhonemes(box.value);
-    if(!(term in obj)) obj[term] = currentIpa || '';
+    const obj = JSON.parse(box.value);
+    if(!obj || Array.isArray(obj) || typeof obj!=='object')
+      throw new SyntaxError('Bảng IPA phải là một đối tượng JSON.');
+    const existing = Object.keys(obj).find(k=>ipaName(k)===ipaName(term));
+    if(!existing) obj[term] = currentIpa || '';
     box.value = JSON.stringify(obj, null, 2);
     editPhonemes();
     box.focus();
-    const pos = box.value.indexOf(`"${term}"`);
-    if(pos >= 0){ box.setSelectionRange(pos, pos + term.length + 2); }
-    toast(`Đã đưa "${term}" vào bảng phonemes.json`);
+    const display = JSON.stringify(existing || term);
+    const pos = box.value.indexOf(display);
+    if(pos >= 0){ box.setSelectionRange(pos, pos + display.length); }
+    toast(existing ? 'Đã chọn mục IPA có sẵn.' : 'Đã thêm mục mới. Hãy điền phiên âm trước khi lưu.');
   }catch(e){
-    toast('Hãy sửa lỗi cú pháp JSON trước khi chèn nhanh.', false);
+    toast(e instanceof SyntaxError ? 'Hãy sửa lỗi cú pháp JSON trước khi chèn nhanh.' : e.message, false);
   }
 }
 
@@ -3100,9 +3304,7 @@ async function sourceStep(action, btn){
   const ids = [...document.querySelectorAll('#reviewChoices input:checked')].map(el=>Number(el.value));
   try{
     btn.disabled = true;
-    const data = await api('/api/project/' + encodeURIComponent(id) + '/review-source', {
-      method:'POST', body:JSON.stringify({action,reply_text:raw,ids})
-    });
+    const data = await postProject('review-source', {action,reply_text:raw,ids}, id);
     if(id !== state.curId || state.visit !== visit) return;
     if(action === 'export'){
       byId('reviewPrompt').value = data.prompt_text;
@@ -3135,7 +3337,7 @@ async function rescanSource(){
   const btn = byId('rescanSource');
   btn.disabled = true;
   try{
-    const review = await api('/api/project/' + encodeURIComponent(p.id) + '/asr-review');
+    const review = await api(projectURL('asr-review',p.id));
     if(state.proj !== p) return;
     if(review.source_revision !== p.source_revision) throw new Error('Lời gốc đã thay đổi. Hãy tải lại dự án.');
     p.asr_review = review;
@@ -3155,7 +3357,7 @@ function playSource(btn){
   const end = Math.min(start + 30, Number(btn.dataset.end));
   btn.dataset.sourcePlaying = '1';
   btn.textContent = 'Dừng';
-  a.src = '/api/project/' + encodeURIComponent(state.curId) + '/source-clip?start=' + start + '&end=' + end;
+  a.src = projectURL('source-clip?start='+start+'&end='+end);
   a.onended = stopLineAudio;
   a.onerror = () => {stopLineAudio(); toast('Không phát được đoạn gốc.', false);};
   a.play().catch(e => {if(e.name !== 'AbortError') a.onerror();});
@@ -3243,12 +3445,10 @@ async function saveSource(){
   try{
     byId('saveSource').disabled = true;
     state.savingSource = updates;
-    const saved = await api('/api/project/' + encodeURIComponent(id) + '/source', {
-      method:'POST', body:JSON.stringify({updates, actions:submitted, revision:state.proj.source_revision})
-    });
+    const saved = await postProject('source', {updates, actions:submitted, revision:state.proj.source_revision}, id);
     if(state.curId !== id || visit !== state.visit) return;
-    for(const [k,v] of Object.entries(updates)) if(state.sourceEdits[k]===v) delete state.sourceEdits[k];
-    for(const [k,v] of Object.entries(submitted)) if(state.sourceActions[k]===v) delete state.sourceActions[k];
+    clearSaved(state.sourceEdits, updates);
+    clearSaved(state.sourceActions, submitted);
     if(hasSourceChanges() && actions.length) return toast('Đã đổi cấu trúc câu. Hãy sao chép các sửa đổi mới trước khi tải lại.',false);
     if(editingDraft()) return toast('Đã lưu lời gốc. Hãy sao chép nháp vừa gõ trước khi tải lại.',false);
     state.proj.source_revision = saved.source_revision;
@@ -3277,7 +3477,7 @@ async function loadParts(){
   if(!size || !p?.prompt_text) return;
   byId('btnCopyPrompt').disabled = true;
   try{
-    const res = await api('/api/project/'+encodeURIComponent(p.id)+'/prompt-parts?limit='+size);
+    const res = await api(projectURL('prompt-parts?limit='+size,p.id));
     if(state.proj!==p || size!==Number(byId('partSize').value)) return;
     state.parts = res.parts;
     picker.replaceChildren(...state.parts.map((part,i)=>new Option(
@@ -3304,7 +3504,7 @@ async function loadSession(key=''){
   byId('sessionHint').textContent = 'Đang đọc phần dịch…';
   for(const id of ['sessionEdit','sessionCancel','sessionRestore']) byId(id).hidden = true;
   try{
-    const data = await api('/api/project/'+encodeURIComponent(p.id)+'/translation-session?key='+encodeURIComponent(key));
+    const data = await api(projectURL('translation-session?key='+encodeURIComponent(key),p.id));
     if(request !== state.sessionRequest) return;
     if(data.source_id !== p.source_revision) throw new Error('Lời gốc vừa thay đổi. Hãy tải lại dự án.');
     state.session = {...data,key};
@@ -3339,9 +3539,7 @@ async function changeSession(action){
   const box = byId('sessionBox');
   byId('sessionPicker').disabled = box.readOnly = true;
   try{
-    await api('/api/project/'+encodeURIComponent(state.curId)+'/translation-session',{
-      method:'POST',body:JSON.stringify({action,revision:session.revision,key:session.key,reply_text:box.value})
-    });
+    await postProject('translation-session', {action,revision:session.revision,key:session.key,reply_text:box.value});
     if(visit !== state.visit) return;
     state.sessionDirty = false;
     await selectProject(state.curId);
@@ -3453,66 +3651,103 @@ function readAudioCfg(){
 }
 
 async function saveDefaults(){
-  const c = readAudioCfg();
+  if(unresolved('config')) return;
+  const c = {...state.proj.project_config,...state.configEdits};
+  delete c.style;
+  delete c.has_override;
+  c.revision = state.defaultsRevision;
   try{
     await api('/api/config', {method:'POST', body:JSON.stringify(c)});
     await refreshAll();
     toast('Đã đổi mặc định chung. Các thiết lập lưu riêng vẫn được giữ.');
-  }catch(e){ toast(e.message, false); }
+  }catch(e){
+    if(e.status===409) await refreshAll().catch(error=>toast(error.message,false));
+    toast(e.message, false);
+  }
 }
 
-async function saveConfig(action){
-  const project = state.curId;
-  if(!project) return;
+// Giữ phần người dùng vừa gõ thêm trong lúc chờ máy chủ xác nhận.
+function clearSaved(edits, sent){
+  for(const [key,value] of Object.entries(sent)){
+    if(edits[key]===value) delete edits[key];
+  }
+}
+
+async function saveConfig(action,retry=true){
+  const project = state.curId, visit = state.visit, base = state.proj;
+  if(!project || state.savingConfig || unresolved('config')) return;
+  const here = ()=>state.curId===project && state.visit===visit;
+  const sent = {...state.configEdits};
+  const changed = !!Object.keys(sent).length;
+  let saved = false;
+  state.savingConfig = sent;
   try{
-    const c = readAudioCfg();
-    await api(`/api/project/${encodeURIComponent(project)}/config`, {method:'POST', body:JSON.stringify(c)});
-    if(state.curId !== project) return;
-    await selectProject(project);
-    if(state.curId !== project) return;
+    const res = await postProject('config', {...sent, revision:base.config_revision, draft_scope:base.draft_scope}, project);
+    if(!here()) return;
+    saved = true;
+    Object.assign(base.project_config,sent);
+    base.config_revision = res.revision;
+    clearSaved(state.configEdits, sent);
+    saveLocalDraft();
+    const current = await selectProject(project);
+    if(!current || !here()) return;
+    if(settingsDirty()) return toast('Đã lưu thiết lập vừa gửi. Thay đổi mới vẫn còn trong nháp.');
     if(!action) return toast('Đã lưu cấu hình cho dự án này.');
-    await startJob(action, project);
-    toast(action === 'mix' ? 'Đã lưu và đang trộn lại MP4...' : 'Đang chạy TTS, căn thời gian và xuất MP4...');
-  }catch(e){ toast(e.message, false); }
+    await startJob(action,project,changed);
+  }catch(e){
+    if(!here()) return;
+    if(e.status===409 && retry && !saved){
+      try{
+        const current = await selectProject(project);
+        if(!current || !here() || unresolved('config')) return;
+        if(Object.entries(state.configEdits).some(([k,v])=>sent[k]!==v))
+          return toast('Thiết lập đã thay đổi. Kiểm tra nháp trước khi lưu lại.',false);
+        state.savingConfig = null;
+        return await saveConfig(action,false);
+      }catch(err){ return toast(err.message,false); }
+    }
+    toast(e.message,false);
+  }finally{ if(here()) state.savingConfig=null; }
 }
 
 async function previewMix(){
   if(!state.curId) return;
-  const project = state.curId;
+  const project = state.proj;
   const btn = byId('btnPreviewMix');
-  const prevLabel = btn.innerHTML;
+  if(btn.disabled) return;
+  const start = Number(byId('prevStart').value || 0);
+  if(!Number.isFinite(start) || start<0 || (project.meta.duration && start>=project.meta.duration))
+    return toast('Hãy chọn mốc bắt đầu nằm trong video.',false);
   btn.disabled = true;
-  btn.textContent = 'Đang trộn 15s...';
+  btn.setAttribute('aria-busy','true');
   try{
-    const c = readAudioCfg();
-    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/preview-mix`, {
-      method:'POST',
-      body:JSON.stringify({
-        start: Number(byId('prevStart').value) || 0,
-        duration: 15,
-        mode: c.mode,
-        original_volume: c.original_volume,
-        background_volume: c.background_volume,
-        weak_background_volume: c.weak_background_volume,
-      }),
+    const {mode, original_volume, background_volume, weak_background_volume} = readAudioCfg();
+    const res = await postProject('preview-mix', {
+      start, duration:15, mode, original_volume, background_volume, weak_background_volume
     });
-    if(state.curId !== project) return;
+    if(state.proj !== project) return;
     if(res.stale || !state.proj?.flags.has_voice_track)
       return toast('Cần xuất lại giọng Việt trước khi nghe thử.', false);
     const a = byId('previewAudio');
     a.src = res.url;
     a.style.display = 'block';
     const note = byId('mixApprox');
-    note.textContent = res.full_track_measured
+    const length = res.duration.toLocaleString('vi-VN',{maximumFractionDigits:3});
+    note.textContent = 'Đoạn nghe dài '+length+' giây. '+(res.full_track_measured
       ? 'Đã dùng số đo âm lượng toàn bài. Mức nghe có thể chênh nhẹ do trộn và mã hóa đoạn ngắn.'
-      : 'Âm lượng chỉ là ước lượng theo đoạn nghe thử vì chưa dùng số đo toàn bài.';
+      : 'Âm lượng chỉ là ước lượng theo đoạn nghe thử vì chưa dùng số đo toàn bài.');
     note.hidden = false;
-    a.play().catch(()=>{});
-    toast('Đã tạo đoạn nghe thử 15 giây');
-  }catch(e){ toast(e.message, false); }
+    try{ await a.play(); }
+    catch(e){
+      if(state.proj===project && e.name!=='AbortError')
+        toast('Trình duyệt chưa phát được đoạn nghe thử. Hãy bấm phát hoặc chọn lại mốc.',false);
+      return;
+    }
+    if(state.proj===project) toast('Đang phát đoạn nghe thử '+length+' giây.');
+  }catch(e){ if(state.proj===project) toast(e.message, false); }
   finally{
-    btn.disabled = !state.proj?.flags.has_voice_track;
-    btn.innerHTML = prevLabel;
+    if(state.proj===project) btn.disabled = !project.flags.has_voice_track;
+    btn.removeAttribute('aria-busy');
   }
 }
 
@@ -3523,10 +3758,10 @@ async function saveSentences(andRun, retry=true){
   state.savingLines = {updates,deliveries,focuses};
   const here = ()=>visit===state.visit && project===state.curId;
   try{
-    const res = await api('/api/project/'+encodeURIComponent(project)+'/sentences', {
-      method:'POST', body:JSON.stringify({updates, deliveries, focuses, revision:base.translation_revision,
-        source_revision:base.source_revision, draft_scope:base.draft_scope}),
-    });
+    const res = await postProject('sentences', {
+      updates, deliveries, focuses, revision:base.translation_revision,
+      source_revision:base.source_revision, draft_scope:base.draft_scope
+    }, project);
     if(!here()) return;
     for(const r of base.rows){
       if(r.id in updates) r.vi = updates[r.id].trim();
@@ -3534,16 +3769,16 @@ async function saveSentences(andRun, retry=true){
       if(r.id in focuses) r.emphasis = focuses[r.id];
     }
     base.translation_revision = res.revision;
-    for(const [k,v] of Object.entries(updates)) if(state.edits[k]===v) delete state.edits[k];
-    for(const [k,v] of Object.entries(deliveries)) if(state.deliveryEdits[k]===v) delete state.deliveryEdits[k];
-    for(const [k,v] of Object.entries(focuses)) if(state.focusEdits[k]===v) delete state.focusEdits[k];
+    clearSaved(state.edits, updates);
+    clearSaved(state.deliveryEdits, deliveries);
+    clearSaved(state.focusEdits, focuses);
     state.savingLines = null;
     updateUnsavedPill();
     saveLocalDraft();
-    await selectProject(project);
-    if(!here()) return;
+    const current = await selectProject(project);
+    if(!current || !here()) return;
     toast('Đã lưu ' + res.changed + ' câu sửa đổi.' + (editedCount() ? ' Bản nháp mới vẫn được giữ.' : ''));
-    if(andRun && !editedCount()) await startJob('redo-tts-mix', project, true);
+    if(andRun && !editedCount()) await startJob('redo-tts-mix', project, res.changed>0);
   }catch(e){
     if(!here()) return;
     if(e.status===409 && retry && state.savingLines){
@@ -3577,9 +3812,9 @@ async function loadQcFixPrompt(){
       if(values.some(v=>!/^\d+$/.test(v))) throw new Error('Vui lòng nhập các ID dạng số.');
       return values.map(Number);
     };
-    const res = await api('/api/project/' + encodeURIComponent(project) + '/qc-fix-prompt', {
-      method:'POST',body:JSON.stringify({content:ids('qcContent'),natural:ids('qcNatural'),pronunciation:ids('qcPronunciation')})
-    });
+    const res = await postProject('qc-fix-prompt', {
+      content:ids('qcContent'), natural:ids('qcNatural'), pronunciation:ids('qcPronunciation')
+    }, project);
     if(project !== state.curId) return null;
     byId('qcFixPromptBox').value = res.prompt_text || '';
     const review = res.source_review_ids || [];
@@ -3617,10 +3852,7 @@ async function applyQcFix(andRun){
   const raw = byId('qcFixReplyBox').value.trim();
   if(!raw) return toast('Hãy dán JSON sửa QC vào ô trước.', false);
   try{
-    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/apply-partial`, {
-      method:'POST',
-      body:JSON.stringify({reply_text: raw}),
-    });
+    const res = await postProject('apply-partial', {reply_text:raw}, project);
     if(project !== state.curId || visit !== state.visit) return;
     if(byId('qcFixReplyBox').value.trim()!==raw){
       await selectProject(project);
@@ -3633,11 +3865,8 @@ async function applyQcFix(andRun){
     byId('qcFixReplyBox').value = '';
     const extraIpa = res.phonemes_added ? ` + ${res.phonemes_added} IPA` : '';
     toast(`Đã gộp ${res.updated}/${res.matched} câu sửa QC${extraIpa}!`);
-    if(andRun){
-      await startJob('review-qc', project, true);
-    } else {
-      await selectProject(state.curId);
-    }
+    const current = await selectProject(project);
+    if(andRun && current && state.visit===visit) await startJob('review-qc', project);
   }catch(e){ toast(e.message, false); }
 }
 
@@ -3663,10 +3892,7 @@ async function regeneratePrompt(){
   const visit = state.visit;
   try{
     const style = byId('promptStyle')?.value || 'auto';
-    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/regenerate-prompt`, {
-      method:'POST',
-      body:JSON.stringify({style}),
-    });
+    const res = await postProject('regenerate-prompt', {style});
     if(visit!==state.visit) return;
     const pt = res.prompt_text || '';
     byId('promptBox').value = pt;
@@ -3690,10 +3916,7 @@ async function importReply(andRun=false){
   const raw = byId('replyBox').value;
   if(!project) return;
   try{
-    const res = await api(`/api/project/${encodeURIComponent(state.curId)}/import-reply`, {
-      method:'POST',
-      body:JSON.stringify({reply_text:raw, source_revision:state.proj.source_revision}),
-    });
+    const res = await postProject('import-reply', {reply_text:raw, source_revision:state.proj.source_revision}, project);
     if(project !== state.curId || visit!==state.visit) return;
     state.replyDirty = raw !== byId('replyBox').value;
     await selectProject(project);
@@ -3708,8 +3931,8 @@ async function importReply(andRun=false){
         (nWarn ? ' Có ' + nWarn + ' cảnh báo nội dung hoặc định dạng.' : ''),true,6500);
       renderValidation(res.validation);
       if(andRun && !state.replyDirty && !editedCount() && !state.phonemesDirty){
-        await startJob('review-qc', project, true);
-        toast('Đang đọc và căn giờ. Nếu cần sửa lời, VietDub sẽ dừng trước khi trộn.');
+        if(await startJob('review-qc', project))
+          toast('Đang đọc và căn giờ. Nếu cần sửa lời, VietDub sẽ dừng trước khi trộn.');
       }
     } else {
       toast('Đã lưu phần vừa nhận. Còn thiếu ' + res.missing.length + ' câu.');
@@ -3727,7 +3950,7 @@ async function importReply(andRun=false){
 
 async function savePhonemes(retry=true){
   if(!state.curId || state.savingIpa || unresolved(true)) return;
-  if(!validatePhonemesJson()) return toast('JSON bảng phonemes đang sai cú pháp.', false);
+  if(!validatePhonemesJson(false)) return toast(byId('ipaImpact').textContent, false);
   clearTimeout(ipaTimer);
   const project = state.curId, visit = state.visit, base = state.proj;
   const raw = byId('phonemesBox').value, submittedVersion = ipaEditVersion;
@@ -3735,10 +3958,9 @@ async function savePhonemes(retry=true){
   state.savingIpa = true;
   try{
     const obj = parsePhonemes(raw);
-    const res = await api('/api/project/'+encodeURIComponent(project)+'/phonemes', {
-      method:'POST', body:JSON.stringify({phonemes:obj,revision:base.ipa_revision,
-        source_revision:base.source_revision, draft_scope:base.draft_scope}),
-    });
+    const res = await postProject('phonemes', {
+      phonemes:obj, revision:base.ipa_revision, source_revision:base.source_revision, draft_scope:base.draft_scope
+    }, project);
     if(!here()) return;
     base.phonemes = res.phonemes;
     base.ipa_revision = res.revision;
@@ -3834,7 +4056,7 @@ function openDeleteModal(vid){
     sizeEl.textContent = (state.proj.disk_bytes / (1024 * 1024)).toFixed(1) + ' MB';
   } else {
     sizeEl.textContent = 'Đang tính dung lượng...';
-    api('/api/project/' + encodeURIComponent(targetId)).then(info => {
+    api(projectURL('',targetId)).then(info => {
       if(state.deleteTargetId === targetId && info?.disk_bytes != null){
         sizeEl.textContent = (info.disk_bytes / (1024 * 1024)).toFixed(1) + ' MB';
       }
@@ -3864,31 +4086,35 @@ async function confirmDeleteProject(){
   const vid = state.deleteTargetId;
   if(!vid) return;
   const wasCurrent = vid === state.curId;
+  const targetScope = (wasCurrent ? state.proj?.draft_scope : state.projects.find(p => p.id === vid)?.draft_scope) || '';
   const btn = byId('btnConfirmDelete');
   btn.disabled = true;
   btn.textContent = 'Đang xóa...';
   if(wasCurrent) releaseMediaHandles();
   try{
-    const res = await api(`/api/project/${encodeURIComponent(vid)}`, {method:'DELETE'});
+    const res = await api(projectURL('',vid), {method:'DELETE'});
     closeDeleteModal();
     covers.delete('thumb-' + vid);
     covers.delete('poster-' + vid);
+    if(targetScope){
+      const prefix = draftPrefix + targetScope + ':';
+      try{
+        for(const key of Object.keys(localStorage)){
+          if(key.startsWith(prefix)) localStorage.removeItem(key);
+        }
+      }catch(_){}
+    }
     state.projects = (state.projects || []).filter(p => p.id !== vid);
     if(wasCurrent){
-      state.edits = {};
-      state.deliveryEdits = {};
-      state.focusEdits = {};
-      state.replyDirty = false;
-      state.phonemesDirty = false;
-      state.qcFixDirty = false;
+      Object.assign(state,emptyDrafts());
+      byId('reviewReply').value = '';
       state.curId = null;
       state.proj = null;
       leaveDraft();
-      renderProjects();
-      await openFirstAvailable();
-    } else {
-      renderProjects();
     }
+    renderProjects();
+    if(wasCurrent) await openFirstAvailable();
+    refreshDraftBar();
     toast(`Đã xóa sạch dự án ${vid} (${res.removed_files} tệp, giải phóng ${res.freed_mb} MB)`);
   }catch(e){
     btn.disabled = false;
@@ -3977,7 +4203,7 @@ function updateJobUI(j){
 }
 
 document.addEventListener('keydown', e => {
-  if(byId('newModal').open || document.querySelector('.review-dialog[open]')) return;
+  if(byId('newModal').open || byId('renderDialog').open || document.querySelector('.review-dialog[open]')) return;
   if(e.key === 'Escape' && document.body.classList.contains('show-library') && !state.deleteTargetId){
     toggleLibrary(false);
     return;

@@ -1,6 +1,11 @@
 import pytest
 
-from dub.textnorm import count_syllables_bilingual, normalize_bilingual, read_int, read_number
+from dub.textnorm import (
+    count_syllables_bilingual,
+    normalize_bilingual,
+    read_int,
+    read_number,
+)
 
 
 @pytest.mark.parametrize("n, text", [
@@ -63,7 +68,7 @@ def test_spoken_numbers(text, spoken):
 def test_fidelity_and_tts_use_same_precision(en, vi, spoken):
     from dub import fidelity, tts
 
-    row = dict(id=1, en=en, vi=vi)
+    row = {"id": 1, "en": en, "vi": vi}
     assert not fidelity.check(en, vi)
     assert normalize_bilingual(tts.speech_input(row, {})) == spoken
     assert tts.effective_text(row, {}) == vi
@@ -149,7 +154,12 @@ def test_normalize_bilingual_allcaps_dotfiles_and_broken_extensions():
 
 
 def test_sanitize_ipa_oov_and_oxford_detection():
-    from dub.textnorm import ipa_skeleton, is_native_english_ipa, looks_like_oxford_ipa, sanitize_ipa
+    from dub.textnorm import (
+        ipa_skeleton,
+        is_native_english_ipa,
+        looks_like_oxford_ipa,
+        sanitize_ipa,
+    )
 
     # ɝ là ký tự OOV trong tokenizer VieNeu -> phải đổi sang ɜː; bỏ tie-bar, đổi ɫ/ɒ
     assert sanitize_ipa("ˈsɝvɚ") == "ˈsɜːvɚ"

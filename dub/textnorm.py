@@ -135,9 +135,7 @@ def read_number(token: str, *, vietnamese: bool | None = None) -> str:
     int_part, frac = number_parts(token, vietnamese)
     if not int_part.isdecimal():  # phiên bản như 1.2.3
         return " chấm ".join(read_number(p) for p in re.split(r"[.,]", token))
-    if len(int_part) > 1 and int_part.startswith("0"):
-        text = read_digits(int_part)
-    elif len(int_part) > 15:
+    if len(int_part) > 15 or (len(int_part) > 1 and int_part.startswith("0")):
         text = read_digits(int_part)
     else:
         text = read_int(int(int_part))
@@ -180,31 +178,33 @@ def split_camel_case(text: str) -> str:
 
 _RATIO_CUE = re.compile(
     r"\b(?:t[ỉỷ] (?:lệ|số)|khung hình|khung ảnh|màn hình)"
-    r"(?:\s+[\w-]+){0,4}\s*[:=]?\s*$", re.I)
+    r"(?:\s+[\w-]+){0,4}\s*[:=]?\s*$", re.IGNORECASE)
 _PAIR = re.compile(r"(?<![\w:])(\d{1,6})\s*:\s*(\d{1,6})(?![\w:])")
 _DURATION_CUE = re.compile(
     r"\b(?:thời lượng|kéo dài|(?:video|clip|đoạn phim|bài hát) dài)"
-    r"(?:\s+(?:là|khoảng|của video))?\s*[:=]?\s*$", re.I)
-_CLOCK_SUFFIX = re.compile(r"\s*(?:sáng|trưa|chiều|tối(?!\s+(?:ưu|đa|thiểu)\b)|đêm|[ap]m|phút)\b", re.I)
+    r"(?:\s+(?:là|khoảng|của video))?\s*[:=]?\s*$", re.IGNORECASE)
+_CLOCK_SUFFIX = re.compile(r"\s*(?:sáng|trưa|chiều|tối(?!\s+(?:ưu|đa|thiểu)\b)|đêm|[ap]m|phút)\b", re.IGNORECASE)
 
-_EN_SMALL = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
-             "fifteen sixteen seventeen eighteen nineteen").split()
-_EN_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
-_EN_VALUES = {word: i for i, word in enumerate(_EN_SMALL)}
+EN_SMALL = (
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+)
+_EN_TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+_EN_VALUES = {word: i for i, word in enumerate(EN_SMALL)}
 _EN_VALUES.update({word: i * 10 for i, word in enumerate(_EN_TENS, 2)})
 _EN_VALUES.update({"a": 1, "an": 1})
-_COUNT = (r"(?:\d{1,6}|(?:(?:" + "|".join(_EN_TENS) + r")(?:[-\s]+(?:" + "|".join(_EN_SMALL[1:10])
-          + r"))?|" + "|".join(_EN_SMALL) + r"|an?)\b)")
+_COUNT = (r"(?:\d{1,6}|(?:(?:" + "|".join(_EN_TENS) + r")(?:[-\s]+(?:" + "|".join(EN_SMALL[1:10])
+          + r"))?|" + "|".join(EN_SMALL) + r"|an?)\b)")
 _EN_DURATION = re.compile(
     rf"(?<![\w.])({_COUNT})\s*(hours?|hrs?|h|minutes?|mins?|m)\s*,?\s*(?:and\s+)?"
-    rf"({_COUNT})\s*(minutes?|mins?|m|seconds?|secs?|s)\b", re.I)
+    rf"({_COUNT})\s*(minutes?|mins?|m|seconds?|secs?|s)\b", re.IGNORECASE)
 
 
 def english_durations(text: str) -> tuple[str, list[tuple[int, int, str]]]:
     """Quy cụm giờ–phút và phút–giây về số để đọc và đối chiếu cùng một cách."""
     durations = []
     text = re.sub(r"\b(?:an? hour and a half|one (?:hour and a half|and a half hours))\b",
-                  "1 hour 30 minutes", text, flags=re.I)
+                  "1 hour 30 minutes", text, flags=re.IGNORECASE)
 
     def count(token: str) -> int:
         return int(token) if token.isdecimal() else sum(_EN_VALUES[w] for w in re.split(r"[-\s]+", token.lower()))
@@ -243,7 +243,7 @@ def _localize_duration(vi: str, en: str) -> str:
             return vi
     if units == "ms":
         value = f"{a} phút {b} giây"
-    elif units == "hm" or re.search(r"\bhh?:mm\b(?!:ss)", en, re.I):
+    elif units == "hm" or re.search(r"\bhh?:mm\b(?!:ss)", en, re.IGNORECASE):
         value = f"{a} giờ {b} phút"
     else:
         return vi
@@ -258,9 +258,9 @@ def _read_pairs(text: str) -> str:
         left, right = match.groups()
         prefix, suffix = text[:match.start()], text[match.end():]
         continued = ratio_end is not None and re.fullmatch(
-            r"\s*(?:,|,?\s*(?:và|hoặc|hay))\s*", text[ratio_end:match.start()], re.I)
+            r"\s*(?:,|,?\s*(?:và|hoặc|hay))\s*", text[ratio_end:match.start()], re.IGNORECASE)
         ratio_end = None
-        clock = _CLOCK_SUFFIX.match(suffix) or re.search(r"\b(?:lúc|vào|đến|từ)\s*$", prefix, re.I)
+        clock = _CLOCK_SUFFIX.match(suffix) or re.search(r"\b(?:lúc|vào|đến|từ)\s*$", prefix, re.IGNORECASE)
         valid_seconds = len(right) == 2 and int(right) < 60
         if valid_seconds and not clock and _DURATION_CUE.search(prefix):
             minutes, seconds = int(left), int(right)
@@ -277,7 +277,7 @@ def _read_pairs(text: str) -> str:
         if right == "00":
             return hour
         if right.startswith("0"):
-            unit = "" if re.match(r"\s*phút\b", suffix, re.I) else " phút"
+            unit = "" if re.match(r"\s*phút\b", suffix, re.IGNORECASE) else " phút"
             return hour + " lẻ " + read_int(int(right)) + unit
         return hour + " " + read_int(int(right))
 
@@ -307,7 +307,7 @@ def expand_numbers(text: str) -> str:
     )
     # thập niên: 1990s, 2000s, 80s (tránh dính đơn vị "s" = giây)
     text = re.sub(r"\b(thập niên|thập kỷ|những năm|đầu những năm|cuối những năm)\s+(\d{1,3}0)s\b",
-                  lambda m: m[1] + " " + read_int(int(m[2])), text, flags=re.I)
+                  lambda m: m[1] + " " + read_int(int(m[2])), text, flags=re.IGNORECASE)
     text = re.sub(r"\b((?:19|20)\d0)s\b", lambda m: read_int(int(m[1])), text)
     # Tỷ lệ và giờ có chung dấu hai chấm. Không tách một phần của mốc giờ có giây.
     text = re.sub(r"(?<![\w:])([01]?\d|2[0-3]):([0-5]\d):([0-5]\d)(?![\w:])",
@@ -317,7 +317,7 @@ def expand_numbers(text: str) -> str:
                   lambda m: " chấm ".join(map(read_number, m[1].split("."))) + " cổng " + read_number(m[2]), text)
     text = _read_pairs(text)
     text = re.sub(r"(?<![\w/])(?:(ngày)\s+)?(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?:/(\d{4}))?(?![\w/])",
-                  _read_date, text, flags=re.I)
+                  _read_date, text, flags=re.IGNORECASE)
     # Xử lý khoảng và dấu âm trước khi thay số kèm đơn vị thành chữ.
     text = text.replace("−", "-")
     text = re.sub(r"(?<=\d)(\s*(?:%|" + UNIT_PATTERN + r"))?\s*[-–—]\s*(?=-?\d)", r"\1 đến ", text)
@@ -326,7 +326,7 @@ def expand_numbers(text: str) -> str:
     text = re.sub(r"(?<!\w)-\s*(?=[$€£¥]?\d)", "âm ", text)
     # Giữ ngày tháng và đường dẫn, chỉ đọc phân số độc lập.
     def fraction(m: re.Match) -> str:
-        if m[0] == "24/7" and not re.search(r"\b(?:phân số|phép chia)\s*$", m.string[:m.start()], re.I):
+        if m[0] == "24/7" and not re.search(r"\b(?:phân số|phép chia)\s*$", m.string[:m.start()], re.IGNORECASE):
             return "hai mươi tư trên bảy"
         denominator = "tư" if m[2] == "4" else number(m[2])
         unit = " " + UNIT_NAMES[m[3]] if m[3] else ""
@@ -460,7 +460,7 @@ def normalize_bilingual(text: str, *, legacy_allcaps: bool = False) -> str:
         masked = re.sub(pat, rep, masked, flags=re.IGNORECASE)
     # Tên miền là một cụm đọc. Không để dấu chấm bị nhận thành cuối câu.
     masked = re.sub(r"\b([A-Za-z][A-Za-z0-9-]*)\.(com|net|org|dev|io|ai|edu|vn|app)\b",
-                    r"\1 dot \2", masked, flags=re.I)
+                    r"\1 dot \2", masked, flags=re.IGNORECASE)
     masked = _fix_bilingual_extensions(masked)
     if not legacy_allcaps:
         masked = _fix_bilingual_allcaps(masked)
@@ -495,6 +495,27 @@ _VN_IPA_MARKER_RE = re.compile(r"[23456]|ɜ(?!ː)|[ɗɓɣ]")
 _OXFORD_CONSONANT_STRESS_RE = re.compile(r"[ˈˌ](?=[bcdfghjklmnpqrstvwxyzɡɹɾʃʒθðŋ])")
 
 
+def validate_ipa_table(raw: dict) -> dict[str, str]:
+    """Kiểm tra trọn bảng trước khi áp dụng. Chỉ {} mới xóa hết IPA."""
+    from dub.utils import require_json_type
+
+    require_json_type(raw, dict, "Bảng IPA phonemes phải là một đối tượng JSON. Dùng {} nếu muốn xóa hết các mục.")
+    clean, names = {}, {}
+    for term, value in raw.items():
+        if not isinstance(term, str) or not term.strip():
+            raise ValueError("Tên trong bảng IPA phonemes không được để trống.")
+        term = term.strip()
+        ipa = sanitize_ipa(value) if isinstance(value, str) else ""
+        if not ipa:
+            raise ValueError(f"Phiên âm của “{term}” trong phonemes cần là văn bản không trống.")
+        key = term.lower()
+        if key in names:
+            raise ValueError(f"Trùng tên trong phonemes “{names[key]}” và “{term}”. Hãy giữ một cách đọc.")
+        names[key] = term
+        clean[term] = ipa
+    return clean
+
+
 def is_native_english_ipa(ipa: str) -> bool:
     """Kiểm tra chuỗi IPA sinh bởi sea-g2p đã là phát âm tiếng Anh sạch (không dính thanh điệu/âm vị Việt)."""
     s = str(ipa or "").strip()
@@ -516,9 +537,7 @@ def looks_like_oxford_ipa(ipa: str) -> bool:
     if _OXFORD_CONSONANT_STRESS_RE.search(s):
         return True
     toks = s.split()
-    if len(toks) >= 2 and any("ˈ" not in t and "ˌ" not in t and len(t) >= 2 for t in toks):
-        return True
-    return False
+    return len(toks) >= 2 and any("ˈ" not in t and "ˌ" not in t and len(t) >= 2 for t in toks)
 
 
 def ipa_skeleton(ipa: str) -> str:
@@ -565,7 +584,7 @@ def count_syllables_bilingual(text: str, phonemes: dict[str, str] | None = None)
             total += len(nuclei)
             return " "
 
-        expanded = re.sub(r"(?<!\w)(?<!\w['’])(?:" + alts + r")(?!['’]?\w)", count_ipa, expanded, flags=re.I)
+        expanded = re.sub(r"(?<!\w)(?<!\w['’])(?:" + alts + r")(?!['’]?\w)", count_ipa, expanded, flags=re.IGNORECASE)
     for tok in re.findall(r"[^\W\d_]+", expanded):
         if tok.isascii() and (len(tok) >= 5 or (tok.isupper() and 2 <= len(tok) <= 4)):
             total += _en_word_syllables(tok)

@@ -11,6 +11,15 @@ from dub import exports
 from dub.utils import read_json, read_optional_json, valid_wav, write_json
 
 
+def recover_project(work: Path) -> None:
+    """Phục hồi các lần ghi gián đoạn theo thứ tự chung khi đã giữ work_lock."""
+    from dub import download, translation_transaction
+
+    download.recover_import(work)
+    exports.recover(work)
+    translation_transaction.recover(work)
+
+
 def digest(data) -> str:
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
 
@@ -104,10 +113,12 @@ def validate_timeline(work: Path, rows: list[dict], timeline: list[dict], total:
                 and math.isfinite(t["duration"]) and t["duration"] > 0):
             raise ValueError(f"Mốc thời gian không hợp lệ ở câu {sid} trong timeline.")
         entry = idx.get(str(sid), {})
-        if not t.get("spoken_digest") and entry.get("text") != normalize_bilingual(speech_input(r, shortened)):
+        if not t.get("spoken_digest"):
+            spoken = speech_input(r, shortened)
             # Chỉ mục trước quy tắc hạ chữ HOA phải khớp chính xác cách chuẩn hóa cũ.
             # Không bỏ qua khác biệt hoa/thường tùy ý của tên riêng và từ viết tắt.
-            if "qc_key" in entry or entry.get("text") != normalize_bilingual(speech_input(r, shortened), legacy_allcaps=True):
+            if (entry.get("text") != normalize_bilingual(spoken)
+                    and ("qc_key" in entry or entry.get("text") != normalize_bilingual(spoken, legacy_allcaps=True))):
                 raise ValueError(f"Lời đọc TTS cũ của câu {sid} không khớp bản dịch.")
         if (t.get("tts_key") and t["tts_key"] != entry.get("key")) or entry.get("qc_key", True) is None:
             raise ValueError(f"Câu {sid} chưa hoàn thành TTS hoặc QC. Chạy lại từ bước TTS.")

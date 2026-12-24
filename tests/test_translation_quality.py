@@ -23,8 +23,8 @@ from dub.utils import read_json, write_json
     ("01:30.", "một giờ ba mươi."),
     ("Hẹn gặp vào 24/7/2026.", "Hẹn gặp vào ngày hai mươi tư tháng bảy năm hai nghìn không trăm hai mươi sáu."),
     ("Ngày 01/02/2026.", "Ngày một tháng hai năm hai nghìn không trăm hai mươi sáu."),
-    ("192.168.1.1:8080", "một trăm chín mươi hai chấm một trăm sáu mươi tám chấm một chấm một "
-                         "cổng tám nghìn không trăm tám mươi"),
+    ("192.168.1.1:8080", ("một trăm chín mươi hai chấm một trăm sáu mươi tám chấm một chấm một "
+                         "cổng tám nghìn không trăm tám mươi")),
     ("Mở 127.0.0.1:22.", "Mở một trăm hai mươi bảy chấm không chấm không chấm một cổng hai mươi hai."),
     ("Lúc 16:10.", "Lúc mười sáu giờ mười."),
     ("Lúc 10:05.", "Lúc mười giờ lẻ năm phút."),
@@ -81,7 +81,7 @@ def test_spoken_context(text, expected):
     ("Unless it fails, continue.", "Nếu có lỗi thì tiếp tục.", "condition"),
 ])
 def test_dangerous_changes_are_visible(en, vi, kind):
-    row = dict(id=7, start=0, end=3, en=en, vi=vi)
+    row = {"id": 7, "start": 0, "end": 3, "en": en, "vi": vi}
     result = translate.validate_translation([row])
     assert any(i["kind"] == kind and i["id"] == 7 for i in result["fidelity_issues"])
 
@@ -207,7 +207,7 @@ def test_correct_translations_do_not_trigger_warnings(en, vi):
      "Z: 5 ms, Y: 10 ms, X: 5 ms.", "number"),
 ])
 def test_meaning_tracks_the_action_condition_or_label(en, wrong, correct, kind):
-    row = dict(id=12, start=0, end=5, en=en, vi=wrong)
+    row = {"id": 12, "start": 0, "end": 5, "en": en, "vi": wrong}
     issues = translate.validate_translation([row])["fidelity_issues"]
     assert any(i["id"] == 12 and i["kind"] == kind and i["reason"] for i in issues)
     assert not fidelity.check(en, correct)
@@ -255,22 +255,22 @@ def test_mixed_duration_units_need_clarification_without_replacing_values():
     assert not fidelity.check(en, "Video dài 1 giờ 30 phút, clip dài 1 phút 30 giây.")
     assert any(i["kind"] == "number" for i in fidelity.check(en, "Video dài 01:30, clip dài 01:35."))
     assert any(i["kind"] == "number" for i in fidelity.check(en, "Video dài 01:35, clip dài 01:35."))
-    assert tts.speech_input(dict(id=1, en=en, vi=vi), {}) == vi
+    assert tts.speech_input({"id": 1, "en": en, "vi": vi}, {}) == vi
 
 
 def test_new_meaning_warnings_preserve_manual_import_and_qc_selection(tmp_path):
-    source = [dict(id=1, start=0, end=4, text="You can log in without a password."),
-              dict(id=2, start=4, end=8, text="A takes 5 ms and B takes 10 ms.")]
+    source = [{"id": 1, "start": 0, "end": 4, "text": "You can log in without a password."},
+              {"id": 2, "start": 4, "end": 8, "text": "A takes 5 ms and B takes 10 ms."}]
     write_json(tmp_path / "sentences.json", source)
     _, reply = translate.export_manual_prompt(tmp_path, cli.ROOT)
     lines = ["Bạn không đăng nhập được nếu không có mật khẩu.", "A mất 10 ms, B mất 5 ms."]
     write_json(reply, {"source_id": read_json(tmp_path / "manual/source.json")["source"],
-                       "sentences": [dict(id=i, vi=vi) for i, vi in enumerate(lines, 1)]})
+                       "sentences": [{"id": i, "vi": vi} for i, vi in enumerate(lines, 1)]})
     result = translate.import_manual_reply(tmp_path, cli.ROOT)
     rows = read_json(tmp_path / "translated.json")
     assert result["ok"] and [r["vi"] for r in rows] == lines
     assert {i["id"] for i in result["validation"]["fidelity_issues"]} == {1, 2}
-    timeline = [dict(id=r["id"], start=r["start"], duration=4) for r in rows]
+    timeline = [{"id": r["id"], "start": r["start"], "duration": 4} for r in rows]
     write_json(tmp_path / "timeline.json", timeline)
     report = qc.evaluate_timeline(timeline, rows)
     write_json(tmp_path / "qc_report.json", report)
@@ -278,7 +278,10 @@ def test_new_meaning_warnings_preserve_manual_import_and_qc_selection(tmp_path):
     assert not any(s["manual_review"] for s in report["segments"])
     assert report["fidelity_issues"] == result["validation"]["fidelity_issues"]
     assert translate.export_qc_fix_prompt(tmp_path, cli.ROOT)["count"] == 0
-    assert translate.export_qc_fix_prompt(tmp_path, cli.ROOT, content_ids=[1])["flagged_ids"] == [1]
+    selected = translate.export_qc_fix_prompt(tmp_path, cli.ROOT, content_ids=[1])
+    assert selected["flagged_ids"] == [1]
+    assert "1 câu do người biên tập chọn thêm" in selected["prompt_text"]
+    assert "bị hệ thống QC gắn cờ" not in selected["prompt_text"]
     report = qc.evaluate_timeline(timeline, rows, {"2": {"cer": .8, "duration": 4}})
     write_json(tmp_path / "qc_report.json", report)
     assert report["flagged_ids"] == [2]
@@ -299,14 +302,14 @@ def test_new_meaning_warnings_preserve_manual_import_and_qc_selection(tmp_path):
     ("One minute and thirty seconds.", "một phút ba mươi giây"),
 ])
 def test_duration_respects_source_units(en, expected):
-    row = dict(id=1, en=en, vi="Thời lượng 01:30.")
+    row = {"id": 1, "en": en, "vi": "Thời lượng 01:30."}
     assert normalize_bilingual(tts.speech_input(row, {})) == f"Thời lượng {expected}."
     assert tts.effective_text(row, {}) == row["vi"]
     assert not fidelity.check(en, row["vi"])
 
 
 def test_duration_mismatch_preserves_translated_values():
-    row = dict(id=1, en="Duration: 1 minute 30 seconds.", vi="Thời lượng 01:35.")
+    row = {"id": 1, "en": "Duration: 1 minute 30 seconds.", "vi": "Thời lượng 01:35."}
     assert normalize_bilingual(tts.speech_input(row, {})) == "Thời lượng một phút ba mươi lăm giây."
     assert any(item["kind"] == "number" for item in fidelity.check(row["en"], row["vi"]))
     assert not fidelity.check("One hour thirty minutes.", "Một giờ ba mươi phút.")
@@ -320,19 +323,19 @@ def test_duration_mismatch_preserves_translated_values():
     ("One minute thirty-five seconds.", "Thời lượng 01:30.", "Thời lượng một phút ba mươi giây.", True),
 ])
 def test_word_duration_keeps_vi_values_and_checks_both_units(en, vi, spoken, wrong):
-    assert normalize_bilingual(tts.speech_input(dict(id=1, en=en, vi=vi), {})) == spoken
+    assert normalize_bilingual(tts.speech_input({"id": 1, "en": en, "vi": vi}, {})) == spoken
     assert [i["kind"] for i in fidelity.check(en, vi)] == (["number"] if wrong else [])
 
 
 @pytest.mark.parametrize("vi", ["Hẹn lúc 01:30.", "Tỷ lệ 01:30.", "Thời lượng 01:30 và 02:30."])
 def test_duration_does_not_override_other_contexts(vi):
-    row = dict(id=1, en="One hour and thirty minutes.", vi=vi)
+    row = {"id": 1, "en": "One hour and thirty minutes.", "vi": vi}
     assert tts.speech_input(row, {}) == vi
 
 
 def test_source_with_another_duration_does_not_change_units_of_clip():
-    row = dict(id=1, en="The film lasts two hours and ten minutes, the clip lasts 01:30.",
-               vi="Phim dài 2 giờ 10 phút, clip dài 01:30.")
+    row = {"id": 1, "en": "The film lasts two hours and ten minutes, the clip lasts 01:30.",
+           "vi": "Phim dài 2 giờ 10 phút, clip dài 01:30."}
     assert normalize_bilingual(tts.speech_input(row, {})).endswith("clip dài một phút ba mươi giây.")
     assert not fidelity.check(row["en"], row["vi"])
 
@@ -369,8 +372,8 @@ def test_voice_context_preserves_subtitle_text_and_timing(tmp_path):
         ("Connect to 192.168.1.1:8080.", "Kết nối với 192.168.1.1:8080."),
         ("One hour and thirty minutes.", "Thời lượng 01:30."),
     ]
-    rows = {i: dict(id=i, start=i*7., end=i*7.+6., en=en, vi=vi) for i, (en, vi) in enumerate(pairs, 1)}
-    timeline = [dict(id=i, file=f"tts/{i:04d}.wav", start=r["start"], duration=6., orig_end=r["end"])
+    rows = {i: {"id": i, "start": i*7., "end": i*7.+6., "en": en, "vi": vi} for i, (en, vi) in enumerate(pairs, 1)}
+    timeline = [{"id": i, "file": f"tts/{i:04d}.wav", "start": r["start"], "duration": 6., "orig_end": r["end"]}
                 for i, r in rows.items()]
     write_json(tmp_path / "translated.json", list(rows.values()))
     cfg = cli.load_config(cli.ROOT / "config.yaml", None)
@@ -393,7 +396,7 @@ def test_voice_context_preserves_subtitle_text_and_timing(tmp_path):
 
 def test_preview_render_and_subtitles_keep_their_respective_forms(tmp_path):
     text = "Dùng SQLite với tốc độ 100 Mbps và 10 MB/s."
-    row = dict(id=4, start=0., end=5., vi=text, en="Use SQLite at 100 Mbps and 10 MB/s.")
+    row = {"id": 4, "start": 0., "end": 5., "vi": text, "en": "Use SQLite at 100 Mbps and 10 MB/s."}
     write_json(tmp_path / "translated.json", [row])
     cfg = cli.load_config(cli.ROOT / "config.yaml", None)
     draft = preview.VoicePreview().render(tmp_path, cli.ROOT, cfg, {
@@ -405,13 +408,13 @@ def test_preview_render_and_subtitles_keep_their_respective_forms(tmp_path):
     assert "SQLite" in bilingual.readings(job["text"], synth.engine.phoneme_dict)
     terms = {item["term"] for item in tts.audit_terms(tmp_path, cli.ROOT, cfg["tts"])["items"]}
     assert "SQLite" in terms and not terms.intersection({"MB", "Mbps"})
-    tl = [dict(id=4, file="tts/0004.wav", start=0., duration=5., orig_end=5.)]
+    tl = [{"id": 4, "file": "tts/0004.wav", "start": 0., "duration": 5., "orig_end": 5.}]
     entry, = mix.subtitle_entries(tl, {4: row}, {4: tts.effective_text(row, {})})
     assert entry[2] == text
 
 
 def test_new_ipa_preserves_project_override_and_cache_scope(tmp_path):
-    rows = [dict(id=1, vi="Dùng SQLite."), dict(id=2, vi="Dùng Redis."), dict(id=3, vi="Đọc 50 Mbps.")]
+    rows = [{"id": 1, "vi": "Dùng SQLite."}, {"id": 2, "vi": "Dùng Redis."}, {"id": 3, "vi": "Đọc 50 Mbps."}]
     write_json(tmp_path / "translated.json", rows)
     custom = {"SQLite": "sˈiːkwəl lˈaɪt"}
     assert tts.affected_ipa_ids(tmp_path, cli.ROOT, {}, custom) == [1]
@@ -425,11 +428,12 @@ def test_new_ipa_preserves_project_override_and_cache_scope(tmp_path):
 
 def test_normalization_change_only_invalidates_affected_audio(tmp_path):
     import numpy as np
+
     from dub.utils import wav_stamp, write_wav
 
-    rows = [dict(id=1, vi="Tỷ lệ 16:10."), dict(id=2, vi="Lúc 16:10."),
-            dict(id=3, vi="Thời lượng 01:30."), dict(id=4, vi="Thời lượng 01:30.", en="1 hour 30 minutes."),
-            dict(id=5, vi="Thời lượng 01:30.", en="One hour and thirty minutes.")]
+    rows = [{"id": 1, "vi": "Tỷ lệ 16:10."}, {"id": 2, "vi": "Lúc 16:10."},
+            {"id": 3, "vi": "Thời lượng 01:30."}, {"id": 4, "vi": "Thời lượng 01:30.", "en": "1 hour 30 minutes."},
+            {"id": 5, "vi": "Thời lượng 01:30.", "en": "One hour and thirty minutes."}]
     old_text = ["Tỷ lệ mười sáu giờ mười.", "Lúc mười sáu giờ mười.",
                 "Thời lượng một giờ ba mươi.", "Thời lượng một giờ ba mươi phút.", "Thời lượng một phút ba mươi giây."]
     cfg = {"tts": {"qc": {"whisper": False}}}
@@ -437,7 +441,7 @@ def test_normalization_change_only_invalidates_affected_audio(tmp_path):
     for row, previous in zip(rows, old_text, strict=True):
         path = tmp_path / f"tts/{row['id']:04d}.wav"
         write_wav(path, np.ones(tts.SR, dtype=np.float32) * .05, tts.SR)
-        index[str(row["id"])] = dict(text=previous,
-                                     duration=1., wav_stamp=wav_stamp(path))
+        index[str(row["id"])] = {"text": previous,
+                                 "duration": 1., "wav_stamp": wav_stamp(path)}
     write_json(tmp_path / "tts/index.json", index)
     assert cli.tts_changes(tmp_path, cfg, rows) == {1, 3, 5}

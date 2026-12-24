@@ -61,17 +61,19 @@ Trong **Biên tập → Xem phụ đề**, chọn **Tiếng Việt**, **Song ng�
 
 **Hoàn tác** dưới câu bỏ thay đổi chưa lưu của câu đó. **Lưu sửa đổi** giữ bản sửa để dựng sau. Vào **Lịch sử chỉnh sửa** để so sánh và khôi phục lời, ngữ điệu và IPA đã lưu. **Dựng lại video** lưu rồi chạy lại phần đọc, căn giờ và xuất video. Xem [hướng dẫn biên tập](so-tay.md#biên-tập-trong-studio).
 
-Studio tự giữ **lời Việt, ngữ điệu, cụm nhấn và bảng IPA** đang sửa trong trình duyệt. Nếu tải lại hoặc đóng nhầm trang, mở lại Studio trong cùng hồ sơ trình duyệt và cùng địa chỉ. Chọn video có dấu **Nháp**, bấm **Xem nháp → Khôi phục**. Kiểm tra rồi chọn **Lưu sửa đổi** cho lời và **Lưu & Kiểm tra IPA** cho phát âm. Khôi phục chỉ điền các ô sửa. Xem [cách quản lý nháp trên máy](so-tay.md#bản-nháp-trên-máy).
+Studio tự giữ **lời Việt, ngữ điệu, cụm nhấn, bảng IPA và thiết lập Bộ trộn âm** đang sửa trong trình duyệt. Nếu tải lại hoặc đóng nhầm trang, mở lại Studio trong cùng hồ sơ trình duyệt và cùng địa chỉ. Chọn video có dấu **Nháp**, bấm **Xem nháp → Khôi phục**. Kiểm tra rồi chọn **Lưu sửa đổi** cho lời, **Lưu & Kiểm tra IPA** cho phát âm và **Lưu** trong Phòng thu cho thiết lập. Khôi phục chỉ điền các ô sửa. Xem [cách quản lý nháp trên máy](so-tay.md#bản-nháp-trên-máy).
 
 Khi chuyển video, chọn **Hủy** nếu muốn ở lại và lưu tiếp. Hãy sao chép trước lời gốc đang sửa và các phản hồi JSON chưa gửi vì chúng nằm ngoài phần tự lưu. Lưu hoặc bỏ nháp IPA trước khi thay lời gốc. Nếu muốn xóa toàn bộ IPA riêng của video, nhập `{}` rồi bấm **Lưu & Kiểm tra IPA**. Ô trống được coi là JSON đang gõ dở.
 
-Nếu trình duyệt báo không thể cập nhật nháp, hãy lưu hoặc sao chép trước khi đóng trang. Nếu lưu lời hoặc IPA vào dự án gặp lỗi, Studio phục hồi bộ tệp trước lần lưu để bạn có thể thử lại.
+Nếu trình duyệt báo không thể cập nhật nháp, hãy lưu hoặc sao chép trước khi đóng trang. Khi ghi lời gốc, phần dịch đang chờ, lời Việt hoặc IPA gặp lỗi, Studio phục hồi bộ tệp trước lần lưu để bạn có thể thử lại.
 
-Nếu hai cửa sổ cùng sửa một câu hoặc mục IPA, Studio sẽ hiển thị hai giá trị khi có xung đột. Chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu** rồi lưu lại. Trong **Biên tập → Lọc thêm**, có thể xem riêng các câu cần **Rà lời gốc** và các câu **Trong prompt ③**.
+Nếu hai cửa sổ cùng sửa một câu, mục IPA hoặc thiết lập Phòng thu, Studio sẽ hiển thị hai giá trị khi có xung đột. Chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu** rồi lưu lại. Mỗi thuật ngữ IPA cần một phiên âm bằng chữ, kể cả khi tên có nhiều cách viết hoa. Trong **Biên tập → Lọc thêm**, có thể xem riêng các câu cần **Rà lời gốc** và các câu **Trong prompt ③**.
 
 Trong **Bộ trộn âm**, **Lưu** và **Lưu & xuất lại MP4** chỉ áp dụng cho video đang mở. Dùng **Đặt làm mặc định** để đổi thiết lập chung cho video mới và các mục chưa lưu riêng. [Cấu hình thường dùng](config.yaml) được ưu tiên hơn [cấu hình nâng cao](config.advanced.yaml).
 
-**Nghe thử 15s** cho biết đoạn thử dùng số đo âm lượng toàn bài hay chỉ ước lượng theo đoạn. Với bản xuất cũ, lần thử đầu có thể mất thêm thời gian để đo lại. Nếu cần so sánh nhiều lần đọc trên cùng thiết bị, xem [cách đặt seed và kiểm tra khoảng nghỉ](so-tay.md#đặt-seed-và-kiểm-tra-khoảng-nghỉ).
+**Nghe thử 15s** bắt đầu ở vị trí đang xem hoặc mốc bạn nhập. Studio cho biết thời lượng phát được và cách đo âm lượng. Gần cuối video, đoạn thử có thể ngắn hơn 15 giây. Xem [cách đặt seed và kiểm tra khoảng nghỉ](so-tay.md#đặt-seed-và-kiểm-tra-khoảng-nghỉ).
+
+Trước khi dựng, xem số câu dự kiến cần đọc hoặc kiểm tra lại và số câu cần căn giờ. Khi chỉ đổi mức âm và các đầu vào khác còn hợp lệ, **Lưu & xuất lại MP4** chỉ trộn lại. Nếu IPA còn nháp, chọn **Lưu IPA và xem lại** để cập nhật dự báo hoặc **Dùng IPA đã lưu** để giữ nháp cho lần sau. Xem [cách kiểm tra trước khi dựng](so-tay.md#trước-khi-dựng-video).
 
 **Khi nâng cấp**, lần dựng đầu có thể cần tạo lại toàn bộ giọng vì các WAV cũ thiếu thông tin về bộ tạo. Mở video để xem không tự chạy lại quy trình.
 
@@ -95,9 +97,10 @@ Phụ đề ưu tiên giữ liền cụm từ, tên riêng và số kèm đơn v
 
 ## Giữ an toàn cho dự án đang làm
 
+- Với video nhiều nhạc và tiếng động, mở **Dịch & IPA → Rà lời gốc** để nghe những [khoảng Whisper đã thử nhận dạng lại](so-tay.md#ba-lượt-với-chatgpt-hoặc-claude). Tiếng nhạc có thể bị nhận nhầm thành lời, còn tiếng gọi ngắn có thể bị bỏ sót.
 - Khi hai tệp trùng tên hoặc tệp gốc đã thay đổi, dùng mã dự án để tiếp tục với bản đã nhập. Đặt tên khác cho video mới để giữ cả hai. VietDub kiểm tra hình và tiếng trước khi thay bộ tệp nguồn.
-- Lời gốc đã sửa tay hoặc duyệt ở lượt ① được giữ khi chạy bình thường. Khi chủ động chia lại câu, VietDub sao lưu dữ liệu biên tập vào `work/<id>/backups/`.
-- Nếu một dự án hiện **Cần kiểm tra**, bấm vào dự án để xem chi tiết lỗi. Các dự án còn lại vẫn mở được. Xem [cách chạy lại và phục hồi](so-tay.md#chạy-lại-an-toàn).
+- Lời gốc đã sửa tay hoặc duyệt ở lượt ① được giữ khi chạy bình thường. Đổi một dự án đã dịch từ `thuyet_minh` sang `long_tieng` chỉ tách nhạc nền và trộn lại mà không chia lại câu (chỉ nhận dạng lại trên giọng đã tách khi chủ động `--redo asr`). Khi chia lại câu trên dự án đã có bản dịch hoặc dùng `--redo segment`, VietDub sao lưu dữ liệu biên tập vào `work/<id>/backups/`.
+- Nếu một dự án hiện **Cần phục hồi** sau lần ghi hoặc nhập bị gián đoạn, bấm vào dự án trong thư viện và xác nhận để phục hồi ngay trên Studio. Nếu hiện **Cần kiểm tra**, bấm vào dự án để xem chi tiết lỗi. Các dự án còn lại vẫn mở được. Xem [cách chạy lại và phục hồi](so-tay.md#chạy-lại-an-toàn).
 - VietDub chuẩn bị MP4, phụ đề và nhạc nền trong thư mục tạm trước khi thay bản xuất. Các SRT đã sửa ngoài hoặc chưa xác định được phiên bản được sao lưu vào `work/<id>/backups/subtitles-*/` nếu nội dung sắp bị thay đổi.
 
 ## Kiểm thử

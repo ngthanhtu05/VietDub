@@ -56,7 +56,7 @@ def test_valid_clause_after_protected_phrase():
 
 
 def test_vad_uses_active_budget_without_moving_original_frames(tmp_path):
-    row = dict(id=1, start=0., end=3.5, vi="Nếu bạn đang làm việc trên máy thì hãy lưu lại tất cả thay đổi.")
+    row = {"id": 1, "start": 0., "end": 3.5, "vi": "Nếu bạn đang làm việc trên máy thì hãy lưu lại tất cả thay đổi."}
     cfg = {"natural_reading": True}
     assert "máy, thì" in tts.speech_input(row, {}, cfg)
     write_json(tmp_path / "vad.json", {"speech_segments": [{"start": 0., "end": 1.}, {"start": 2., "end": 3.5}]})
@@ -69,7 +69,7 @@ def test_vad_uses_active_budget_without_moving_original_frames(tmp_path):
 def test_tight_slot_and_shortened_text():
     vi = "Nếu có đủ thời gian để chuẩn bị thì mọi chuyện sẽ trở nên dễ dàng hơn."
     assert rhythm.phrasing(vi, 2.8) == (vi, [])
-    row = dict(id=12, vi="Lời gốc.", start=0, end=6)
+    row = {"id": 12, "vi": "Lời gốc.", "start": 0, "end": 6}
     short = {"12": {"src": tts.text_hash(row["vi"]), "vi": vi}}
     assert tts.speech_input(row, short) == vi
     assert "bị, thì" in tts.speech_input(row, short, {"natural_reading": True})
@@ -92,8 +92,8 @@ def test_two_pauses_for_distinct_clauses():
 
 
 def _passage():
-    rows = [dict(id=i, start=j*3, end=j*3+2.8, vi="Đây là một ý,") for j, i in enumerate([8, 2, 12])]
-    segments = {str(i): dict(tts_temperature=t, delivery="continuation", target_pitch_st=1., target_energy_db=1.)
+    rows = [{"id": i, "start": j*3, "end": j*3+2.8, "vi": "Đây là một ý,"} for j, i in enumerate([8, 2, 12])]
+    segments = {str(i): {"tts_temperature": t, "delivery": "continuation", "target_pitch_st": 1., "target_energy_db": 1.}
                 for i, t in [(8, .80), (2, .65), (12, .69)]}
     return rows, segments
 
@@ -122,10 +122,10 @@ def test_adjacent_explanations_without_link_do_not_change_temperature():
 
 @pytest.mark.parametrize("base", [0, 5, 10, 100, 200, 1000])
 def test_gap_rounds_to_ms_in_both_connectors(base):
-    left = dict(id=1, end=base, vi="Nếu vậy,")
-    right = dict(id=2, start=base+.45, vi="mình đi nhé.")
-    seg = {"1": dict(delivery="continuation", tts_temperature=.8, target_energy_db=1., target_pitch_st=1.),
-           "2": dict(delivery="neutral", tts_temperature=.65, target_energy_db=-1., target_pitch_st=-1.)}
+    left = {"id": 1, "end": base, "vi": "Nếu vậy,"}
+    right = {"id": 2, "start": base+.45, "vi": "mình đi nhé."}
+    seg = {"1": {"delivery": "continuation", "tts_temperature": .8, "target_energy_db": 1., "target_pitch_st": 1.},
+           "2": {"delivery": "neutral", "tts_temperature": .65, "target_energy_db": -1., "target_pitch_st": -1.}}
     for gap, expected in [(.449, True), (.45, True), (.451, False)]:
         right["start"] = base + gap
         data = deepcopy(seg)
@@ -148,8 +148,8 @@ def test_no_badge_on_rounding_or_changes_caused_only_by_another_pair():
 
 
 def test_voice_edges_break_flow_and_refresh_cached_features(tmp_path, monkeypatch):
-    rows = [dict(id=1, start=0, end=4, vi="Nếu bạn muốn,"),
-            dict(id=2, start=4.1, end=7, vi="mình sẽ thử lại.")]
+    rows = [{"id": 1, "start": 0, "end": 4, "vi": "Nếu bạn muốn,"},
+            {"id": 2, "start": 4.1, "end": 7, "vi": "mình sẽ thử lại."}]
     write_wav(tmp_path/"audio.wav", np.r_[np.ones(64000)*.6, np.ones(48000)*.02], 16000)
     initial = prosody.analyze_video_prosody(tmp_path, rows, natural_reading=True)
     assert initial["segments"]["1"]["flow_next"] == 2
@@ -202,9 +202,9 @@ def test_voice_metrics_and_reference_pause(tmp_path):
     tone = .15 * np.sin(2*np.pi*180*np.arange(sr*2)/sr)
     audio = np.concatenate([tone, np.zeros(int(.85*sr)), tone])
     write_wav(tmp_path / "tts/0001.wav", audio, sr)
-    tl = [dict(id=1, start=0, file="tts/0001.wav")]
-    rows = [dict(id=1, start=0, end=5)]
-    data = voice_review.review(tmp_path, tl, rows, {"1":dict(syllables=20)})
+    tl = [{"id": 1, "start": 0, "file": "tts/0001.wav"}]
+    rows = [{"id": 1, "start": 0, "end": 5}]
+    data = voice_review.review(tmp_path, tl, rows, {"1":{"syllables": 20}})
     m = data["by_id"]["1"]
     assert data["ids"] == [1] and m["pitch_hz"] == pytest.approx(180, abs=1)
     assert any("Cao độ" in msg for msg in m["issues"])
@@ -216,10 +216,10 @@ def test_voice_metrics_and_reference_pause(tmp_path):
 
 
 def test_review_only_credits_actual_intersection_in_video_time():
-    m = {"pauses":[dict(start_ms=1000,end_ms=1800,breath=False),
-                   dict(start_ms=3000,end_ms=4000,breath=False)], "issues":[]}
+    m = {"pauses":[{"start_ms": 1000,"end_ms": 1800,"breath": False},
+                   {"start_ms": 3000,"end_ms": 4000,"breath": False}], "issues":[]}
     row = {"source_break_ms":700, "source_breaks":[(11.,11.7)]}
-    item = dict(start=10, orig_start=9.4, internal_pause_ms=400, inserted_ms=[[1300,1600],[3150,3250]])
+    item = {"start": 10, "orig_start": 9.4, "internal_pause_ms": 400, "inserted_ms": [[1300,1600],[3150,3250]]}
     voice_review._review_pauses(m,item,row)
     assert [(p["covered_ms"],p["excess_ms"]) for p in m["pauses"]] == [(700,100),(100,900)]
     assert len(m["issues"]) == 1 and "00:13.000" in m["issues"][0]
@@ -231,8 +231,8 @@ def test_vad_at_another_time_cannot_hide_hesitation(tmp_path):
     wave[3*sr:4*sr] = 0
     write_wav(tmp_path/"tts/0001.wav", wave, sr)
     for t, expect in [(1.,True), (3.,False)]:
-        row = dict(id=1,start=0,end=6,source_break_ms=700,source_breaks=[[t,t+.7]])
-        tl = [dict(id=1,start=0,file="tts/0001.wav")]
+        row = {"id": 1,"start": 0,"end": 6,"source_break_ms": 700,"source_breaks": [[t,t+.7]]}
+        tl = [{"id": 1,"start": 0,"file": "tts/0001.wav"}]
         review = voice_review.review(tmp_path,tl,[row],{})
         assert any("Nghỉ giữa" in s for s in review["by_id"]["1"]["issues"]) == expect
 
@@ -283,7 +283,7 @@ def test_short_voice_edges_and_multiple_small_gaps(tmp_path):
         {"start": 0, "end": .7}, {"start": 1.2, "end": 1.9},
         {"start": 2, "end": 3}, {"start": 3.2, "end": 4}, {"start": 4.2, "end": 5}]})
     left, right, longer = vad.with_pauses(tmp_path, [
-        dict(id=1, start=0, end=1), dict(id=2, start=1.1, end=1.9), dict(id=3, start=2, end=5)])
+        {"id": 1, "start": 0, "end": 1}, {"id": 2, "start": 1.1, "end": 1.9}, {"id": 3, "start": 2, "end": 5}])
     assert not rhythm.same_passage(left, right)
     assert rhythm.reading_time(longer) == 2.6
     assert vad.speech_slot(longer) == 3
@@ -297,8 +297,8 @@ def test_voice_jump_does_not_cross_scene(tmp_path):
         tone = np.sin(2*np.pi*(190 if j == 1 else 130)*np.arange(48000)/16000)*.1
         tone[-1200:] = 0
         write_wav(tmp_path / name, tone, 16000)
-        tl.append(dict(id=row["id"], start=row["start"], file=name, is_anchor=j==2))
-    data = voice_review.review(tmp_path, tl, rows, {"8":dict(syllables=9), "2":dict(syllables=18)})
+        tl.append({"id": row["id"], "start": row["start"], "file": name, "is_anchor": j==2})
+    data = voice_review.review(tmp_path, tl, rows, {"8":{"syllables": 9}, "2":{"syllables": 18}})
     assert data["ids"] == [2]
     assert len(data["by_id"]["2"]["issues"]) == 2
 
@@ -320,20 +320,20 @@ def test_old_config_and_explicit_false_reuse_stamps(tmp_path):
 @pytest.mark.parametrize("change", [{"delivery": "question"}, {"delivery": "emphatic"},
                                     {"vi": "Đúng không?"}, {"emphasis": "phần này"}])
 def test_preserve_question_or_manual_focus(change):
-    left = dict(id=1, end=2., vi="Mở ứng dụng,")
-    right = dict(id=2, start=2.1, vi="rồi xem phần này.") | change
-    segments = {"1": dict(delivery="continuation", target_pitch_st=-1., target_energy_db=-2.),
-                "2": dict(delivery=right.get("delivery", "neutral"), target_pitch_st=1., target_energy_db=2.)}
+    left = {"id": 1, "end": 2., "vi": "Mở ứng dụng,"}
+    right = {"id": 2, "start": 2.1, "vi": "rồi xem phần này."} | change
+    segments = {"1": {"delivery": "continuation", "target_pitch_st": -1., "target_energy_db": -2.},
+                "2": {"delivery": right.get("delivery", "neutral"), "target_pitch_st": 1., "target_energy_db": 2.}}
     before = deepcopy(segments)
     prosody._smooth_continuations([left, right], segments, .25)
     assert segments == before
 
 
 def test_balance_after_dsp_keeps_fixed_starts_and_source_pause():
-    rows = [dict(id=i, start=i*4., end=i*4.+3.8, vi="Một câu.") for i in range(3)]
-    cfg = dict(dynamic_timeline=True, smart_pause=True)
-    tl = [dict(id=i, start=r["start"], orig_start=r["start"], orig_end=r["end"], file="v.wav",
-               duration=d, borrowed_sec=0., is_anchor=i != 1, notes=[])
+    rows = [{"id": i, "start": i*4., "end": i*4.+3.8, "vi": "Một câu."} for i in range(3)]
+    cfg = {"dynamic_timeline": True, "smart_pause": True}
+    tl = [{"id": i, "start": r["start"], "orig_start": r["start"], "orig_end": r["end"], "file": "v.wav",
+           "duration": d, "borrowed_sec": 0., "is_anchor": i != 1, "notes": []}
           for i, (r, d) in enumerate(zip(rows, (3.7, 3., 3.7)))]
     rows[1].update(pause_type="topic_shift", pause_after=.68)
     rows[2]["source_head_ms"] = 480
@@ -349,10 +349,10 @@ def test_balance_after_dsp_keeps_fixed_starts_and_source_pause():
 
 
 def test_balance_break_before_next_sentence():
-    rows = [dict(id=1, start=0., end=4.8, vi="Đầu đoạn.", source_break_ms=624),
-            dict(id=2, start=4.96, end=10.5, vi="Câu sau."),
-            dict(id=3, start=10.92, end=14., vi="Cuối đoạn.")]
-    cfg = dict(dynamic_timeline=True, smart_pause=True, max_borrow_sec=.2)
+    rows = [{"id": 1, "start": 0., "end": 4.8, "vi": "Đầu đoạn.", "source_break_ms": 624},
+            {"id": 2, "start": 4.96, "end": 10.5, "vi": "Câu sau."},
+            {"id": 3, "start": 10.92, "end": 14., "vi": "Cuối đoạn."}]
+    cfg = {"dynamic_timeline": True, "smart_pause": True, "max_borrow_sec": .2}
     placed = timeline.dynamic_place(rows, {1: 3.56, 2: 5.66, 3: 3.}, 14., cfg)
     assert placed[0]["speed"] == .9
     tl = [dict(t, orig_start=r["start"], orig_end=r["end"], duration=t["end"]-t["start"], file="v.wav")

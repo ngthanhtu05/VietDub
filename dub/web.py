@@ -22,16 +22,39 @@ import threading
 import time
 import webbrowser
 from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import yaml
 from starlette.requests import Request
 
-from dub import exports, fidelity, rhythm, source_review, sync, translation_parts, translation_transaction, voice_review
-
-from dub.utils import (PROJECT_ID_RE, WorkLockError, atomic_output, delete_project, ffmpeg_exe, log, project_disk_usage,
-                       read_json, read_optional_json, resolve_project_dir, work_lock)
+from dub import (
+    exports,
+    fidelity,
+    rhythm,
+    source_review,
+    sync,
+    translation_parts,
+    translation_transaction,
+    voice_review,
+)
+from dub.utils import (
+    PROJECT_ID_RE,
+    WorkLockError,
+    atomic_output,
+    decode_audio,
+    delete_project,
+    ffmpeg_exe,
+    log,
+    media_duration,
+    project_disk_usage,
+    read_json,
+    read_optional_json,
+    require_json_type,
+    resolve_project_dir,
+    work_lock,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 _MEDIA_DIRS = frozenset({"out", "tts", "tts_fit"})
@@ -98,7 +121,7 @@ def update_yaml_text(text: str, updates: list[tuple[tuple[str, ...], Any]]) -> s
     và thứ tự; khóa chưa có thì chèn vào cuối khối cha. Chỉ khớp khóa đúng cấp (align.max_speed khác align.qc.max_speed)."""
     lines = text.splitlines()
     for path, value in updates:
-        start, stop, indent, has_parent = 0, len(lines), 0, False
+        start, stop, indent = 0, len(lines), 0
         for depth, key in enumerate(path):
             pat = re.compile(r"^(\s*" + re.escape(key) + r"\s*:)(.*)$")
             idx = next((j for j in range(start, stop)
@@ -107,8 +130,7 @@ def update_yaml_text(text: str, updates: list[tuple[tuple[str, ...], Any]]) -> s
                 rest = path[depth:]
                 new = [" " * (indent + 2 * k) + f"{name}:" + (f" {_yaml_scalar(value)}" if k == len(rest) - 1 else "")
                        for k, name in enumerate(rest)]
-                at = stop if has_parent else len(lines)
-                lines[at:at] = new
+                lines[stop:stop] = new
                 break
             if depth == len(path) - 1:
                 m = pat.match(lines[idx])
@@ -119,7 +141,7 @@ def update_yaml_text(text: str, updates: list[tuple[tuple[str, ...], Any]]) -> s
                     comment = " " * max(1, len(old_val) + gap - len(new_val)) + comment.lstrip()
                 lines[idx] = f"{m.group(1)} {new_val}{comment}"
                 break
-            start, stop, has_parent = idx + 1, _block_end(lines, idx), True
+            start, stop = idx + 1, _block_end(lines, idx)
             indent = next((_indent(lines[j]) for j in range(start, stop) if _is_content(lines[j])),
                           _indent(lines[idx]) + 2)
     return "\n".join(lines) + "\n"
@@ -159,6 +181,12 @@ def render_mix_preview(work: Path, cfg_mix: dict, mode: str, start: float = 0.0,
     voice_wav = work / "vi_voice.wav"
     if not voice_wav.exists():
         raise FileNotFoundError("Chưa có vi_voice.wav — hãy chạy pipeline ít nhất 1 lần tới khâu mix.")
+    if not math.isfinite(start) or not math.isfinite(duration) or duration <= 0 or start < 0:
+        raise ValueError("Mốc bắt đầu hoặc thời lượng nghe thử không hợp lệ.")
+    total = media_duration(voice_wav)
+    if start >= total:
+        raise ValueError(f"Hãy chọn mốc bắt đầu trước khi hết giọng ở giây {total:g}.")
+    dur = min(duration, 45.0, total - start)
 
     eff_cfg = dict(cfg_mix or {})
     if original_volume is not None:
@@ -185,29 +213,41 @@ def render_mix_preview(work: Path, cfg_mix: dict, mode: str, start: float = 0.0,
     fc_prev = build_mix_filter(eff_cfg, mode, bg_vol_override=bg_vol_override, voice_idx=0, bg_idx=1,
                                loudnorm_measured=measured)
     out_mp3 = work / "out" / "preview_mix.mp3"
-    ss = max(0.0, float(start))
-    dur = max(3.0, min(45.0, float(duration)))
     with atomic_output(out_mp3) as tmp:
         cmd = [
             ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
-            "-ss", f"{ss:.2f}", "-t", f"{dur:.2f}", "-i", str(voice_wav),
-            "-ss", f"{ss:.2f}", "-t", f"{dur:.2f}", "-i", str(bg_path),
+            "-ss", f"{start:.6f}", "-t", f"{dur:.6f}", "-i", str(voice_wav),
+            "-ss", f"{start:.6f}", "-t", f"{dur:.6f}", "-i", str(bg_path),
             "-filter_complex", fc_prev, "-map", "[mix]",
             "-c:a", "libmp3lame", "-b:a", "192k", str(tmp),
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"ffmpeg lỗi khi tạo nghe thử:\n{res.stderr.strip()}")
+        try:
+            actual = len(decode_audio(tmp, 16000)) / 16000
+        except RuntimeError as exc:
+            raise ValueError("Đoạn nghe thử không phát được. Hãy chọn mốc sớm hơn.") from exc
+        if not actual:
+            raise ValueError("Đoạn nghe thử không còn âm thanh. Hãy chọn mốc sớm hơn.")
+        if status is not None:
+            status.update(start=start, duration=actual)
     return out_mp3
 
 
-def _check_import(d: Path) -> None:
+def _recoverable_journal(d: Path) -> str | None:
     from dub.download import PENDING_IMPORT
 
     if (d / translation_transaction.JOURNAL).exists():
-        raise ValueError("Lần lưu hoặc nhập dịch chưa xong. Dữ liệu sẽ được phục hồi trước lần ghi tiếp theo.")
+        return "Lần lưu hoặc nhập dịch chưa xong. Dữ liệu sẽ được phục hồi trước lần ghi tiếp theo."
     if (d / PENDING_IMPORT).exists():
-        raise ValueError("Lần nhập chưa xong. Chạy lại lệnh nhập để phục hồi.")
+        return "Lần nhập chưa xong. Chạy lại lệnh nhập để phục hồi."
+    return None
+
+
+def _check_import(d: Path) -> None:
+    if msg := _recoverable_journal(d):
+        raise ValueError(msg)
 
 
 def _draft_scope(work: Path) -> str:
@@ -215,14 +255,37 @@ def _draft_scope(work: Path) -> str:
     return sync.digest([str(work.resolve()), work.stat().st_ino])
 
 
-def _project_summary(d: Path, cfg_path: Path | None = None) -> dict:
-    from dub.cli import apply_project_config, load_config
+def _render_plan(work: Path, cfg: dict, rows: list, status: dict) -> dict:
+    """Ước tính từ dữ liệu đã lưu. Không tạo giọng hoặc ghi dấu vân tay."""
+    from dub.cli import tts_changes
+
+    stage = status["next_stage"]
+    total = len(rows)
+    plan = {"total": total, "tts_count": None, "align_count": None, "mix_only": False}
+    if not total or status["mismatch"] or stage not in (None, "tts", "align", "mix"):
+        return plan
+    if not (work / "tts/index.json").is_file():
+        count = total
+    elif stage == "tts" or status["stale"] or not (work / "stages.json").is_file():
+        try:
+            count = len(tts_changes(work, cfg, rows, check_keys=True))
+        except (*_PROJECT_ERRORS, RuntimeError) as exc:
+            log.debug("Không ước tính được số câu cần xử lý. %s", exc)
+            return plan
+    else:
+        count = 0
+    align = count > 0 or stage in ("tts", "align") or not (work / "timeline.json").is_file()
+    return {**plan, "tts_count": count, "align_count": total if align else 0,
+            "mix_only": not align and stage == "mix" and not status["export_blocked"]}
+
+
+def _project_summary(d: Path, defaults: dict) -> dict:
+    from dub.cli import apply_project_config
 
     _check_import(d)
-    cfg = apply_project_config(load_config(cfg_path or ROOT / "config.yaml", None), d, persist=False)
-    meta = read_optional_json(d / "meta.json", {})
-    if not isinstance(meta, dict):
-        raise ValueError("meta.json không hợp lệ.")
+    # apply_project_config thay đổi cả các nhánh con như tts.vieneu.
+    cfg = apply_project_config(deepcopy(defaults), d, persist=False)
+    meta = require_json_type(read_optional_json(d / "meta.json", {}), dict, "meta.json không hợp lệ.")
     try:
         duration = float(meta.get("duration") or 0)
         if not math.isfinite(duration):
@@ -230,8 +293,8 @@ def _project_summary(d: Path, cfg_path: Path | None = None) -> dict:
     except (ValueError, TypeError, OverflowError) as exc:
         raise ValueError("Thời lượng trong meta.json không hợp lệ.") from exc
     qc = read_optional_json(d / "qc_report.json", None)
-    if qc is not None and not isinstance(qc, dict):
-        raise ValueError("qc_report.json không hợp lệ.")
+    if qc is not None:
+        require_json_type(qc, dict, "qc_report.json không hợp lệ.")
     for key in ("pass_rate", "failed"):
         value = (qc or {}).get(key)
         if value is not None and (not isinstance(value, (int, float)) or not math.isfinite(value)):
@@ -267,8 +330,10 @@ def _project_error(exc: Exception) -> str:
     return str(exc)
 
 
-def list_projects(work_root: Path, cfg_path: Path | None = None) -> list[dict]:
+def list_projects(work_root: Path, cfg_path: Path | None = None, *, defaults: dict | None = None) -> list[dict]:
     """Một tệp hỏng chỉ ảnh hưởng tới video chứa tệp đó."""
+    from dub.cli import load_config
+
     if not work_root.exists():
         return []
     out = []
@@ -279,12 +344,20 @@ def list_projects(work_root: Path, cfg_path: Path | None = None) -> list[dict]:
             if d.is_symlink() or not d.is_dir():
                 continue
             modified = d.stat().st_mtime_ns
-            item = _project_summary(d, cfg_path)
+            if defaults is None:
+                defaults = load_config(cfg_path or ROOT / "config.yaml", None)
+            item = _project_summary(d, defaults)
         except _PROJECT_ERRORS as exc:
             modified = 0
+            can_recover = False
+            try:
+                can_recover = d.is_dir() and not d.is_symlink() and bool(_recoverable_journal(d))
+            except OSError:
+                pass
             item = {"id": d.name, "title": d.name, "channel": "", "duration": 0,
                     "has_dubbed": False, "needs_export": False, "has_translated": False,
-                    "qc_pass_rate": None, "qc_failed": None, "error": _project_error(exc)}
+                    "qc_pass_rate": None, "qc_failed": None, "error": _project_error(exc),
+                    **({"can_recover": True} if can_recover else {})}
         out.append((modified, item))
     return [item for _, item in sorted(out, key=lambda pair: pair[0], reverse=True)]
 
@@ -420,7 +493,7 @@ class JobManager:
                     if video_id(arg) == vid:
                         return True
                 except Exception:  # noqa: BLE001
-                    continue
+                    log.debug("Không xác định được mã video từ liên kết của tác vụ.")
         return False
 
     def status(self) -> dict:
@@ -458,13 +531,29 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     from fastapi import Body, FastAPI, HTTPException
     from fastapi.responses import FileResponse, HTMLResponse, Response
 
-    from dub.cli import apply_project_config, load_config, load_project_config, save_project_config, translation_timing
-    from dub.mix import WEAK_BACKGROUND_VOLUME
     from dub import edit_history, preview, visual_review
+    from dub.cli import (
+        apply_project_config,
+        load_config,
+        load_project_config,
+        save_project_config,
+        translation_timing,
+    )
+    from dub.mix import WEAK_BACKGROUND_VOLUME
     from dub.prosody import delivery_for, infer_speaker_gender
-    from dub.translate import (STYLE_PRESETS, apply_partial_reply, build_manual_prompt, export_manual_prompt,
-                               export_qc_fix_prompt, import_manual_reply, normalize_style_config, pending_translation,
-                               prompt_parts, qc_groups, save_rows)
+    from dub.translate import (
+        STYLE_PRESETS,
+        apply_partial_reply,
+        build_manual_prompt,
+        export_manual_prompt,
+        export_qc_fix_prompt,
+        import_manual_reply,
+        normalize_style_config,
+        pending_translation,
+        prompt_parts,
+        qc_groups,
+        save_rows,
+    )
     from dub.tts import audit_terms, effective_text, list_vieneu_voices_meta
 
     app_root = (root or ROOT).resolve()
@@ -475,8 +564,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
     def _load_cfg() -> dict:
         return load_config(cfg_path, None)
 
-    def _work_root() -> Path:
-        cfg = _load_cfg()
+    def _work_root(cfg: dict | None = None) -> Path:
+        if cfg is None:
+            cfg = _load_cfg()
         return (app_root / cfg.get("work_dir", "work")).resolve()
 
     def _project(vid: str) -> Path:
@@ -495,16 +585,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 raise HTTPException(status_code=409, detail="Lời gốc đã thay đổi. Hãy đối chiếu bản nháp.")
 
     @contextmanager
-    def _edit_project(vid: str):
+    def _edit_project(vid: str, *, with_config: bool = True):
         try:
             work = resolve_project_dir(_work_root(), vid)
             with work_lock(work):
-                from dub.download import recover_import
-                recover_import(work)
-                exports.recover(work)
-                translation_transaction.recover(work)
-                load_project_config(work)
-                yield work
+                sync.recover_project(work)
+                overrides = load_project_config(work)
+                cfg = apply_project_config(_load_cfg(), work, overrides=overrides, persist=False) if with_config else None
+                yield work, cfg
         except WorkLockError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as exc:
@@ -560,19 +648,24 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 updates[key] = body[key]
         return updates
 
+    defaults_lock = threading.Lock()
+    optional_body = Body(default={})
+
     @app.get("/api/bootstrap")
     def api_bootstrap():
         cfg = _load_cfg()
+        settings = _audio_settings(cfg)
         return {
-            "config": _audio_settings(cfg),
+            "config": settings,
+            "config_revision": sync.digest(settings),
             "voices": list_vieneu_voices_meta(),
             "style_presets": [{"id": k, "label": v["label"]} for k, v in STYLE_PRESETS.items()],
-            "projects": list_projects(_work_root(), cfg_path),
+            "projects": list_projects(_work_root(cfg), defaults=cfg),
             "job": jobs.status(),
         }
 
     @app.post("/api/config")
-    def api_save_config(body: dict = Body(...)):
+    def api_save_config(body: dict):
         paths = {
             "mode": ("mode",),
             "voice": ("tts", "vieneu", "voice"),
@@ -584,8 +677,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             "natural_reading": ("tts", "natural_reading"),
         }
         updates = [(paths[key], value) for key, value in _audio_updates(body).items()]
-        if updates:
-            save_config_values(cfg_path, updates)
+        with defaults_lock:
+            if "revision" in body and body["revision"] != sync.digest(_audio_settings(_load_cfg())):
+                raise HTTPException(status_code=409, detail="Mặc định đã thay đổi. Hãy đối chiếu trước khi lưu lại.")
+            if updates:
+                save_config_values(cfg_path, updates)
         return {"ok": True}
 
     @app.get("/api/project/{vid}")
@@ -701,7 +797,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                 "has_wav": play_file is not None,
                 "play_file": play_file,
             })
-        eff_proj_cfg = {**_audio_settings(project_cfg), "has_override": bool(proj_ov)}
+        settings = _audio_settings(project_cfg)
         prompt_text = prompt_p.read_text(encoding="utf-8") if prompt_p.exists() else ""
         legacy_template = prompt_text.startswith("Lượt ② · Bạn là biên dịch viên kiêm biên tập lời lồng tiếng Việt.")
         if legacy_template or any(old in prompt_text for old in (
@@ -743,7 +839,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                         "anchors": len(anchors.get("anchor_ids") or [])} if anchors else None,
             "prosody": {"baseline": prosody.get("baseline"), "styles": prosody.get("style_counts")} if prosody else None,
             "speaker_gender": infer_speaker_gender(med_f0),
-            "project_config": eff_proj_cfg,
+            "project_config": {**settings, "has_override": bool(proj_ov)},
+            "config_revision": sync.digest(settings),
+            "render_plan": _render_plan(work, project_cfg, rows, status),
             "terms_audit": terms,
             "phonemes": phonemes,
             "prompt_text": prompt_text,
@@ -757,15 +855,19 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         }
 
     @app.post("/api/project/{vid}/config")
-    def api_save_project_config(vid: str, body: dict = Body(...)):
-        with _edit_project(vid) as work:
+    def api_save_project_config(vid: str, body: dict):
+        with _edit_project(vid) as (work, current):
+            _check_edit_source(work, body)
+            if "revision" in body and body["revision"] != sync.digest(_audio_settings(current)):
+                raise HTTPException(status_code=409, detail="Thiết lập video vừa thay đổi. Hãy đối chiếu bản nháp.")
             updates = _audio_updates(body)
             if "style" in body and body.get("style") is not None:
                 updates["style"] = str(body["style"]).strip()
             if updates.keys() - {"style"}:
-                sync.remember_legacy_config(work, apply_project_config(_load_cfg(), work, persist=False))
+                sync.remember_legacy_config(work, current)
             saved = save_project_config(work, updates) if updates else load_project_config(work)
-            return {"ok": True, "project_config": saved}
+            effective = _audio_settings(apply_project_config(_load_cfg(), work, overrides=saved, persist=False))
+            return {"ok": True, "project_config": saved, "revision": sync.digest(effective)}
 
     @app.delete("/api/project/{vid}")
     def api_delete_project(vid: str):
@@ -790,13 +892,30 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/project/{vid}/recover")
+    def api_recover_project(vid: str, _body: dict):
+        work = _project(vid)
+        if jobs.is_running_for(vid):
+            raise HTTPException(
+                status_code=409,
+                detail="Video này đang có tác vụ chạy nền. Hãy đợi chạy xong hoặc bấm Dừng tác vụ trước khi phục hồi.",
+            )
+        try:
+            with work_lock(work):
+                recovered = bool(_recoverable_journal(work) or (work / exports.JOURNAL).exists())
+                sync.recover_project(work)
+            return {"ok": True, "recovered": recovered}
+        except WorkLockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except _PROJECT_ERRORS as exc:
+            raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
+
     @app.post("/api/project/{vid}/preview-mix")
-    def api_preview_mix(vid: str, body: dict = Body(...)):
-        with _edit_project(vid) as work:
-            cfg = apply_project_config(_load_cfg(), work, persist=False)
+    def api_preview_mix(vid: str, body: dict):
+        with _edit_project(vid) as (work, cfg):
             status = sync.render_state(work, cfg=cfg)
             if status["stale"] or status["export_blocked"] or not exports.voice_current(work):
                 raise ValueError("Cần xuất lại giọng Việt trước khi nghe thử bộ trộn.")
@@ -813,7 +932,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                     "url": f"/api/media/{vid}/out/{out_mp3.name}?t={int(time.time() * 1000)}"}
 
     @app.post("/api/project/{vid}/preview-line")
-    def api_preview_line(vid: str, body: dict = Body(...)):
+    def api_preview_line(vid: str, body: dict):
         work = _project(vid)
         if body.get("kind") == "draft" and jobs.status()["running"]:
             raise HTTPException(status_code=409, detail="Hãy đợi tác vụ đang chạy trước khi tạo giọng thử.")
@@ -834,11 +953,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
 
     @app.post("/api/preview-line/cancel")
-    def api_cancel_preview(body: dict = Body(...)):
+    def api_cancel_preview(body: dict):
         return {"stopped": voice_preview.cancel(body.get("token"))}
 
     @app.post("/api/project/{vid}/preview-visual")
-    def api_preview_visual(vid: str, body: dict = Body(...)):
+    def api_preview_visual(vid: str, body: dict):
         work = _project(vid)
         try:
             with work_lock(work):
@@ -853,7 +972,7 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
 
     @app.post("/api/project/{vid}/preview-subtitles")
-    def api_preview_subtitles(vid: str, body: dict = Body(...)):
+    def api_preview_subtitles(vid: str, body: dict):
         work = _project(vid)
         try:
             cfg = apply_project_config(_load_cfg(), work, persist=False)
@@ -870,14 +989,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
 
     @app.post("/api/project/{vid}/edit-history")
-    def api_restore_history(vid: str, body: dict = Body(...)):
-        with _edit_project(vid) as work:
-            cfg = apply_project_config(_load_cfg(), work, persist=False)
+    def api_restore_history(vid: str, body: dict):
+        with _edit_project(vid) as (work, cfg):
             return edit_history.restore(work, app_root, cfg, body.get("key"), body.get("revision"))
 
     @app.post("/api/project/{vid}/sentences")
-    def api_save_sentences(vid: str, body: dict = Body(...)):
-        with _edit_project(vid) as work:
+    def api_save_sentences(vid: str, body: dict):
+        # Lưu lời độc lập với các giá trị của bộ trộn, vẫn kiểm tra tệp project.json.
+        with _edit_project(vid, with_config=False) as (work, _):
             _check_edit_source(work, body)
             tr_p = work / "translated.json"
             if not tr_p.exists():
@@ -904,7 +1023,6 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         import io
 
         import soundfile as sf
-        from fastapi.responses import Response
 
         if not (0 <= start <= end and end - start <= 30):
             raise HTTPException(status_code=400, detail="Mốc nghe lại không hợp lệ.")
@@ -927,9 +1045,8 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/project/{vid}/review-source")
-    def api_review_llm(vid: str, body: dict = Body(...)):
-        with _edit_project(vid) as work:
-            cfg = apply_project_config(_load_cfg(), work)
+    def api_review_llm(vid: str, body: dict):
+        with _edit_project(vid) as (work, cfg):
             action = body.get("action")
             if action == "export":
                 result = source_review.export_prompt(work, cfg.get("align") or {})
@@ -937,18 +1054,20 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             if action not in ("preview", "apply"):
                 raise ValueError("Hãy chọn xuất, xem trước hoặc áp dụng đề xuất.")
             raw = str(body.get("reply_text") or "")
-            result = source_review.review(work, raw, apply=action == "apply", selected=body.get("ids"))
-            if action == "apply":
+            if action == "preview":
+                return source_review.review(work, raw)
+            with translation_transaction.writing(work, group="source_web"):
+                result = source_review.review(work, raw, apply=True, selected=body.get("ids"))
                 (work / "manual/source_reply.txt").write_text(raw, encoding="utf-8")
                 export_manual_prompt(work, app_root, translation_timing(work, cfg),
                                      style=(cfg.get("translate") or {}).get("style"))
             return result
 
     @app.post("/api/project/{vid}/source")
-    def api_edit_source(vid: str, body: dict = Body(...)):
+    def api_edit_source(vid: str, body: dict):
         from dub.segment import apply_source_actions
 
-        with _edit_project(vid) as work:
+        with _edit_project(vid) as (work, cfg), translation_transaction.writing(work, group="source"):
             path = work / "sentences.json"
             sentences = read_json(path)
             actions = body.get("actions")
@@ -964,25 +1083,19 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             sync.validate_rows(sentences, source=True)
             if sentences != read_json(path):
                 source_review.save_source(work, sentences, structural=bool(actions))
-            cfg = apply_project_config(_load_cfg(), work)
             export_manual_prompt(work, app_root, translation_timing(work, cfg),
                                  style=(cfg.get("translate") or {}).get("style"))
             return {"ok": True, "source_revision": sync.digest(sentences)}
 
     @app.post("/api/project/{vid}/phonemes")
-    def api_save_phonemes(vid: str, body: dict = Body(...)):
-        from dub.textnorm import sanitize_ipa
+    def api_save_phonemes(vid: str, body: dict):
+        from dub.textnorm import validate_ipa_table
         from dub.translate import save_phonemes
         from dub.tts import affected_ipa_ids
 
-        with _edit_project(vid) as work:
+        with _edit_project(vid) as (work, cfg):
             _check_edit_source(work, body)
-            raw_p = body.get("phonemes")
-            if not isinstance(raw_p, dict):
-                raise ValueError("Bảng IPA phải là một đối tượng JSON. Dùng {} nếu muốn xóa hết các mục.")
-            clean = {str(k).strip(): ipa for k, v in raw_p.items()
-                     if str(k).strip() and (ipa := sanitize_ipa(str(v)))}
-            cfg = apply_project_config(_load_cfg(), work, persist=not body.get("preview"))
+            clean = validate_ipa_table(body.get("phonemes"))
             if body.get("preview"):
                 return {"affected_ids": affected_ipa_ids(work, app_root, cfg.get("tts") or {}, clean)}
             previous = read_optional_json(work / "phonemes.json", {})
@@ -1006,11 +1119,10 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=400, detail=_project_error(exc)) from exc
 
     @app.post("/api/project/{vid}/translation-session")
-    def api_change_translation_session(vid: str, body: dict = Body(...)):
+    def api_change_translation_session(vid: str, body: dict):
         from dub.translate import change_translation_session
 
-        with _edit_project(vid) as work:
-            cfg = apply_project_config(_load_cfg(), work, persist=False)
+        with _edit_project(vid) as (work, cfg):
             change_translation_session(work, app_root, body, translation_timing(work, cfg), cfg["translate"].get("style"))
             return {"ok": True}
 
@@ -1025,18 +1137,20 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/project/{vid}/regenerate-prompt")
-    def api_regenerate_prompt(vid: str, body: dict = Body(default={})):
-        with _edit_project(vid) as work:
+    def api_regenerate_prompt(vid: str, body: dict = optional_body):
+        with _edit_project(vid) as (work, cfg):
             if not (work / "sentences.json").exists():
                 raise FileNotFoundError("Chưa có sentences.json — hãy chạy tải & nhận dạng giọng nói trước.")
-            if body.get("style") is not None:
-                save_project_config(work, {"style": str(body["style"]).strip() or "auto"})
-            cfg = apply_project_config(_load_cfg(), work)
             eff_style = (cfg.get("translate") or {}).get("style")
-            prompt_p, _ = export_manual_prompt(
-                work, app_root, align_cfg=translation_timing(work, cfg),
-                style=eff_style,
-            )
+            if body.get("style") is not None:
+                eff_style = str(body["style"]).strip() or "auto"
+            with translation_transaction.writing(work, group="prompt"):
+                prompt_p, _ = export_manual_prompt(
+                    work, app_root, align_cfg=translation_timing(work, cfg),
+                    style=eff_style,
+                )
+            if body.get("style") is not None:
+                save_project_config(work, {"style": eff_style})
             return {
                 "ok": True,
                 "prompt_text": prompt_p.read_text(encoding="utf-8"),
@@ -1044,20 +1158,18 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             }
 
     @app.post("/api/project/{vid}/import-reply")
-    def api_import_reply(vid: str, body: dict = Body(...)):
-        with _edit_project(vid) as work:
+    def api_import_reply(vid: str, body: dict):
+        with _edit_project(vid) as (work, cfg):
             if body.get("source_revision") and body["source_revision"] != sync.digest(read_json(work / "sentences.json")):
                 raise ValueError("Lời gốc đã thay đổi. Hãy tạo lại prompt trước khi nhập.")
             reply_p = work / "manual" / "reply.txt"
             reply_p.parent.mkdir(parents=True, exist_ok=True)
-            cfg = apply_project_config(_load_cfg(), work)
-            eff_style = (cfg.get("translate") or {}).get("style")
             res = import_manual_reply(
                 work, app_root, reply_path=reply_p, raw_text=str(body.get("reply_text") or ""),
                 studio=True,
                 tts_cfg=cfg.get("tts"),
                 align_cfg=translation_timing(work, cfg),
-                style=eff_style,
+                style=(cfg.get("translate") or {}).get("style"),
             )
             if res.get("duplicate"):
                 return {"ok": True, "duplicate": True, "total": res["total"]}
@@ -1071,13 +1183,11 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
                     "length_fix": length_fix, "validation": res.get("validation")}
 
     @app.post("/api/project/{vid}/voice-review")
-    def api_voice_review(vid: str, body: dict = Body(...)):
+    def api_voice_review(vid: str, body: dict):
         from dub.utils import write_json
         from dub.vad import with_pauses
-        from dub.voice_review import review
 
-        with _edit_project(vid) as work:
-            cfg = apply_project_config(_load_cfg(), work, persist=False)
+        with _edit_project(vid) as (work, cfg):
             sync.require_current_qc(work, cfg)
             rows = read_json(work / "translated.json")
             if body.get("revision") != sync.digest(rows):
@@ -1085,15 +1195,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             tl = read_json(work / "timeline.json")
             sync.validate_timeline(work, rows, tl, float(read_json(work / "meta.json")["duration"]), for_review=True)
             report = read_json(work / "qc_report.json")
-            result = review(work, tl, with_pauses(work, rows), read_json(work / "tts/index.json"), cfg["prosody"])
+            result = voice_review.review(work, tl, with_pauses(work, rows), read_json(work / "tts/index.json"), cfg["prosody"])
             report["voice_review"] = result
             write_json(work / "qc_report.json", report)
             return {"ok": True, "count": len(result["ids"]), "skipped": result["skipped"]}
 
     @app.post("/api/project/{vid}/qc-fix-prompt")
-    def api_qc_fix_prompt(vid: str, body: dict = Body(default={})):
-        with _edit_project(vid) as work:
-            cfg = apply_project_config(_load_cfg(), work)
+    def api_qc_fix_prompt(vid: str, body: dict = optional_body):
+        with _edit_project(vid) as (work, cfg):
             sync.require_current_qc(work, cfg)
             res = export_qc_fix_prompt(work, app_root, align_cfg=cfg.get("align"),
                                        content_ids=body.get("content", []), natural_ids=body.get("natural", []),
@@ -1107,10 +1216,9 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             }
 
     @app.post("/api/project/{vid}/apply-partial")
-    def api_apply_partial(vid: str, body: dict = Body(...)):
-        with _edit_project(vid) as work:
+    def api_apply_partial(vid: str, body: dict):
+        with _edit_project(vid) as (work, cfg):
             raw_text = str(body.get("reply_text") or "")
-            cfg = apply_project_config(_load_cfg(), work)
             sync.require_current_qc(work, cfg)
             return apply_partial_reply(work, app_root, raw_text, tts_cfg=cfg.get("tts"), studio=True)
 
@@ -1122,9 +1230,14 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
             raise HTTPException(status_code=403, detail="Chỉ chọn tệp trong Studio trên máy này.")
         # Tk cần luồng chính riêng. Không tải video qua HTTP hay tạo bản sao tạm.
         chooser = (
+            "import tkinter as tk\n"
             "from tkinter.filedialog import askopenfilename\n"
-            "print(askopenfilename(title='Chọn video', filetypes=["
-            "('Video', '*.mp4 *.mov *.mkv *.webm *.avi *.m4v'), ('Tất cả tệp', '*.*')]))"
+            "root = tk.Tk()\n"
+            "root.withdraw()\n"
+            "root.attributes('-topmost', True)\n"
+            "print(askopenfilename(parent=root, title='Chọn video', filetypes=["
+            "('Video', '*.mp4 *.mov *.mkv *.webm *.avi *.m4v'), ('Tất cả tệp', '*.*')]))\n"
+            "root.destroy()\n"
         )
         try:
             result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", chooser],
@@ -1134,25 +1247,25 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         return {"path": result.stdout.strip()}
 
     @app.post("/api/jobs/run")
-    def api_jobs_run(body: dict = Body(...)):
+    def api_jobs_run(body: dict):
+        from dub.download import YT_CODE, YT_ID, is_local, video_id
+
         if voice_preview.busy:
             raise HTTPException(status_code=409, detail="Hãy dừng nghe thử trước khi chạy tác vụ.")
         src = str(body.get("source") or "").strip()
         action = str(body.get("action") or "").strip()
         if not src or src.startswith("-"):
             raise HTTPException(status_code=400, detail="Link YouTube hoặc mã dự án không hợp lệ.")
-        if action in ("export-translate", "review-source"):
-            from dub.download import is_local, video_id
-
-            if not src.lower().startswith(("http://", "https://")) and is_local(src):
-                # Hai tệp khác thư mục có thể cùng mã dự án sau khi chuẩn hóa tên.
-                project = _work_root() / video_id(src)
-                if not PROJECT_ID_RE.fullmatch(project.name) or project.name.startswith("-"):
-                    raise HTTPException(status_code=400, detail="Hãy đổi tên video để mã dự án có ít nhất "
-                                        "hai ký tự và không bắt đầu bằng dấu gạch ngang.")
-                if project.exists():
-                    raise HTTPException(status_code=409, detail=f"Đã có dự án {project.name}. "
-                                        "Hãy mở dự án đó hoặc đổi tên tệp mới trước khi nhập.")
+        if (action in ("export-translate", "review-source")
+                and not src.lower().startswith(("http://", "https://")) and is_local(src)):
+            # Hai tệp khác thư mục có thể cùng mã dự án sau khi chuẩn hóa tên.
+            project = _work_root() / video_id(src)
+            if not PROJECT_ID_RE.fullmatch(project.name) or project.name.startswith("-"):
+                raise HTTPException(status_code=400, detail="Hãy đổi tên video để mã dự án có ít nhất "
+                                    "hai ký tự và không bắt đầu bằng dấu gạch ngang.")
+            if project.exists():
+                raise HTTPException(status_code=409, detail=f"Đã có dự án {project.name}. "
+                                    "Hãy mở dự án đó hoặc đổi tên tệp mới trước khi nhập.")
         common = ["--config", str(cfg_path)]
         if body.get("voice"):
             common += ["--voice", str(body["voice"])]
@@ -1180,7 +1293,6 @@ def create_app(config_path: Path | None = None, root: Path | None = None):
         else:
             raise HTTPException(status_code=400, detail=f"Tác vụ không hỗ trợ: {action}")
         try:
-            from dub.download import YT_CODE, YT_ID, is_local, video_id
             project_id = src if PROJECT_ID_RE.fullmatch(src) else None
             if is_local(src) or YT_ID.search(src) or YT_CODE.fullmatch(src):
                 project_id = video_id(src)

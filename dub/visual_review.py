@@ -7,7 +7,7 @@ from bisect import bisect_right
 from pathlib import Path
 
 from dub import fidelity, sync, timeline, tts, vad
-from dub.utils import wav_stamp
+from dub.utils import file_stamp
 
 # Mốc biên tập theo mili giây. Mốc chuyển cảnh chỉ là dấu hiệu, không phải kết quả OCR.
 OFFSET_MS = 400
@@ -19,16 +19,16 @@ CONTEXT_MS = 8000
 PADDING_MS = 250
 
 _DIGITS = re.compile(r"(?<![\w.-])\d+(?:[.,:/]\d+)*(?!\w)")
-_NUMBER_WORD = re.compile(r"\b(?:không|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|trăm|nghìn|triệu)\b", re.I)
+_NUMBER_WORD = re.compile(r"\b(?:không|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|trăm|nghìn|triệu)\b", re.IGNORECASE)
 _ACTION_VI = re.compile(
     r"\b(?:bấm|nhấp|click|nhấn(?! mạnh)|ấn nút|chạm vào|kéo thả|kéo (?:nút|thanh|chuột)|"
     r"cuộn (?:trang|lên|xuống|chuột)|di chuột|quét mã|sao chép|dán vào|gõ (?:lệnh|vào)|"
     r"(?:chạy|nhập|dán) (?:câu )?lệnh|(?:mở|chọn|đóng|chuyển (?:sang|qua)) "
-    r"(?:mục|thẻ|tab|menu|trình đơn|tệp|file|cửa sổ|bảng|trang|nút|ứng dụng|thư mục|ô))\b", re.I)
+    r"(?:mục|thẻ|tab|menu|trình đơn|tệp|file|cửa sổ|bảng|trang|nút|ứng dụng|thư mục|ô))\b", re.IGNORECASE)
 _ACTION_EN = re.compile(
     r"\b(?:click(?:ing|ed)?|right-click|tap|scroll|drag|paste|hover|press (?:the |a )?(?:key|button|enter|ctrl)|"
     r"(?:open|select|choose|switch to) (?:the |this |a )?(?:menu|tab|file|folder|window|option|button)|"
-    r"(?:run|type|enter) (?:this |the |a )?command|scan (?:the |this )?qr)\b", re.I)
+    r"(?:run|type|enter) (?:this |the |a )?command|scan (?:the |this )?qr)\b", re.IGNORECASE)
 
 
 def _kind(en: str, spoken: str) -> str | None:
@@ -53,8 +53,8 @@ def analyze(rows: list[dict], aligned: list[dict], scenes: list[float]) -> dict[
             return
         first, last = result[run[0]], result[run[-1]]
         if last["drift_ms"] >= OFFSET_MS and last["drift_ms"] - first["drift_ms"] >= TREND_SPREAD_MS:
-            sequence = dict(first_id=run[0], last_id=run[-1], first_ms=first["offset_ms"],
-                            last_ms=last["offset_ms"], count=len(run))
+            sequence = {"first_id": run[0], "last_id": run[-1], "first_ms": first["offset_ms"],
+                        "last_ms": last["offset_ms"], "count": len(run)}
             for sid in run:
                 result[sid].update(flagged=True, sequence=sequence)
 
@@ -77,9 +77,9 @@ def analyze(rows: list[dict], aligned: list[dict], scenes: list[float]) -> dict[
             scene = lo
         kind = _kind(row["en"], row["vi"])
         flagged = bool(kind and drift >= (CROSSING_MS if crossed else OFFSET_MS))
-        result[sid] = dict(source_ms=source, voice_ms=voice, offset_ms=offset, head_ms=head, drift_ms=drift,
-                           voice_end_ms=round((item["start"] + item["duration"]) * 1000),
-                           scene_ms=scene, crossed_scene=crossed, kind=kind, flagged=flagged, sequence=None)
+        result[sid] = {"source_ms": source, "voice_ms": voice, "offset_ms": offset, "head_ms": head, "drift_ms": drift,
+                       "voice_end_ms": round((item["start"] + item["duration"]) * 1000),
+                       "scene_ms": scene, "crossed_scene": crossed, "kind": kind, "flagged": flagged, "sequence": None}
         # Dãy số ngắn tăng độ lệch cùng chiều, không nối qua cảnh, đổi vai hoặc nghỉ chuyển ý.
         eligible = (kind in ("number", "both") and not crossed and drift >= TREND_MIN_MS
                     and round(row["end"] * 1000) - source <= 3000)
@@ -114,21 +114,21 @@ def validate(work: Path, rows: list, aligned: list, total: float, status: dict, 
         if path.parent not in (root / "tts", root / "tts_fit") or path.suffix != ".wav":
             raise ValueError("Đường dẫn WAV đã căn không hợp lệ.")
         if t.get("wav_stamp") is None:
-            legacy_wavs.append(wav_stamp(path))
+            legacy_wavs.append(file_stamp(path))
     sync.validate_timeline(work, rows, aligned, total, for_review=True)
     # Các mốc trong hộp xem thuộc cùng phiên với hình, lời đã căn và dấu nghỉ.
     inputs = [work / name for name in ("sentences.json", "shortened.json", "vad.json", "anchors.json")]
-    stamps = [wav_stamp(p) if p.is_file() else None for p in inputs]
-    return sync.digest([str(root), root.stat().st_ino, wav_stamp(video), total, rows, aligned,
+    stamps = [file_stamp(p) if p.is_file() else None for p in inputs]
+    return sync.digest([str(root), root.stat().st_ino, file_stamp(video), total, rows, aligned,
                         legacy_wavs, stamps, timeline.scene_config(cfg)])
 
 
 def review(work: Path, rows: list, aligned: list, sentences: list, shortened: dict, anchors: dict,
            cfg: dict, total: float, status: dict) -> tuple[str, dict]:
     revision = validate(work, rows, aligned, total, status, cfg)
-    video = (work / "video.mp4").stat()
+    video_sig = file_stamp(work / "video.mp4")
     scenes = []
-    if (cfg.get("scene_detect", True) and anchors.get("video_sig") == [video.st_size, video.st_mtime_ns]
+    if (cfg.get("scene_detect", True) and anchors.get("video_sig") == video_sig
             and anchors.get("scene_cfg") == timeline.scene_config(cfg)):
         scenes = [s for s in (anchors.get("scene_times") or []) if type(s) in (float, int) and math.isfinite(s)
                   and 0 <= s < total]

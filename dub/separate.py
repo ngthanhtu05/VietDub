@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dub.utils import atomic_output, cuda_available, decode_audio, free_gpu, is_oom, log, write_wav
+from dub.utils import (
+    atomic_output,
+    cuda_available,
+    decode_audio,
+    free_gpu,
+    is_oom,
+    log,
+    write_wav,
+)
 
 
 def _separate(model, mix, device: str, segment: float, shifts: int):
@@ -55,7 +63,9 @@ def run(work: Path, cfg: dict) -> None:
             log.warning("Hết VRAM khi tách nhạc; chạy lại trên CPU (chậm hơn).")
             with torch.no_grad():
                 sources = _separate(model, mix, "cpu", seg, shifts)
-    sources = sources.cpu() * std + mean
+    # Chỉ khôi phục biên độ. Cộng lại độ lệch DC của bản gốc vào từng nguồn
+    # khiến VAD nhầm khoảng nghỉ là lời nói và nhân độ lệch khi gộp nền.
+    sources = sources.cpu() * std
     vocals = sources[model.sources.index("vocals")]
     rest = sources.sum(0) - vocals
     stems = work / "stems"

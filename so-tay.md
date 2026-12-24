@@ -23,22 +23,31 @@ Khi tác vụ vừa xong thuộc video khác, **Mở kết quả** trong thanh n
 - **Lọc thêm → Rà lời gốc** liệt kê các câu cần nghe lại nguồn hoặc kiểm tra mốc. **Trong prompt ③** cho biết câu nào được đề nghị viết lại, kể cả những ID bạn thêm khi tạo prompt. Một câu có thể thuộc nhiều nhóm. Chỉ xem bộ lọc sẽ giữ nguyên mã yêu cầu. Báo cáo cũ thiếu số đo có thể chưa phân nhóm được.
 - Với câu dư lặng, xem số mili giây đo được sau khi trừ nhịp nghỉ dự kiến, phần được trừ thêm theo VAD, phần còn lại và giới hạn của câu. Dấu gạch ngang chỉ số đo còn thiếu. Cảnh báo nghĩa gồm chiều tăng giảm, mức tối thiểu hoặc tối đa và thứ tự hai đầu khoảng. Hãy đối chiếu từng câu với nguồn. Những cảnh báo này không làm quy trình dừng trước khi trộn.
 - Sau khi nhập bản dịch, có thể sửa ngay lời Việt và ngữ điệu. Bấm **Nghe** khi đã có âm thanh. Chọn **Lưu sửa đổi** hoặc nhấn Ctrl+S trong tab này để lưu. **Dựng lại video** lưu rồi đọc lại, căn giờ và xuất MP4.
-- Đổi tab giữ bản nháp, tìm kiếm và bộ lọc. Khi hai cửa sổ cùng sửa, Studio đối chiếu riêng lời Việt, ngữ điệu, cụm nhấn và từng mục IPA. Nếu hai giá trị khác nhau cho cùng một mục, chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu**, sau đó kiểm tra và lưu lại.
+- Đổi tab giữ bản nháp, tìm kiếm và bộ lọc. Khi hai cửa sổ cùng sửa, Studio đối chiếu riêng lời Việt, ngữ điệu, cụm nhấn, từng mục IPA và từng thiết lập trong Bộ trộn âm. Nếu hai giá trị khác nhau cho cùng một mục, chọn **Giữ bản nháp** hoặc **Dùng bản đã lưu**, sau đó kiểm tra và lưu lại.
 - Khi chọn video khác, bạn vẫn có thể gõ trong lúc chờ tải. Nếu còn nháp khi video mới sẵn sàng, chọn **Hủy** để ở lại. Nếu chuyển, có thể mở lại nháp đã lưu trên máy bằng cách chọn đúng video.
 - Khi đã có QC, dùng **Sửa bằng AI** nếu muốn nhờ ChatGPT hoặc Claude. Nhập thêm ID vào **Sai nội dung**, **Thiếu tự nhiên** hoặc **Sai phát âm** nếu cần. Bấm **Tạo và sao chép prompt**, gửi prompt rồi dán JSON và chọn **Áp dụng và kiểm tra lại**. Số câu cần viết lại có thể ít hơn số cảnh báo. Mở bảng không tạo yêu cầu mới. Khi đang chờ phản hồi, tránh tạo lại prompt vì mã yêu cầu có thể thay đổi.
 
 ### Bản nháp trên máy
 
-Studio tự lưu lời Việt, ngữ điệu, cụm nhấn và bảng IPA riêng của video ngay khi bạn sửa. Thanh dưới ba tab cho biết tình trạng lưu nháp. Lời gốc đang sửa, ô trả lời của các lượt ①–③ và JSON của phiên dịch từng phần chưa gửi không nằm trong nháp này. Hãy lưu hoặc sao chép các phần đó trước khi đổi video hay đóng trang.
+Studio tự lưu nháp lời Việt, ngữ điệu, cụm nhấn, bảng IPA và thiết lập Bộ trộn âm riêng của video ngay khi bạn sửa. Thanh dưới ba tab cho biết tình trạng lưu nháp. Lời gốc đang sửa, ô trả lời của các lượt ①–③ và JSON của phiên dịch từng phần chưa gửi không nằm trong nháp này. Hãy lưu hoặc sao chép các phần đó trước khi đổi video hay đóng trang.
 
 1. Sau khi tải lại hoặc mở lại trình duyệt, truy cập đúng địa chỉ Studio bằng cùng hồ sơ trình duyệt. Studio ưu tiên mở video có nháp mới nhất. Thư viện đánh dấu **Nháp** cạnh các video còn nháp.
 2. Chọn **Xem nháp**. Mỗi cửa sổ có bản riêng. Chọn theo thời điểm, kiểm tra nội dung rồi bấm **Khôi phục**. **Đóng** giữ nháp để xem sau. **Bỏ bản nháp** yêu cầu xác nhận và chỉ bỏ bản đang chọn.
 3. Khôi phục đưa nội dung vào ô sửa, chưa ghi lời đã duyệt hay dựng lại video. Nếu nguồn hoặc mốc đã đổi, hoặc lời nháp không còn cụm nhấn vừa được duyệt, hãy sao chép phần cần giữ trong ô xem nháp. IPA đang gõ dở có thể khôi phục khi bảng đã lưu chưa đổi. Nếu bảng đã đổi, hãy sao chép JSON dở để đối chiếu.
-4. Chọn giá trị cần giữ nếu có xung đột. Bấm **Lưu sửa đổi** cho lời, ngữ điệu và cụm nhấn. Bấm **Lưu & Kiểm tra IPA** riêng cho IPA. Lưu một phần vẫn giữ nháp phần còn lại và chữ gõ thêm trong lúc chờ lưu.
+4. Chọn giá trị cần giữ nếu có xung đột. Bấm **Lưu sửa đổi** cho lời, ngữ điệu và cụm nhấn. Bấm **Lưu & Kiểm tra IPA** cho IPA và **Phòng thu → Lưu** cho Bộ trộn âm. Lưu một phần vẫn giữ nháp phần còn lại và thay đổi thêm trong lúc chờ lưu.
 
-Trước khi lưu thay đổi lời gốc, hãy lưu hoặc bỏ phần chỉnh sửa lời Việt và IPA. Nếu muốn xóa hết bảng IPA riêng, nhập `{}` rồi bấm **Lưu & Kiểm tra IPA**. Để trống ô IPA sẽ giữ nháp đang gõ dở và chặn lưu bảng vào dự án.
+Trước khi lưu thay đổi lời gốc, hãy lưu hoặc bỏ phần chỉnh sửa lời Việt và IPA. Nếu muốn xóa hết bảng IPA riêng, nhập `{}` rồi bấm **Lưu & Kiểm tra IPA**. Để trống ô IPA sẽ giữ nháp đang gõ dở và chặn lưu bảng vào dự án. Tên và phiên âm phải là chuỗi có nội dung. Ví dụ, `Sample` và `SAMPLE` là cùng một thuật ngữ. Chỉ giữ một cách viết tên và một cách đọc cho mỗi mục.
 
 Nháp nằm trong dữ liệu trang web của trình duyệt. Người dùng chung hồ sơ có thể xem nháp. Hãy bỏ nháp không cần giữ, nhất là trước khi xóa hoặc di chuyển dự án. Xóa dữ liệu trang web, đóng phiên riêng tư hoặc đổi máy có thể khiến bạn mất quyền truy cập nháp. Nếu trình duyệt chặn lưu hoặc hết chỗ, giữ trang mở và lưu vào dự án hoặc sao chép nội dung trước khi thoát. Khi bản xem thiếu phần vừa gõ do lỗi lưu nháp, Studio tạm khóa **Bỏ bản nháp** để tránh mất phần đó.
+
+### Trước khi dựng video
+
+Trong Phòng thu và Biên tập, Studio liệt kê các phần chưa lưu. Số câu cần đọc hoặc kiểm tra lại được ước tính theo dữ liệu đã lưu. Một WAV còn phù hợp có thể chỉ cần kiểm tra lại. Việc căn giờ có thể ảnh hưởng cả câu kề nên số câu cần căn có thể lớn hơn số câu phải đọc.
+
+- **Phòng thu → Lưu** chỉ ghi những thiết lập bạn vừa đổi cho video hiện tại. Ví dụ, cửa sổ A bật nhịp tự nhiên và cửa sổ B chỉnh nhạc nền thì khi lưu cả hai, hai thay đổi đều được giữ. Nếu cùng chỉnh nhạc nền, hãy chọn mức muốn giữ khi Studio báo xung đột.
+- **Lưu & xuất lại MP4** lưu thiết lập và chỉ trộn lại khi giọng, thời gian và các đầu vào khác còn khớp. **Biên tập → Dựng lại video** lưu lời sửa, kiểm tra giọng và chạy lại phần căn giờ, kể cả khi có thể dùng lại toàn bộ WAV.
+- Khi hộp **Trước khi dựng video** hiện ra, kiểm tra dự báo mới. **Quay lại** dừng trước lúc chạy tác vụ. Những phần vừa lưu vẫn được giữ. Nếu còn nháp IPA, chọn **Lưu IPA và xem lại** để lưu bảng rồi xem dự báo đã cập nhật, hoặc **Dùng IPA đã lưu** để dựng bằng bảng trên đĩa. Những nháp khác vẫn nằm trong trình duyệt. Nếu muốn áp dụng chúng, quay lại lưu ở tab tương ứng.
+- Nếu chưa đủ dữ liệu, hãy hoàn tất khâu Studio yêu cầu trước. Sau khi chạy, theo dõi trạng thái chờ biên tập hoặc bản xuất thực tế trong Phòng thu.
 
 ### Nghe và so sánh lời vừa sửa
 
@@ -81,7 +90,9 @@ Khi đổi bộ tạo giọng giữa PyTorch và ONNX hoặc đổi độ chính
 
 Khi bật mượn thời gian và `align.smart_pause`, VietDub có thể chuyển một phần khoảng nghỉ dài sang chỗ kết câu bên cạnh. Giới hạn dịch thêm tối đa 240 ms và vẫn tuân theo biên mượn đã đặt. Mốc chuyển cảnh được ghim. Hãy nghe cả câu trước và sau ở bản đã căn. Bản nghe thử lời nháp chưa có bước này.
 
-Trong **Phòng thu → Bộ trộn âm**, **Nghe thử 15s** ưu tiên số đo toàn bài khi bật chuẩn hóa hai lượt. Với bản cũ, lần nghe đầu có thể cần đo lại giọng. Nếu chỉ ước lượng theo đoạn, Studio ghi rõ dưới trình phát. Khi chỉ đổi mức nền hoặc âm gốc, có thể giữ WAV và QC còn hợp lệ.
+Trong **Phòng thu → Bộ trộn âm**, tua video tới đoạn cần nghe rồi chọn **Nghe thử 15s**. Ô **Bắt đầu từ** theo vị trí đang phát cho đến khi bạn nhập mốc riêng. Xóa mốc để theo trình phát trở lại. Khi đổi video, mốc bắt đầu được đặt lại. Nếu chỉ còn một giây, Studio tạo đoạn thử dài một giây. Chọn mốc trước lúc hết tiếng. Studio giữ đoạn trước khi không tạo được đoạn mới.
+
+Đoạn thử ưu tiên số đo toàn bài khi bật chuẩn hóa hai lượt. Với bản cũ, lần nghe đầu có thể cần đo lại giọng. Nếu chỉ ước lượng theo đoạn, Studio ghi rõ dưới trình phát. Khi chỉ đổi mức nền hoặc âm gốc, có thể giữ WAV và QC còn hợp lệ.
 
 ### Nhịp đọc tự nhiên và rà giọng
 
@@ -107,7 +118,7 @@ Các số đo chỉ giúp chọn câu để nghe. Chúng không kết luận ph�
 ### Hoàn tác và khôi phục
 
 - Khi chưa lưu, bấm **Hoàn tác** dưới câu để trả cả lời Việt và ngữ điệu về bản đã lưu. Các câu khác vẫn giữ bản nháp.
-- Nếu lỗi ghi tệp hoặc rà thuật ngữ làm lần lưu lời hay IPA thất bại, Studio hoàn lại bộ tệp trước khi lưu và bỏ mục lịch sử của lần lỗi. Giữ trang mở, xử lý nguyên nhân rồi lưu lại. Nếu ứng dụng bị ngắt giữa chừng, giữ nguyên nhật ký `pending_translation_import.json` và thư mục sao lưu đi kèm để VietDub phục hồi trước lần ghi tiếp theo.
+- Nếu lỗi ghi tệp hoặc rà thuật ngữ làm lần lưu lời hay IPA thất bại, Studio hoàn lại bộ tệp trước khi lưu và bỏ mục lịch sử của lần lỗi. Lời gốc và dấu duyệt được phục hồi cùng nhau. Khi sửa, hủy hoặc khôi phục phần dịch, phiên đang nhập và prompt bổ sung cũng được phục hồi cùng nhau. Giữ trang mở, xử lý nguyên nhân rồi lưu lại. Nếu ứng dụng bị ngắt giữa chừng, giữ nguyên nhật ký `pending_translation_import.json` và thư mục sao lưu đi kèm để VietDub phục hồi trước lần ghi tiếp theo.
 - Sau khi lưu, mở **Biên tập → Lịch sử chỉnh sửa**. Chọn thời điểm để xem nội dung hiện tại và bản trước của từng câu, ngữ điệu, lời đọc riêng và IPA. Chọn **Hoàn tác lần lưu gần nhất** hoặc **Khôi phục phiên bản**. Lưu hoặc bỏ các bản nháp trước khi khôi phục. Nếu một cửa sổ khác đã sửa dữ liệu, hãy mở lại lịch sử để đối chiếu.
 - Studio lưu bản trước trong `backups/edits/` của từng video khi thay đổi lời hoặc IPA sau khi đã có bản dịch, kể cả khi nhập lại lượt ② hoặc áp dụng lượt ③. Khôi phục cũng tạo một bản sao, nên có thể hoàn tác lần khôi phục. Dự án cũ chỉ có `translated.prev.json` sẽ khôi phục lời và giữ bảng IPA hiện tại.
 - Chỉ có thể khôi phục khi ID, lời gốc và mốc thời gian còn khớp. Lịch sử này không thay nguồn, cấu hình, WAV, QC hay MP4. Chọn **Dựng lại video** sau khi kiểm tra lời. Để khôi phục phiên dịch chưa đủ câu, dùng **Dịch & IPA → Phần đã nhận và bản sao**.
@@ -119,6 +130,13 @@ Khi bật **Mượn thời gian**, VietDub ưu tiên tăng tốc câu quá dài.
 Khi bật **Giữ ngữ điệu gốc**, hai câu nối ý có thể được làm mượt cao độ và âm lượng. VietDub dừng nối giọng khi đổi người nói, chuyển ý hoặc gặp mốc chuyển cảnh đã ghim. Nếu chỉ sửa lời hay nhãn ngữ điệu, VietDub dùng lại số đo từ âm thanh gốc khi tệp âm thanh và mốc câu vẫn giữ nguyên.
 
 ## Ba lượt với ChatGPT hoặc Claude
+
+**Nếu video có nhạc lớn hoặc nhiều giọng chồng nhau**, nên rà lời gốc trước khi dịch. Khi nhận dạng trên giọng đã tách, VietDub có thể thử nghe lại một số khoảng dài không có từ nào. Trong **Dịch & IPA → Rà lời gốc → Nghe và sửa trực tiếp**, bấm **Nghe gốc** ở các mục sau.
+
+- **Lời bổ sung khi bỏ lọc VAD** là những từ Whisper nhận được khi nghe riêng đoạn đó. Nghe cả hai đầu đoạn, kiểm tra từ lặp và tên riêng trước khi giữ.
+- **Có tiếng nhưng chưa rõ lời** có thể là tiếng người, tiếng nhạc hoặc hiệu ứng. Ứng dụng không tự thêm lời từ lần thử này.
+
+Khi dùng phụ đề do người làm, ứng dụng vẫn ưu tiên nội dung của phụ đề. Với dự án cũ, mở lại Studio không tự nhận dạng lại. Xem [cách chạy lại an toàn](#chạy-lại-an-toàn) trước khi dùng `--redo asr`. Muốn tắt cả hai loại thử lại của Whisper, đặt `asr.review_retries` bằng `0` trong cấu hình.
 
 **Chỉ lượt ② bắt buộc.** Chạy PowerShell tại thư mục dự án. Thay ví dụ bằng đường dẫn video hoặc liên kết YouTube. Với tệp trên máy, dùng tên riêng để tránh trùng dự án.
 
@@ -295,8 +313,8 @@ Khi hiện **Tải bản cũ**, video vẫn xem được để đối chiếu. P
 | QC đã cũ | Dùng **Dựng lại video** hoặc `& $py -m dub $src --until align` rồi tạo lại prompt ③. `qc-report --recompute` chỉ đo lại trên timeline còn khớp lời và WAV. Lệnh này có thể tạo lại báo cáo bị thiếu. |
 | Phát âm sai | Giữ tên gốc trong `vi`. Chỉnh IPA ở `phonemes.json` hoặc [từ điển chung](dub/assets/phonemes_en.csv). Nghe thử bằng `& $py -m dub audit-terms $src --preview`. |
 | Quá nhanh hoặc dư lặng | Số câu ngắn và dài lúc nhập dịch chỉ là dự báo. Xem nhãn QC sau khi đọc và căn giờ, mở **Chi tiết kỹ thuật** nếu cần xem tỷ lệ R trước khi căn. Nghe cả câu bên cạnh trước khi sửa. QC mặc định cho phép tốc độ 0,90–1,15× và dư lặng 500–900 ms tùy độ dài câu. |
-| Nhập bị gián đoạn | Đóng trình phát, chạy lại lệnh nhập bằng nguồn ban đầu. Nếu đã có dự án, có thể dùng mã dự án với `--until download`. Khi còn nhật ký thay tệp, lần ghi kế tiếp sẽ phục hồi bản trước. |
-| Thư viện báo **Cần kiểm tra** | Bấm vào dòng dự án để xem lỗi. Nếu tệp JSON hỏng, giữ bản sao của tệp lỗi rồi phục hồi từ bản sao lưu cùng phiên bản. Không thay bằng tệp trống. |
+| Nhập bị gián đoạn | Đóng trình phát. Nếu thư viện Studio hiện **Cần phục hồi**, bấm vào dự án và xác nhận để phục hồi bản trước; hoặc chạy lại lệnh nhập bằng nguồn ban đầu / mã dự án với `--until download`. Khi còn nhật ký thay tệp, lần ghi kế tiếp cũng tự phục hồi bản trước. |
+| Thư viện báo **Cần kiểm tra** hoặc **Cần phục hồi** | Với **Cần phục hồi**, bấm vào dòng dự án và xác nhận để khôi phục trạng thái trước lần ghi bị gián đoạn. Với **Cần kiểm tra**, bấm để xem lỗi; nếu tệp JSON hỏng, giữ bản sao của tệp lỗi rồi phục hồi từ bản sao lưu cùng phiên bản. Không thay bằng tệp trống. |
 | Xuất bị gián đoạn | Xem `run.log`, đóng trình phát rồi chạy lại. Giữ nguyên `pending_export.json` và thư mục `.export-*` nếu có. Lần ghi tiếp theo sẽ phục hồi bản trước hoặc hoàn tất việc dọn tệp dự phòng của bản đã ghi thành công. |
 
 **QC đạt vẫn cần nghe thử.** CER đo sai khác ký tự khi Whisper nghe lại. Dùng **Đối chiếu dịch** để rà số liệu, phủ định và thuật ngữ.
@@ -311,6 +329,7 @@ Khi hiện **Tải bản cũ**, video vẫn xem được để đối chiếu. P
 - Khi có tác vụ ghi trên cùng dự án, đợi tác vụ kết thúc trước khi chạy `audit-terms` hoặc `qc-report --recompute`. Tính lại QC giữ nguyên tệp yêu cầu ③ đã có. Nếu kết quả thay đổi, hãy tạo lại prompt trước khi áp dụng phản hồi.
 - **Gợi ý giọng** dựa trên cao độ ước tính. Mở **Chi tiết kỹ thuật** để xem cao độ và số câu mượn nhịp. Để nghe các câu này, vào **Biên tập → Lọc thêm → Mượn nhịp**.
 - `long_tieng` giữ nhạc nền đã tách. `thuyet_minh` bỏ qua Demucs, giữ tiếng gốc ở 12% theo mặc định. Các cờ `--voice`, `--mode` và `--style` lưu vào `project.json`, ưu tiên hơn `config.yaml`.
+- Nếu dự án lồng tiếng cũ nhận nhầm cả khoảng nghỉ là lời nói, có thể thử tách lại bằng `& $py -m dub $src --redo separate --until segment` sau khi sao lưu dữ liệu biên tập. Thao tác này có thể chạy lại nhận dạng và chia câu chưa duyệt. Kiểm tra lời gốc, mốc câu và bản dịch trước khi tiếp tục. Chỉ trộn lại bằng `--redo mix` vẫn dùng nền cũ.
 - Chạy `& $py -m dub $src` để xuất với lời hiện tại. Thêm `--review-qc` để dừng khi cần biên tập hoặc `--redo mix` để trộn lại. VietDub dùng lại WAV còn hợp lệ.
 - Khi so sánh các lần dựng, dùng cùng tệp nguồn ở chế độ chỉ đọc và chọn `work_dir` riêng cho từng bản thử. Báo cáo HTML có thể dùng đường dẫn đến MP4 đã xuất để tránh nhân đôi video. Giữ nguyên các tệp mà báo cáo cũ đang tham chiếu. Nếu các bản thử dùng liên kết cứng, hãy tạo bản sao riêng rồi thay thế tệp cần sửa trước khi chỉnh bằng phần mềm khác. Ghi trực tiếp sẽ thay đổi cả hai bản.
 - Sao lưu `sentences.json`, `translated.json` và `phonemes.json` trước khi chia lại câu hoặc xóa dự án.

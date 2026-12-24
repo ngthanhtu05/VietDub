@@ -1,20 +1,17 @@
 # VietDub · Bàn giao phiên làm việc
 
-**23/12/2026 · `main` · Mốc trước đợt 7.2 đã đối chiếu với GitHub là `df97c92`. Mã, kiểm thử và tài liệu đợt này đi cùng bản bàn giao.**
+**24/12/2026 · `main` · Mốc Git đã đối chiếu trước lần bàn giao này là `8c9c3e9` trên `origin/main`.**
 
-## Điểm tiếp tục
+## Kết quả
 
-Đã hoàn thiện đợt 7.2 và rà lỗi theo yêu cầu. **Không còn việc được giao.** Khi bắt đầu đã có phần đối chiếu hình dở trong `dub/preview.py`, `dub/timeline.py`, `dub/web.py`, `dub/web_ui.html` và tệp chưa theo dõi [visual_review.py](dub/visual_review.py). Đề xuất `docs/ra-soat-chat-luong-dot-5-7.md` cũng có sẵn, giữ nguyên.
+**Đã thử từ tải YouTube tới xuất phim 9 phút 23 giây có dàn nhạc, hợp xướng và lời chồng nhau. Không còn việc được giao.** Dùng [A Coach for Cinderella](https://www.youtube.com/watch?v=LIBZEJe6sv0), [bản lưu Prelinger](https://archive.org/details/Coachfor1936). Mọi mẫu ở `build/youtube-long-2412/` ngoài Git. Bản cuối dùng `final.yaml`, nằm ở `final/LIBZEJe6sv0/out/dubbed.mp4` và `Lo-Lem-VietDub.zip`. Không sửa dự án thật trong `work/`.
 
-- **Biên tập → Lọc thêm → Xem lại hình** so đầu WAV với đầu câu, trừ lặng đầu khi xét độ muộn, xét cảnh và dãy số. **Xem hình** ghép tạm hình gốc và câu kề. Đã bảo vệ phiên xem, giữ nháp, cho đặt hai mốc và kiểm tra phần còn hình khi lời vượt cuối. Giữ nguyên căn giờ, QC, yêu cầu ③ và bản xuất. Xem [báo cáo 7.2](docs/ket-qua-chat-luong-dot-7-2.md), D026 trong [DECISIONS.md](DECISIONS.md), [PROJECT.md](PROJECT.md), [README](README.md) và [sổ tay](so-tay.md#đối-chiếu-hình-và-lời).
-- Đã sửa lỗi nhận ID thập phân và boolean, câu ở sai khóa JSON hoặc sai kiểu trong `dub/translate.py`, `dub/sync.py`. Hai API lưu cấu hình từ chối công tắc sai kiểu và âm lượng không hữu hạn. Đã bổ sung nền menu, xử lý phản hồi đến muộn và ẩn thanh phát khi che hình.
+- Whisper bỏ sót phần thoại dài ở khoảng 2:58–4:05. [asr.py](dub/asr.py) dùng lượt thử còn lại để kiểm tra khoảng trống giữa các từ trên giọng Demucs. Đã rà 8 đoạn, nhận thêm 132 từ trong 5 đoạn. [segment.py](dub/segment.py) và [source_review.py](dub/source_review.py) dùng chung mốc từ bổ sung. [vad.py](dub/vad.py) sửa lỗi tính khoảng nghỉ 72,5 giây thành 210,576 giây. Xem [D033](DECISIONS.md), [kiến trúc](PROJECT.md), [README](README.md) và [sổ tay](so-tay.md#ba-lượt-với-chatgpt-hoặc-claude).
+- Đã nghe, chỉnh tay lời và mốc, dịch 64 câu, nhập hai phần ngược thứ tự, dùng VieNeu Hải Đăng và Whisper trên CUDA. QC từ 56/64 lên 64/64 qua biên tập. Riêng trên mẫu này, đã phục hồi nhạc và hiệu ứng ở 11 đoạn không có lời, giảm nền ở 6 đoạn còn tiếng gốc, làm dịu tiếng bật đầu phim. Bản trước và các mốc ở `initial-mix/`. Chạy lại `--redo separate` sẽ thay nền chỉnh tay.
+- Bản bàn giao gồm các thay đổi từ đợt 8, tinh gọn, sửa cảnh báo Ruff, mẫu ngắn D032 và lần thử dài D033. Ba báo cáo đi kèm gồm [đợt 5–7](docs/ra-soat-chat-luong-dot-5-7.md), [sau 7.2](docs/ra-soat-sau-dot-7-2.md) và [đợt 8](docs/ket-qua-chat-luong-dot-8.md). Các video, mô hình và dữ liệu thử vẫn ở ngoài Git.
 
 ## Kiểm tra
 
-- Windows, `.venv\Scripts\python.exe`, `PYTHONUTF8=1`, `PYTHONPATH` trỏ tới `build/test-browser-deps`. `-m dub --help`, `-m dub check`, `git diff --check` và `git diff --cached --check` thành công. `-m pytest -q --tb=short` đạt **872/872** trong 240,53 giây, tăng 47 ca. Có [kiểm thử mới](tests/test_visual_review.py) và [Chrome](tests/test_studio_browser.py) ở 390 và 1366 px, cả chuyển video và hai cửa sổ.
-- Mẫu riêng tại `build/doi-chieu-dot-7-2/kiem-tra/`. Đã nghe tiếng Việt và xem hình ở tám câu gợi ý cùng KT 58, so vị trí chín WAV, thử 20.000 đoạn ngẫu nhiên. Tạo lại 15 SRT từ 375 câu, trùng từng byte với [đợt 7.1](docs/ket-qua-chat-luong-dot-7-1.md). Chưa xem hết video hoặc đánh giá lại mức nền. Không dựng lại dự án người dùng.
-
-## Bối cảnh cần giữ
-
-- Không tự dựng dự án Docker gốc. Bản lưu KT cần TTS khi mở với cấu hình hiện tại. Khóa WAV cũ có thể yêu cầu tạo lại toàn bộ giọng khi dựng, chưa đếm lại. KT 64 và QC 20 từng có tốc độ đỉnh phụ đề tăng ở bố cục 5. Nếu được giao tiếp, đối chiếu hai câu này trước khi đổi cách chia.
-- Mẫu đợt 3, 4, 7.1 và đối chiếu khóa WAV còn ở `build/` ngoài Git. Hệ thống từng chặn dọn `hf-onnx/` trong mẫu khóa WAV và thư mục thử đợt 3 ở `%TEMP%`.
+- Windows, `.venv`, `PYTHONUTF8=1`, `PYTHONPATH` trỏ tới `build/test-browser-deps`. `python -m pytest -q --tb=short` đạt **926/926 trong 267,06 giây**. Chín ca mới trong [test_pipeline_integrity.py](tests/test_pipeline_integrity.py) và [test_segment.py](tests/test_segment.py). `python -m dub --help`, `python -m dub check`, `python -m ruff check --no-cache .` và hai lệnh kiểm tra chênh lệch Git đều đạt.
+- Đã thử `review-source`, `export-translate --part-size 40`, `import-translate --run`, `fix-qc --apply --run`. Sau khi chỉnh nền, chỉ trộn lại. Ở lần sửa bốn câu cuối cùng, giữ 60 WAV. Chạy lại bằng mã video bỏ qua cả 8 khâu, giữ 220 tệp dữ liệu. Đã kiểm tra timeline, đủ 16.860 khung hình, tiếng gốc, hai đường phụ đề nhúng, 221 khung của ba SRT, 5 tệp trong ZIP. Chrome phát và tua ở 390 và 1366 px.
+- Không chồng lời, 37 mốc ghim lệch đầu 0 ms. Đã nghe các đoạn khó và câu 12 được gợi ý vì đổi cao độ. Câu Anh 46 còn nhanh (20,83 ký tự/giây), một số tiếng gọi dưới 1,2 giây. Lời và nền vẫn cần duyệt khi giọng chồng nhạc. Chưa đánh giá tỷ lệ bỏ sót trên các video khác.

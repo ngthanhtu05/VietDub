@@ -8,7 +8,17 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from dub.utils import ffmpeg_exe, log, media_duration, read_json, read_optional_json, run_ffmpeg, write_json
+from dub.utils import (
+    ffmpeg_exe,
+    file_stamp,
+    log,
+    media_duration,
+    read_json,
+    read_optional_json,
+    require_json_type,
+    run_ffmpeg,
+    write_json,
+)
 
 YT_ID = re.compile(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})")
 YT_CODE = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -23,8 +33,10 @@ def _youtube_project_id(vid: str) -> str:
 
 
 def slug(text: str) -> str:
-    s = re.sub(r"[^A-Za-z0-9_-]+", "_", text).strip("_")
-    return s[:60] or "video"
+    s = re.sub(r"[^A-Za-z0-9_-]+", "_", text).strip("_-")[:60]
+    if not s:
+        return "video"
+    return f"v_{s}" if len(s) < 2 else s
 
 
 def is_local(source: str) -> bool:
@@ -32,14 +44,12 @@ def is_local(source: str) -> bool:
 
 
 def local_signature(source: str) -> list[int]:
-    st = Path(source).expanduser().stat()
-    return [st.st_size, st.st_mtime_ns]
+    return file_stamp(Path(source).expanduser())
 
 
 def local_origin(meta: dict) -> Path | None:
     # meta cũ lưu đường dẫn tuyệt đối ngay cả khi tệp bên ngoài không còn.
-    if not isinstance(meta, dict):
-        raise ValueError("meta.json không hợp lệ.")
+    require_json_type(meta, dict, "meta.json không hợp lệ.")
     url = str(meta.get("url") or "")
     return Path(url) if Path(url).is_absolute() else None
 
